@@ -1,0 +1,32 @@
+services/sidecar/src/Zee.ts
+  h_004cd95484b0ae 133-135,372-374,459
+services/sidecar/src/adapters/AdapterManager.test.ts
+  h_004cd95484b0ae 43-67
+services/sidecar/src/adapters/AdapterManager.ts
+  h_004cd95484b0ae 2,64-74
+services/sidecar/src/adapters/HarnessAdapter.ts
+  h_004cd95484b0ae 63-65
+services/sidecar/src/adapters/OpenCodeAdapter.ts
+  h_004cd95484b0ae 171-174,253-262,386
+services/sidecar/src/adapters/OpenCodeServer.ts
+  h_004cd95484b0ae 142-144
+services/sidecar/src/adapters/OpenCodeServerPool.ts
+  h_004cd95484b0ae 6
+services/sidecar/src/git/WorktreeService.test.ts
+  h_004cd95484b0ae 125-182
+services/sidecar/src/git/WorktreeService.ts
+  h_004cd95484b0ae 11-16,20-23,29-69,124-126
+services/sidecar/src/mcp/OpenCodeMcpBridge.ts
+  h_004cd95484b0ae 43-44,63-68
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "7bdcad4a629606aff50449ac92da223fdae369e1",
+  "prompts": {},
+  "humans": {
+    "h_004cd95484b0ae": {
+      "author": "Sundaram Kumar Jha <jhasundaram@outlook.com>"
+    }
+  }
+}
