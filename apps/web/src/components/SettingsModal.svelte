@@ -10,7 +10,6 @@
     { id: "skills", label: "Skills", icon: Sparkles },
     { id: "updates", label: "Updates", icon: Download },
   ];
-
   const onToggle = (target: "harness" | "mcp" | "skill", id: string, enabled: boolean): void => {
     void session.toggle(target, id, enabled);
   };
@@ -89,15 +88,12 @@
       <div class="settings-main">
         {#if session.settingsSection === "harnesses"}
           <h3>Harnesses</h3>
-          <div class="sub">Agent runtimes the orchestrator connects to.</div>
+          <div class="sub">Agent runtimes Zee connects to.</div>
           {#each session.config?.harnesses ?? [] as h (h.id)}
             <div class="srow">
               <ProviderIcon id={h.id} color={h.color} size={24} />
               <div class="grow">
-                <div class="name">
-                  {h.name}
-                  <span class="badge" class:ok={h.status === "connected"} class:warn={h.status !== "connected"}>{h.status}</span>
-                </div>
+                <div class="name">{h.name}</div>
                 <div class="detail">{h.detail}</div>
               </div>
             </div>
@@ -216,13 +212,34 @@
               </div>
             </div>
           {/each}
+        {:else if session.settingsSection === "setup"}
+          <h3>Setup</h3>
+          <div class="sub">Environment and workspace status, re-verified on demand.</div>
+          {#each session.preflight?.checks ?? [] as check (check.id)}
+            <div class="srow">
+              <div class="grow">
+                <div class="name">
+                  {check.label}
+                  <span class="badge" class:ok={check.ok} class:warn={!check.ok}>{check.ok ? "ok" : "attention"}</span>
+                </div>
+                <div class="detail">{check.detail}</div>
+              </div>
+              {#if check.fixable && !check.ok}
+                <button class="btn" onclick={() => void session.applySetupFix(check.id)}>Fix</button>
+              {/if}
+            </div>
+          {/each}
+          <div class="row" style="margin-top:12px">
+            <button class="btn" onclick={() => void session.refreshPreflight()}>Re-check environment</button>
+            <button class="btn primary" onclick={() => void session.startOnboarding()}>Re-run setup</button>
+          </div>
         {:else}
           <h3>Updates</h3>
-          <div class="sub">The desktop app can install new versions automatically on launch.</div>
+          <div class="sub">Zee can check for new releases and install them automatically.</div>
           <div class="srow">
             <div class="grow">
               <div class="name">Install updates automatically</div>
-              <div class="detail">Check for a newer release at startup and install it.</div>
+              <div class="detail">Check for a newer stable release at startup and install it.</div>
             </div>
             <label class="switch">
               <input
@@ -235,15 +252,16 @@
           </div>
           <div class="srow">
             <div class="grow">
-              <div class="name">Include major versions</div>
-              <div class="detail">Also install releases with a major version bump.</div>
+              <div class="name">Developer Settings</div>
+              <div class="detail">Include prerelease, nightly, and dev builds. Off by default.</div>
             </div>
             <label class="switch">
               <input
                 type="checkbox"
-                checked={session.config?.updates.includeMajor ?? true}
+                checked={session.config?.updates.developerSettings ?? false}
                 disabled={!(session.config?.updates.autoUpdate ?? true)}
-                onchange={(e) => void session.setUpdateSettings({ includeMajor: e.currentTarget.checked })}
+                onchange={(e) =>
+                  void session.setUpdateSettings({ developerSettings: e.currentTarget.checked })}
               />
               <span class="slider"></span>
             </label>
