@@ -1,0 +1,41 @@
+services/sidecar/package.json
+  s_e813d62b7487e9::t_d2ca9349dac431 3
+apps/desktop/package.json
+  s_e813d62b7487e9::t_e1c475c781f867 3
+package.json
+  s_e813d62b7487e9::t_dc9dc87ed45342 3
+apps/desktop/src-tauri/tauri.conf.json
+  s_e813d62b7487e9::t_4510aa11201b8e 4
+apps/web/package.json
+  s_e813d62b7487e9::t_18161286771d53 3
+packages/contracts/package.json
+  s_e813d62b7487e9::t_4ecfa6d4be8f3f 3
+apps/desktop/src-tauri/Cargo.toml
+  s_e813d62b7487e9::t_9ed1b65665c73e 3
+apps/desktop/src-tauri/Cargo.lock
+  s_f4e2fa93e8ab33::t_6442a127df4af2 4401
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "5d766a6ec967e7831b5c31e951385a133598d437",
+  "prompts": {},
+  "sessions": {
+    "s_e813d62b7487e9": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_e74c9cf17ffejhpitc1nk84Qq9",
+        "model": "unknown"
+      },
+      "human_author": "Sundaram Kumar Jha <jhasundaram@outlook.com>"
+    },
+    "s_f4e2fa93e8ab33": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_ebf3cbf91ffeDpHWGPtiT6bNQw",
+        "model": "unknown"
+      },
+      "human_author": "Sundaram Kumar Jha <jhasundaram@outlook.com>"
+    }
+  }
+}
