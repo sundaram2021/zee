@@ -1,11 +1,11 @@
 [package]
-name = "orchestrator-desktop"
+name = "zee-desktop"
 version = "0.4.0"
 edition = "2021"
-description = "Orchestrator desktop shell"
+description = "Zee desktop shell"
 
 [lib]
-name = "orchestrator_desktop_lib"
+name = "zee_desktop_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
