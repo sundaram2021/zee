@@ -1,0 +1,30 @@
+apps/web/src/components/SettingsModal.svelte
+  s_e813d62b7487e9::t_829f7783da88b8 91
+  s_dc0bbe3fbd171c::t_ed2080b50ef2f8 215-235
+  s_e813d62b7487e9::t_d3224581dd9862 238,242,255-256,261,263-264
+  s_e813d62b7487e9::t_f8a67f5ae4d561 96
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "bae638184c6289d49596a54d849e7ddcb819935b",
+  "prompts": {},
+  "sessions": {
+    "s_dc0bbe3fbd171c": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_e8c28a909ffee9w0FgC2yT3rWM",
+        "model": "unknown"
+      },
+      "human_author": "Sundaram Kumar Jha <jhasundaram@outlook.com>"
+    },
+    "s_e813d62b7487e9": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_e74c9cf17ffejhpitc1nk84Qq9",
+        "model": "unknown"
+      },
+      "human_author": "Sundaram Kumar Jha <jhasundaram@outlook.com>"
+    }
+  }
+}
