@@ -1,4 +1,4 @@
-# Orchestrator — Product & Implementation Plan
+# Zee — Product & Implementation Plan
 
 A **dark, desktop IDE** that orchestrates two local coding harnesses — **OpenCode** (full agent runtime) and **Antigravity** (model + MCP source) — from one surface. Own your subscriptions; we orchestrate, you keep your plans. Minimal memory footprint, fast startup, SOLID/DRY/YAGNI throughout.
 
@@ -9,7 +9,7 @@ A Tauri 2 desktop app with:
 - A dual-mode UI:
   - **IDE mode**: editor-centric with file explorer and docked chat.
   - **Agent mode**: horizontal columns of independent agents + history sidebar.
-- An orchestrator chat dock that starts a **new independent agent per message**.
+- An Zee chat dock that starts a **new independent agent per message**.
 - Direct control of OpenCode sessions; Antigravity used as model/MCP source (no headless agent API).
 - MCP servers (from Antigravity configs + opencode config + Engram), opt-in per server before their tools are routed into agent turns.
 - Global agent-skills (`SKILL.md`) discovered and injectable.
@@ -99,7 +99,7 @@ Event sourcing means a reconnecting client calls `replayEvents(fromSeq)` and rec
 
 **Contracts** (`packages/contracts`): schema-only (zod). WS methods + domain events + read-model. Inferred TS types, no `any`. Complexity at adapter boundary; orchestration pure; UI dumb (SOLID).
 
-**Adapters** implement one interface (OCP — adding a provider needs no orchestrator change):
+**Adapters** implement one interface (OCP — adding a provider needs no Zee change):
 ```
 interface HarnessAdapter {
   id: string; status: 'connected'|'error'|'disabled'|'model-source-only';
@@ -116,7 +116,7 @@ interface HarnessAdapter {
 
 - Title bar: app name/project, mode toggle (Agent/IDE), right-aligned model pill + MCP count.
 - Body three columns: left file tree (IDE mode), main workspace (IDE/Agent), right history (Agent mode).
-- Bottom dock (always): Orchestrator chat, model picker, hints, send.
+- Bottom dock (always): Zee chat, model picker, hints, send.
 - Status bar: harness conn, MCP count, skills count, antigravity warning, mode, model, agents running, cursor.
 
 CSS uses token variables; only dark theme; system fonts.
@@ -180,15 +180,15 @@ CSS uses token variables; only dark theme; system fonts.
 ## 13. Implementation status (verified on this machine)
 
 - Gates: `pnpm typecheck` (0 errors/0 warnings), `pnpm build`, `pnpm test` (32 passing), `cargo build` — all green.
-- Desktop release: `pnpm tauri build` produces `orchestrator-desktop.exe` (~5.3 MB) plus MSI (~4.05 MiB) and NSIS (~3.59 MiB) installers; `removeUnusedCommands` trims unused core commands at build.
+- Desktop release: `pnpm tauri build` produces `zee-desktop.exe` (~5.3 MB) plus MSI (~4.05 MiB) and NSIS (~3.59 MiB) installers; `removeUnusedCommands` trims unused core commands at build.
 - Budgets: binary <25 MB ✅; web main chunk ≈31 KB gz ✅ (Monaco lazy); sidecar heap idle not yet formally profiled.
-- Per-thread isolation: each agent runs in `~/.orchestrator/worktrees/<threadId>` on branch `orch/<short>`, with checkpoints and a "Commit & PR" landing action.
-- Settings persist to `~/.orchestrator/config.json`; events journal to `~/.orchestrator/events/<hash>.jsonl`.
-- Updates: Settings → Updates holds an `autoUpdate` toggle (on by default) plus `includeMajor` (on by default). The value persists in settings and is exposed on `AppConfig.updates`; the live Tauri updater wiring/signing is deferred until a signed release endpoint exists.
+- Per-thread isolation: each agent runs in `~/.zee/worktrees/<threadId>` on branch `orch/<short>`, with checkpoints and a "Commit & PR" landing action.
+- Settings persist to `~/.zee/config.json`; events journal to `~/.zee/events/<hash>.jsonl`.
+- Updates: Settings → Updates holds an `autoUpdate` toggle (on by default) plus `Developer Settings` (off by default). Auto-update installs stable releases only; Developer Settings opts into prerelease, nightly, and dev builds. Downloads are sha256-verified, and packaged builds launch the installer automatically.
 
 ### Remaining (not blocking v1)
-- Sidecar idle-heap profiler + cold-start numbers; SQLite persistence (currently in-memory + JSONL journal); auto-update channel.
+- Sidecar idle-heap profiler + cold-start numbers; SQLite persistence (currently in-memory + JSONL journal); signed updater channel.
 
 ---
 
-Approved demo UI: `orchestrator-demo.html`. Production scaffold begins on your **"go"**.
+Production scaffold begins on your **"go"**.

@@ -1,11 +1,11 @@
-# AGENTS.md — Orchestrator
+# AGENTS.md — Zee
 
 Guidance for AI agents working in this repo.
 
 ## What this is
 A dark desktop IDE (Tauri 2) that orchestrates local coding harnesses:
 **OpenCode** (full agent runtime) and **Antigravity** (model + MCP source).
-Product spec: `README.md`. Approved demo UI: `orchestrator-demo.html`.
+Product spec: `README.md`.
 
 ## Layout
 ```
@@ -17,7 +17,7 @@ apps/desktop         Tauri 2 shell (Rust) — requires `rustup`/cargo
 ```
 
 ## Architecture rules
-- The **sidecar is the single authority**. UI is dumb; it depends on `@orchestrator/contracts`,
+- The **sidecar is the single authority**. UI is dumb; it depends on `@zee/contracts`,
   never on concrete adapters (DIP).
 - **Event sourcing**: every state change is a domain event appended to the store, then
   projected into the read model. Reconnecting clients call `replayEvents(fromSeq)`.
@@ -59,8 +59,8 @@ apps/desktop         Tauri 2 shell (Rust) — requires `rustup`/cargo
 
 ## MCP routing to agents (verified)
 - `McpManager` collects discovered servers and `OpenCodeMcpBridge` writes two profiles under
-  `~/.orchestrator/`: `opencode.agents.json` (routed servers + the built-in `orchestrator`
-  server) and `opencode.orchestrator.json` (only the built-in; every third-party server is
+  `~/.zee/`: `opencode.agents.json` (routed servers + the built-in `zee`
+  server) and `opencode.zee.json` (only the built-in; every third-party server is
   written with `enabled:false`).
 - **Third-party MCP is opt-in.** A server is injected into agents only when its `route` flag is
   set (Settings → MCP → "Share with agents"). The flag defaults to `false`; `enabled` merely
@@ -70,7 +70,7 @@ apps/desktop         Tauri 2 shell (Rust) — requires `rustup`/cargo
   **merges** the profile with the user's global config (verified), so omitting a server would
   let the global entry re-enable it.
 - `OpenCodeAdapter` spawns `opencode serve`/`opencode run` with `OPENCODE_CONFIG` selected by
-  MCP profile. The orchestrator session uses the orchestrator profile; subagents use the agents
+  MCP profile. The Zee session uses the Zee profile; subagents use the agents
   profile.
 - The bridge files can contain tokens; they are written to the user home (outside the repo) with
   mode 0600. Never copy them into the repo.
@@ -83,10 +83,10 @@ apps/desktop         Tauri 2 shell (Rust) — requires `rustup`/cargo
 - `McpClient.listTools()` records the serialized schema size; `McpServerConfig.schemaChars`
   surfaces it in Settings next to the tool count (~chars/4 tokens). Servers above ~20k tokens
   show a warning when shared with agents.
-- The orchestrator session auto-compacts after a turn when usage exceeds 70% of the model's
+- The Zee session auto-compacts after a turn when usage exceeds 70% of the model's
   context window (`OpenCodeAdapter.compact` → `POST /session/:id/summarize`); if that fails it
   rotates to a fresh OpenCode session and relies on the memory summary.
-- Orchestrator MCP reads are bounded: `thread_read` last 30 messages / 12k chars,
+- Zee MCP reads are bounded: `thread_read` last 30 messages / 12k chars,
   `agent_registry` 20 rows / 120-char tails, `summarize` 1.5k, `thread_list` 30,
   `memory_list` 20. `MemoryStore.render` caps summary/notes/agents/recent at ~6k chars.
 
@@ -104,16 +104,20 @@ apps/desktop         Tauri 2 shell (Rust) — requires `rustup`/cargo
 - The OpenAPI spec is served at `GET /doc` while a server is running — use it to discover routes.
 
 ## Persistence (verified)
-- `EventStore` optionally appends to a JSONL journal at `~/.orchestrator/events/<hash>.jsonl`
+- `EventStore` optionally appends to a JSONL journal at `~/.zee/events/<hash>.jsonl`
   (buffered, 100 ms / 256-event flush; `close()` flushes on shutdown). `index.ts` calls
   `store.load()` and replays into the `ReadModel` before boot; old `running` threads are marked
   `stopped` on startup. Journals are per-workspace and can contain config snapshots (no secrets).
-- **User settings** persist to `~/.orchestrator/config.json` via `config/SettingsStore.ts`
+- **User settings** persist to `~/.zee/config.json` via `config/SettingsStore.ts`
   (`model`, per-id `harnesses`/`mcp`/`skills` boolean overrides, `mcpRoute` opt-ins, and
-  `updates.autoUpdate` / `updates.includeMajor` — both default **on**). Re-applied after `config.assemble()` so toggles
-  survive restart. `SettingsStore` with no file path is in-memory (used by unit tests). The
-  `SetUpdateSettings` command updates them; they surface on `AppConfig.updates`. The live Tauri
-  updater wiring/signing is intentionally deferred until a signed release endpoint exists.
+  `updates.autoUpdate` (default **on**) / `updates.developerSettings` (default **off**)).
+  Re-applied after `config.assemble()` so toggles survive restart. `SettingsStore` with no file
+  path is in-memory (used by unit tests). The `SetUpdateSettings` command updates them; they
+  surface on `AppConfig.updates`.
+- `updates/UpdateService.ts` checks GitHub releases. Auto-update installs **stable** releases
+  only; `developerSettings` opts into prerelease, nightly, and dev builds. Downloads require a
+  GitHub `sha256` digest; packaged builds launch the NSIS/MSI installer. `ZEE_UPDATER=1` is set
+  by the Tauri shell in release builds; dev runs do not auto-install.
 - On WS reopen the client calls `replayEvents(lastSeq + 1)` (`session.svelte.ts onOpen`) to
   recover events missed while disconnected.
 
@@ -130,7 +134,7 @@ apps/desktop         Tauri 2 shell (Rust) — requires `rustup`/cargo
   `stop()` → `pool.disposeAll()`. Unit-tested with an injected factory (`OpenCodeServerPool.test.ts`).
 
 ## Multi-agent isolation (verified)
-- Each `StartThread` gets its own git worktree at `~/.orchestrator/worktrees/<threadId>` on
+- Each `StartThread` gets its own git worktree at `~/.zee/worktrees/<threadId>` on
   branch `orch/<shortId>` (`git/WorktreeService.ts`, from `HEAD`). The OpenCode session cwd is the
   worktree, so parallel agents never collide. Requires the workspace to be a git repo with ≥1
   commit; otherwise the thread falls back to the shared workspace (no `branch`/`worktree`).
@@ -158,7 +162,7 @@ apps/desktop         Tauri 2 shell (Rust) — requires `rustup`/cargo
   (branch `<select>`, per-file stage, staged/unstaged diff toggle, PR title/body).
 
 ## Desktop (verified)
-- `pnpm tauri build` succeeds: `orchestrator-desktop.exe` ~5.3 MB + MSI/NSIS installers; cfg is
+- `pnpm tauri build` succeeds: `zee-desktop.exe` ~5.3 MB + MSI/NSIS installers; cfg is
   `build.removeUnusedCommands: true` and `app.security.csp` (not null). `tauri-plugin-dialog` +
   `restart_sidecar(workspace)` command back the TitleBar "Open folder" picker; `RpcClient.setUrl`
   reconnects and `session.onOpen` re-bootstraps when `lastSeq < 0`.

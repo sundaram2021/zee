@@ -1,4 +1,4 @@
-# Orchestrator Sidecar — Test Readme
+# Zee Sidecar — Test Readme
 
 A **test document** for the split markdown view: the left pane is the editable
 *source* and the right pane is the live **preview**. Edit either side's source and
@@ -55,7 +55,7 @@ pnpm test
 
 Open files directly from the preview:
 
-- `src/Orchestrator.ts`
+- `src/Zee.ts`
 - `src/git/GitService.ts`
 - [README at repo root](https://github.com/sundaram2021/orchestrator)
 
