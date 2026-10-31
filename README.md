@@ -1,194 +1,251 @@
-# Zee — Product & Implementation Plan
+<p align="center">
+  <img src="zee.svg" width="76" alt="Zee logo" />
+</p>
 
-A **dark, desktop IDE** that orchestrates two local coding harnesses — **OpenCode** (full agent runtime) and **Antigravity** (model + MCP source) — from one surface. Own your subscriptions; we orchestrate, you keep your plans. Minimal memory footprint, fast startup, SOLID/DRY/YAGNI throughout.
+<h1 align="center">Zee</h1>
 
-## 1. What we're actually building
+<p align="center">
+  <strong>A local-first desktop IDE for orchestrating coding agents.</strong><br />
+  Run agents in isolated git worktrees. Bring your own models, MCP servers, and skills.
+</p>
 
-A Tauri 2 desktop app with:
-- A code editor (Monaco) with file tree, tabs, git diff, markdown preview.
-- A dual-mode UI:
-  - **IDE mode**: editor-centric with file explorer and docked chat.
-  - **Agent mode**: horizontal columns of independent agents + history sidebar.
-- An Zee chat dock that starts a **new independent agent per message**.
-- Direct control of OpenCode sessions; Antigravity used as model/MCP source (no headless agent API).
-- MCP servers (from Antigravity configs + opencode config + Engram), opt-in per server before their tools are routed into agent turns.
-- Global agent-skills (`SKILL.md`) discovered and injectable.
-- Git integration: status, diff, branch, one-click commit/PR.
+<p align="center">
+  <a href="https://github.com/sundaram2021/zee/releases"><img src="https://img.shields.io/github/v/release/sundaram2021/zee?include_prereleases&sort=semver&color=f97316" alt="Latest release" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-f97316.svg" alt="MIT license" /></a>
+  <a href="https://www.typescriptlang.org/"><img src="https://img.shields.io/badge/TypeScript-strict-3178c6?logo=typescript&logoColor=white" alt="TypeScript strict" /></a>
+  <a href="https://tauri.app/"><img src="https://img.shields.io/badge/Tauri-2-24c8db?logo=tauri&logoColor=white" alt="Tauri 2" /></a>
+  <a href="#contributing"><img src="https://img.shields.io/badge/PRs-welcome-f43f5e.svg" alt="PRs welcome" /></a>
+</p>
 
-## 2. Feature list
+<p align="center">
+  <img src="docs/welcome.png" alt="Zee welcome screen" width="920" />
+</p>
 
-**Workspace & files**
-- Open folder as workspace; file tree with expand/collapse.
-- Multi-tab editor (Monaco) with syntax highlighting, search-in-file.
-- Git diff view (hunk-level) and Markdown preview toggle.
-- Create/rename/delete file via context.
+Zee is an open-source, local-first desktop IDE that puts a real code editor, a multi-agent workspace, and your local coding harnesses in one window. It does not resell tokens or proxy your subscriptions. It orchestrates the tools you already use: **OpenCode** for agent execution and **Antigravity** as a model and MCP source.
 
-**Agents**
-- Each chat message spawns an independent agent column (own transcript, status, stop control).
-- Per-agent: harness, model, status (running/stopped/done), tool calls, code diffs.
-- Clear finished, stop agent, retry, fork from thread.
-- History sidebar with search, grouped Running/History.
+Every message can become an independent agent thread with its own git worktree. Parallel agents can work on the same repository without stepping on each other. When a thread is done, commit and open a PR, merge it locally, or discard it.
 
-**Harnesses**
-- OpenCode: full adapter using `opencode serve` (sessions, turns, interrupt, approvals, fork/continue).
-- Antigravity: model list + MCP config + launch IDE (status "model source only").
-- Harness toggle enable/disable; per-harness model list.
+## Why Zee
 
-**Model selector**
-- Two-level menu: harness -> model, with search, recents (localStorage).
-- Assigned model shows in status bar.
+- **Local-first by design.** The UI, the event store, and the agent runtime live on your machine. Zee has no hosted backend and no telemetry.
+- **Parallel without collisions.** Each thread gets its own git worktree and branch, so agents can run side by side.
+- **Your subscriptions, your models.** Use the harnesses and providers you already pay for. Zee does not resell inference.
+- **Inspectable state.** Every change is a domain event. Reconnecting clients replay events and rebuild the exact UI.
+- **Built to extend.** Harnesses implement one lean adapter interface. A new harness is a new adapter, not a rewrite.
+- **Open source.** MIT licensed. Read the code, fork it, shape it.
 
-**MCP**
-- Merge configs from:
-  - `~/.config/opencode/opencode.json` (mcp block)
-  - `~/.gemini/antigravity/mcp_config.json`
-  - `~/.gemini/antigravity-ide/mcp_config.json`
-  - Engram remote.
-- Connect only when enabled; list tools/resources; call tool; show status.
-- Settings modal with toggles and tool preview.
+## Features
 
-**Skills**
-- Scan: `~/.agents/skills`, `~/.config/opencode/skills`, `~/.claude/skills`.
-- Parse YAML frontmatter (`name`, `description`).
-- Enable/disable; inject enabled into agent system context.
-- Slash invocation: `/skill-name`.
+### Workspace and editor
+- Open a folder, clone a repository, or jump back into a recent workspace.
+- Monaco editor with tabs, syntax highlighting, and in-file search.
+- File tree with create, rename, and delete actions.
+- Git diff view and Markdown preview.
 
-**Chat / dock**
-- Enter send, Shift+Enter newline; hint `@file · /skill · /mcp`.
-- Streaming markdown; tool-call cards; per-thread git checkpoints + diff review.
-- Auto-route or manual harness per message.
+### Multi-agent workspace
+- Each prompt runs as its own agent column with an independent transcript.
+- Live streaming output, tool-call cards, status, stop, retry, and fork controls.
+- History sidebar with search and running/history grouping.
+- Per-thread model and harness selection.
 
-**Git**
-- Branch, status count, staged/unstaged.
-- Per-file status/stage; branch switch; one button commit → push → PR (per agent branch).
+### Isolated execution
+- Each thread runs in `~/.zee/worktrees/<threadId>` on branch `orch/<shortId>`.
+- Agents never share a working directory, so parallel edits do not collide.
+- Checkpoints are git commits in the thread worktree and can be restored.
+- Land work with **Commit & PR**, merge locally, or discard the worktree.
 
-**Settings modal**
-- Harnesses, MCP Servers, Skills sections.
-- Switches persist to sidecar state (+ user config file).
+### Harnesses and models
+- **OpenCode** is the full agent runtime: sessions, turns, streaming, tools, and interrupts.
+- **Antigravity** contributes models and MCP configuration.
+- Two-level model picker with search and recent models.
+- Harness enable/disable and per-harness model lists.
 
-## 3. How it works (runtime flow)
+### MCP
+- Discovers servers from OpenCode, Antigravity, and Engram.
+- Connects only when enabled and exposes tools, resources, and status.
+- Third-party MCP routing is **opt-in** per server.
+- Shows serialized tool-schema size so a 100k-token server does not silently consume every request.
+- Test panel for calling a tool with JSON arguments.
 
-1. **Launch**: Tauri starts → Rust spawns Node sidecar (`services/sidecar`) → sidecar prints port → Tauri opens webview pointing to bundled Svelte app.
-2. **Client connect**: Svelte WS client connects to `ws://127.0.0.1:$PORT` with auto-reconnect + sequence replay.
-3. **Bootstrap**: client sends `getConfig` → harness/MCP/skills state; `getSnapshot` → threads/read model.
-4. **User sends message** (dock): client `dispatchCommand({ kind: 'StartThread', prompt, model })`.
-5. **Sidecar** creates thread, starts OpenCode session, streams provider events into event store → read model → push `domainEvent` to clients.
-6. **UI** creates agent column, appends messages as events arrive, marks done on `TurnCompleted`.
-7. **Tools/MCP**: agent turn requests tool → sidecar routes to MCP client or local fs/git → result appended as `ToolCalled` event → shown as card.
-8. **Skills**: enabled skills concatenated into system prompt before `sendTurn`.
-9. **Exit**: Tauri `Exit` kills sidecar + all child process groups (opencode serve, MCP stdio).
+### Skills
+- Discovers `SKILL.md` files from `~/.agents/skills`, `~/.config/opencode/skills`, and `~/.claude/skills`.
+- Parses YAML frontmatter and lets you enable skills per workspace.
+- Injects enabled skills into the agent system prompt.
+- Invoke a skill from chat with `/skill-name`.
 
-Event sourcing means a reconnecting client calls `replayEvents(fromSeq)` and reconstructs exact UI; no duplicate state.
+### Git
+- Status, staged/unstaged diffs, per-file staging, and branch switching.
+- Commit and open a PR from a thread branch.
+- Local merge and worktree discard flows.
+- Graceful fallback when `gh` or a remote is not configured.
 
-## 4. Architecture
+### Updates
+- Auto-update is on by default and installs **stable** releases only.
+- **Developer Settings** opts into prerelease, nightly, and dev builds.
+- Downloads are verified against the GitHub asset SHA-256 digest.
+- Packaged builds launch the NSIS/MSI installer; development runs do not auto-install.
 
-```
-┌─ Tauri webview (Svelte 5, lazy Monaco/Xterm) ──────┐
-│   WS client: typed RPC + event replay               │
-└──────────┬─────────────────────────────────────────┘
-           │ ws://127.0.0.1:$PORT
-┌──────────▼─────────────────────────────────────────┐
-│ Node sidecar (single authority)                    │
-│  WS/HTTP · EventStore · ReadModel · AdapterManager │
-│  McpManager · SkillsLoader · GitService · Files    │
-└───┬──────────────┬──────────────────┬────────────┘
-    │              │                  │
- opencode serve   antigravity models  MCP clients (SDK)
- (JSON-RPC/SSE)   (source only)       over stdio/sse/http
-```
+## Quick start
 
-**Contracts** (`packages/contracts`): schema-only (zod). WS methods + domain events + read-model. Inferred TS types, no `any`. Complexity at adapter boundary; orchestration pure; UI dumb (SOLID).
+### Install a release
 
-**Adapters** implement one interface (OCP — adding a provider needs no Zee change):
-```
-interface HarnessAdapter {
-  id: string; status: 'connected'|'error'|'disabled'|'model-source-only';
-  detect(): Promise<boolean>;
-  start(): Promise<void>;
-  stop(): Promise<void>;
-  startSession(cwd: string): Promise<SessionHandle>;
-  sendTurn(s: SessionHandle, prompt: string, model: string): AsyncIterable<ProviderEvent>;
-  interrupt(s: SessionHandle): Promise<void>;
-}
+Download the latest build from [GitHub Releases](https://github.com/sundaram2021/zee/releases/latest). Current installers target **Windows x64**. The Tauri shell is cross-platform, but other platforms are not packaged yet.
+
+### Build from source
+
+```bash
+git clone https://github.com/sundaram2021/zee.git
+cd zee
+pnpm install
+
+# sidecar + web UI with hot reload
+pnpm dev
+
+# or launch the desktop shell
+pnpm tauri
 ```
 
-## 5. UI layout (dark tokens from demo)
+### Prerequisites
 
-- Title bar: app name/project, mode toggle (Agent/IDE), right-aligned model pill + MCP count.
-- Body three columns: left file tree (IDE mode), main workspace (IDE/Agent), right history (Agent mode).
-- Bottom dock (always): Zee chat, model picker, hints, send.
-- Status bar: harness conn, MCP count, skills count, antigravity warning, mode, model, agents running, cursor.
+| Requirement | Needed for |
+| --- | --- |
+| Node.js 20+ | Sidecar and web UI |
+| pnpm 11+ | Workspace install and scripts |
+| Git | Worktrees, checkpoints, and PR landing |
+| Rust stable + platform toolchain | Tauri desktop shell |
+| [OpenCode CLI](https://opencode.ai) | Agent runtime |
+| GitHub CLI (`gh`) | Optional: Commit & PR |
+| Antigravity | Optional: model and MCP source |
 
-CSS uses token variables; only dark theme; system fonts.
+On Windows, install the MSVC Build Tools when setting up Rust. If `opencode` is not on `PATH`, install it before starting Zee.
 
-## 6. Performance & memory budget
+## Development
 
-- App binary `<25 MB`; web `<250 KB` gz (excluding lazy Monaco/Xterm); sidecar heap `<80 MB` idle.
-- Cargo: `lto=true`, `codegen-units=1`, `opt-level="s"`, `panic="abort"`, `strip=true`.
-- tauri.conf: `removeUnusedCommands=true`; minimal ACL (sidecar execute, dialog).
-- Vite: `manualChunks` (monaco, xterm), esbuild minify, source maps off in prod, tree-shake.
-- Runtime: MCP disabled by default; virtualized columns; debounced watchers; abort on teardown; process group kill on exit.
-- Memory is a library, not a service: Engram stays remote HTTP; local skills parsed lazily.
+```bash
+pnpm dev        # sidecar + web, hot reload
+pnpm tauri      # desktop shell (builds contracts and sidecar first)
+pnpm sidecar    # sidecar only
+pnpm web        # web UI only
+pnpm build      # contracts, sidecar, and web production build
+pnpm test       # unit tests
+pnpm typecheck  # build contracts, then typecheck every package
+pnpm lint       # lint every package that defines a lint script
+```
 
-## 7. SOLID/DRY/YAGNI mapping
-- SRP: `McpManager` (lifecycle) vs `McpClient` (I/O); `AgentRun` state vs view.
-- OCP: new harness = new adapter only.
-- LSP/ISP: all adapters satisfy lean interface; optional capabilities via separate contracts.
-- DIP: UI depends on contracts, not concrete adapters.
-- DRY: one protocol schema, one message renderer, one settings list generator.
-- YAGNI: in-memory event store default; no plugin registry; no cloud sync; no mobile app now.
+The Rust shell lives in `apps/desktop/src-tauri`. Use `cargo check` and `cargo fmt` there when changing desktop code.
 
-## 8. Discovery paths (already verified on this machine)
+## Architecture
 
-- OpenCode: `/c/Program Files/nodejs/opencode` (v1.19.0), config `~/.config/opencode/opencode.json`, accounts `~/.config/opencode/antigravity-accounts.json`, skills `~/.config/opencode/skills`.
-- Antigravity IDE: `~/.AppData/Local/Programs/Antigravity IDE`, CLI `antigravity-ide.cmd`, MCP configs `~/.gemini/antigravity/mcp_config.json` and `antigravity-ide/mcp_config.json`.
-- Global skills: `~/.agents/skills` (factory-fleet, find-skills, fix-the-issue, tech-explainer, video-to-context).
-- Engram memory MCP: `https://www.engram-memory.com`.
+```text
+┌────────────────────────────────────────────────────┐
+│ Tauri 2 shell (Rust)                               │
+│  └─ Svelte 5 webview (Monaco, typed WS client)     │
+│       request/response RPC + event replay           │
+└─────────────────────────┬──────────────────────────┘
+                          │ ws://127.0.0.1
+┌─────────────────────────▼──────────────────────────┐
+│ Node sidecar — the single authority                │
+│  EventStore → ReadModel → connected clients        │
+│  AdapterManager · McpManager · SkillsLoader        │
+│  GitService · WorktreeService · FilesService       │
+└───────┬───────────────────────┬────────────────────┘
+        │                       │
+  opencode serve           MCP clients
+  (JSON-RPC / SSE)         stdio · SSE · HTTP
+```
 
-## 9. Phases & tasks
+Zee is built around a few deliberate constraints:
 
-1. **Scaffold** — workspace, contracts, sidecar WS ping, Tauri + Svelte stub, AGENTS.md.
-2. **OpenCode adapter** — spawn serve, session/turn/interrupt, streaming events.
-3. **Editor** — file tree, tabs, Monaco (lazy), diff toggle, markdown view.
-4. **Git** — status/diff/branch; commit flow.
-5. **MCP** — config loader, clients, tool routing, settings UI.
-6. **Skills** — loader + injection + slash invocation.
-7. **Antigravity** — model source + IDE launcher + status labels.
-8. **Polish** — agent columns, history search, virtualization, perms.
-9. **Perf/memory** — profiling, leak check, cold start, bundle.
-10. **Packaging** — tauri build, updater, installer.
+- **The sidecar is the single authority.** The UI is intentionally dumb and depends only on `@zee/contracts`, never on concrete adapters.
+- **Event sourcing.** Every state change is appended to the store and projected into a read model. Reconnecting clients call `replayEvents(fromSeq)` and recover without duplicate state.
+- **Adapters at the boundary.** Harnesses satisfy one lean `HarnessAdapter` interface. Adding a provider means adding an adapter, not editing orchestration code.
+- **Worktrees for isolation.** Parallel agents get separate directories and branches. The workspace stays clean until you land a thread.
+- **Schemas first.** RPC, domain events, read models, and config are defined with zod. TypeScript types are inferred; there is no `any`.
 
-## 10. Commands (after scaffold)
+## Project layout
 
-- `pnpm dev` — sidecar + web + tauri (hot reload).
-- `pnpm sidecar` — sidecar only.
-- `pnpm build` — production build all.
-- `pnpm test` — unit + integration.
-- `pnpm lint` / `pnpm typecheck`.
-- `cargo fmt && cargo clippy` — Rust.
+```text
+apps/desktop        Tauri 2 shell (Rust)
+apps/web            Svelte 5 + Vite UI (lazy Monaco)
+services/sidecar    Node authority: WS/HTTP, events, adapters, MCP, git, files
+packages/contracts  zod schemas for RPC, domain events, read model, config
+docs                Screenshots and documentation assets
+```
 
-## 11. Open questions
-- Terminal emulator needed? (Currently xterm planned for sidecar logs; remove if YAGNI.)
-- Persist threads across restarts (SQLite) or in-memory only?
-- Auto-update channel (tauri updater) — needed for v1?
+## Runtime flow
 
-## 12. Non-goals (YAGNI)
-- No cloud sync, no mobile app, no arbitrary provider plugin system, no theme beyond dark.
-- No reimplementing agent tooling; reuse harness + MCP tools.
-- No billing/token resale.
+1. Tauri starts the Node sidecar and waits for its loopback port.
+2. The webview connects over WebSocket and bootstraps config and snapshot state.
+3. A prompt dispatches `StartThread`; the sidecar creates a worktree and an OpenCode session.
+4. Provider events stream into the event store, through the read model, and out to clients.
+5. Tool calls route to MCP clients or local git/files services and appear as event-backed cards.
+6. Enabled skills are injected as the system prompt before the turn starts.
+7. On exit, the Rust shell kills the sidecar and its entire process tree, including `opencode serve` and stdio MCP servers.
 
-## 13. Implementation status (verified on this machine)
+## Configuration
 
-- Gates: `pnpm typecheck` (0 errors/0 warnings), `pnpm build`, `pnpm test` (32 passing), `cargo build` — all green.
-- Desktop release: `pnpm tauri build` produces `zee-desktop.exe` (~5.3 MB) plus MSI (~4.05 MiB) and NSIS (~3.59 MiB) installers; `removeUnusedCommands` trims unused core commands at build.
-- Budgets: binary <25 MB ✅; web main chunk ≈31 KB gz ✅ (Monaco lazy); sidecar heap idle not yet formally profiled.
-- Per-thread isolation: each agent runs in `~/.zee/worktrees/<threadId>` on branch `orch/<short>`, with checkpoints and a "Commit & PR" landing action.
-- Settings persist to `~/.zee/config.json`; events journal to `~/.zee/events/<hash>.jsonl`.
-- Updates: Settings → Updates holds an `autoUpdate` toggle (on by default) plus `Developer Settings` (off by default). Auto-update installs stable releases only; Developer Settings opts into prerelease, nightly, and dev builds. Downloads are sha256-verified, and packaged builds launch the installer automatically.
+| Path | Purpose |
+| --- | --- |
+| `~/.zee/config.json` | User settings: model, harness/MCP/skill toggles, update channel |
+| `~/.zee/events/<hash>.jsonl` | Per-workspace event journal |
+| `~/.zee/worktrees/<threadId>` | Isolated agent worktrees |
+| `~/.zee/memory/<hash>.json` | Workspace memory store |
+| `~/.zee/opencode.agents.json` | Generated OpenCode profile for subagents |
+| `~/.zee/opencode.zee.json` | Generated OpenCode profile for the Zee session |
+| `~/.zee/updates/` | Downloaded update installers |
 
-### Remaining (not blocking v1)
-- Sidecar idle-heap profiler + cold-start numbers; SQLite persistence (currently in-memory + JSONL journal); signed updater channel.
+Zee reads existing configuration instead of copying it into the repository:
 
----
+- OpenCode: `~/.config/opencode/opencode.json`
+- Antigravity MCP: `~/.gemini/antigravity/mcp_config.json` and `~/.gemini/antigravity-ide/mcp_config.json`
+- Skills: `~/.agents/skills`, `~/.config/opencode/skills`, `~/.claude/skills`
 
-Production scaffold begins on your **"go"**.
+Generated OpenCode profiles can contain tokens. They are written outside the repository with mode `0600`. Never commit them.
+
+## Security
+
+- The sidecar listens on loopback only.
+- MCP configuration and credentials are read at runtime from your home directory.
+- Third-party MCP tools are not exposed to agents unless you explicitly route them.
+- Zee runs agents with your local user permissions. Review diffs and checkpoints before landing work.
+- There is no hosted Zee backend and no telemetry.
+
+## Contributing
+
+Contributions are welcome. Good first steps:
+
+1. Open an issue describing the bug or proposal.
+2. Fork the repository and create a focused branch.
+3. Make the change, add tests for behavior changes, and keep the architecture rules intact.
+4. Run the gates:
+
+```bash
+pnpm typecheck
+pnpm test
+pnpm build
+```
+
+5. Open a pull request with a clear description and screenshots for UI changes.
+
+Use conventional commit messages (`feat:`, `fix:`, `docs:`, `refactor:`, `test:`). Keep the sidecar as the source of truth, put orchestration logic in the sidecar, and keep the UI dependent on contracts. Read [`AGENTS.md`](AGENTS.md) before larger changes.
+
+## Status
+
+Zee is under active development. The event schemas and internal APIs may change before a stable `1.0`. Current release: `v0.5.0-dev.1`.
+
+Planned work:
+
+- SQLite-backed persistence alongside the JSONL journal
+- Signed update channels and broader platform packaging
+- More harness adapters
+- Performance and memory profiling for long-running sessions
+
+## License
+
+[MIT](LICENSE) © 2026 Sundaram Kumar Jha
+
+## Acknowledgements
+
+Zee stands on the shoulders of [OpenCode](https://opencode.ai), Antigravity, [Tauri](https://tauri.app/), [Svelte](https://svelte.dev/), [Monaco Editor](https://microsoft.github.io/monaco-editor/), [zod](https://zod.dev/), [ws](https://github.com/websockets/ws), [cross-spawn](https://github.com/moxystudio/node-cross-spawn), and [Lucide](https://lucide.dev/).
+
+Built for people who want to own their agent stack.
