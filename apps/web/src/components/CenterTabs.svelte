@@ -3,6 +3,7 @@
   import { MessagesSquare, X } from "@lucide/svelte";
   import { fileIcon } from "../lib/icons";
   import { baseName } from "../lib/paths";
+  import { isZeeKind } from "@zee/contracts";
 
   const editing = $derived(session.view === "editor" && !!session.activeFile);
   const convActive = (id: string): boolean => !editing && session.activeThreadId === id;
@@ -24,7 +25,7 @@
         <span class="ctname" title={thread.title}>{thread.title}</span>
         {#if thread.status === "running"}<span class="run"></span>{/if}
         {#if thread.unread}<span class="unread" title="Unread output"></span>{/if}
-        {#if thread.kind !== "orchestrator"}
+        {#if !isZeeKind(thread.kind)}
           <span
             class="x"
             role="button"

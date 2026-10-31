@@ -1,4 +1,4 @@
-import type { Usage } from "@orchestrator/contracts";
+import type { Usage } from "@zee/contracts";
 
 export const fmtTokens = (n: number): string => {
   if (!Number.isFinite(n) || n <= 0) return "0";

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
-  import type { ThreadView } from "@orchestrator/contracts";
+  import type { ThreadView } from "@zee/contracts";
   import { Square } from "@lucide/svelte";
   import { session } from "../lib/session.svelte";
   import { matchMcpServer, mcpLeaf } from "../lib/tools";
@@ -70,12 +70,12 @@
 
 <style>
   .live-wrap {
-    background: linear-gradient(90deg, rgba(61, 110, 245, 0.1), rgba(61, 110, 245, 0.02));
+    background: linear-gradient(90deg, rgba(251, 146, 60, 0.1), rgba(251, 146, 60, 0.02));
     border-bottom: 1px solid var(--border-soft);
     flex-shrink: 0;
   }
   .live-wrap.err {
-    background: linear-gradient(90deg, rgba(242, 109, 109, 0.12), transparent);
+    background: linear-gradient(90deg, rgba(244, 63, 94, 0.12), transparent);
   }
   .live {
     display: flex;
@@ -135,7 +135,7 @@
   }
   .stop:hover {
     color: var(--red);
-    border-color: rgba(242, 109, 109, 0.4);
+    border-color: rgba(244, 63, 94, 0.4);
   }
   .dots {
     display: inline-flex;

@@ -1,4 +1,4 @@
-import type { McpServerConfig } from "@orchestrator/contracts";
+import type { McpServerConfig } from "@zee/contracts";
 
 export type ToolCategory =
   | "run"

@@ -1,4 +1,4 @@
-import type { McpServerConfig, ThreadView, ToolView } from "@orchestrator/contracts";
+import type { McpServerConfig, ThreadView, ToolView } from "@zee/contracts";
 import {
   matchMcpServer,
   mcpLeaf,
@@ -32,7 +32,7 @@ export interface ToolContext {
   servers?: McpServerConfig[];
 }
 
-const ORCH_ACTIONS: Record<string, string> = {
+const ZEE_ACTIONS: Record<string, string> = {
   capabilities: "Checked capabilities",
   create_thread: "Created agent",
   delegate_task: "Delegated task",
@@ -176,8 +176,8 @@ export const describeTool = (tool: ToolView, ctx: ToolContext = {}): ToolPresent
   const truncated = tool.truncated === true;
   const failed = tool.ok === false;
 
-  if (name.startsWith("orchestrator_")) {
-    const leaf = name.replace(/^orchestrator_/, "");
+  if (name.startsWith("zee_")) {
+    const leaf = name.replace(/^zee_/, "");
     const target = humanizeIds(toolSummary(name, tool.args), threads) || toolLabel(leaf);
     let preview = previewOf(body);
     if (leaf.startsWith("memory") && body.kind === "text") preview = clip(firstLine(body.text), 90);
@@ -191,7 +191,7 @@ export const describeTool = (tool: ToolView, ctx: ToolContext = {}): ToolPresent
     else if (leaf === "task_cancel" || leaf === "thread_interrupt") preview = "stopped";
     return {
       category: "agent",
-      action: ORCH_ACTIONS[leaf] ?? toolLabel(leaf),
+      action: ZEE_ACTIONS[leaf] ?? toolLabel(leaf),
       target,
       preview: failed ? "failed" : preview,
       body: humanizeBody(body, threads),

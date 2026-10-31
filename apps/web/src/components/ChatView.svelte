@@ -1,18 +1,19 @@
 <script lang="ts">
-  import { GitBranch, Paperclip, Gauge, User, Info } from "@lucide/svelte";
-  import { session, harnessOf, harnessName } from "../lib/session.svelte";
+  import { GitBranch, Paperclip, Gauge, User, Info, CircleCheck } from "@lucide/svelte";
+  import { requiredCheckIds, session, harnessOf, harnessName } from "../lib/session.svelte";
   import { fmtTokens, contextUsed, contextPct, usageTooltip } from "../lib/usage";
   import Message from "./Message.svelte";
   import Composer from "./Composer.svelte";
   import ProviderIcon from "./ProviderIcon.svelte";
   import LiveStatus from "./LiveStatus.svelte";
   import Logo from "./Logo.svelte";
+  import { isZeeKind } from "@zee/contracts";
 
   let scrollEl = $state<HTMLDivElement | null>(null);
 
   const thread = $derived(session.activeThread);
   const running = $derived(thread?.status === "running");
-  const isOrchestrator = $derived(!thread || thread.kind === "orchestrator");
+  const isZee = $derived(!thread || isZeeKind(thread.kind));
   const sig = $derived.by(() => {
     const messages = thread?.messages ?? [];
     const last = messages[messages.length - 1];
@@ -25,6 +26,15 @@
     "Add a feature",
     "Write tests",
   ];
+
+  const setupNeeded = $derived(
+    !!session.preflight &&
+      (!session.preflight.onboardingDone ||
+        session.preflight.checks.some(
+          (c) => (requiredCheckIds as readonly string[]).includes(c.id) && !c.ok,
+        ) ||
+        session.preflight.checks.some((c) => c.fixable && !c.ok)),
+  );
 
   $effect(() => {
     void sig;
@@ -41,13 +51,18 @@
       <Logo flat size={44} />
       <div class="h1">What should we build?</div>
       <div class="sub">
-        Describe a task and the orchestrator dispatches it to an agent in its own git worktree, so parallel agents never collide.
+        Describe a task and Zee dispatches it to an agent in its own git worktree, so parallel agents never collide.
       </div>
       <div class="hero-chips">
         {#each suggestions as s (s)}
           <button class="hero-chip" onclick={() => session.suggest(s)}>{s}</button>
         {/each}
       </div>
+      {#if setupNeeded}
+        <button class="setup-cta" onclick={() => void session.startOnboarding()}>
+          <CircleCheck size={14} /> Finish setup
+        </button>
+      {/if}
     </div>
   </div>
 {/snippet}
@@ -95,7 +110,7 @@
   <div class="chat-scroll" bind:this={scrollEl}>
     {#if !thread}
       {@render hero()}
-    {:else if thread.kind === "orchestrator" && thread.messages.length === 0}
+    {:else if isZeeKind(thread.kind) && thread.messages.length === 0}
       {@render hero()}
     {:else if thread.messages.length === 0}
       <div class="chat-col" style="justify-content:center">
@@ -121,10 +136,10 @@
                 </div>
               {/if}
             </div>
-            {#if thread.kind === "orchestrator"}
+            {#if isZeeKind(thread.kind)}
               <span class="av av-user" title="You"><User size={14} /></span>
             {:else}
-              <span class="av av-user" title="Orchestrator"><Logo flat size={18} /></span>
+              <span class="av av-user" title="Zee"><Logo flat size={18} /></span>
             {/if}
           </div>
         {/if}
@@ -138,8 +153,8 @@
         {/each}
         {#if running && thread.messages[thread.messages.length - 1]?.role !== "assistant"}
           <div class="mrow asst">
-            {#if thread.kind === "orchestrator"}
-              <span class="av av-asst" title="Orchestrator"><Logo flat size={18} /></span>
+            {#if isZeeKind(thread.kind)}
+              <span class="av av-asst" title="Zee"><Logo flat size={18} /></span>
             {:else}
               <span class="av av-asst" title={harnessName(thread.harness)}>
                 <ProviderIcon id={thread.harness} color={harnessOf(thread.harness)?.color} size={16} />
@@ -154,17 +169,34 @@
     {/if}
   </div>
 
-  {#if isOrchestrator}
+  {#if isZee}
     <Composer />
   {:else}
     <div class="ro-note">
       <Info size={13} />
-      <span>Read-only view of the orchestrator ↔ agent exchange. Give this agent instructions from the Orchestrator chat.</span>
+      <span>Read-only view of the Zee ↔ agent exchange. Give this agent instructions from the Zee chat.</span>
     </div>
   {/if}
 </div>
 
 <style>
+  .setup-cta {
+    margin-top: 6px;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 7px 14px;
+    border-radius: 999px;
+    border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .setup-cta:hover {
+    filter: brightness(1.1);
+  }
   .working-line {
     display: flex;
     align-items: center;

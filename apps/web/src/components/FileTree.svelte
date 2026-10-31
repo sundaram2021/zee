@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { FileNode } from "@orchestrator/contracts";
+  import type { FileNode } from "@zee/contracts";
   import { FilePlus, RefreshCw, Search } from "@lucide/svelte";
   import { session } from "../lib/session.svelte";
   import { changeMap } from "../lib/git";
@@ -71,6 +71,18 @@
 <div class="right-head">
   Files
   <span class="spacer"></span>
+  <button
+    class="iconbtn"
+    title="Collapse all folders"
+    aria-label="Collapse all folders"
+    onclick={() => session.collapseAll()}
+  >
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <rect x="8.5" y="3" width="12.5" height="12.5" rx="2.4" />
+      <rect x="3" y="8.5" width="12.5" height="12.5" rx="2.4" />
+      <path d="M6.2 14.8h6.1" />
+    </svg>
+  </button>
   <button class="iconbtn" title="New file" onclick={() => { const name = prompt("New file name"); if (name?.trim()) void session.createPath(name.trim(), "file"); }}><FilePlus size={15} /></button>
   <button class="iconbtn" title="Refresh" onclick={() => void session.refreshTree()}><RefreshCw size={14} /></button>
 </div>

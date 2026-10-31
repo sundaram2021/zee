@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { ToolView } from "@orchestrator/contracts";
+  import type { ToolView } from "@zee/contracts";
   import { ChevronDown, ChevronRight, X, Plug, RotateCcw, Copy, Check } from "@lucide/svelte";
   import { session } from "../lib/session.svelte";
   import { fmtDuration } from "../lib/time";

@@ -31,22 +31,22 @@ interface WorkerEnvironment {
   },
 };
 
-monaco.editor.defineTheme("orchestrator-dark", {
+monaco.editor.defineTheme("zee-dark", {
   base: "vs-dark",
   inherit: true,
   rules: [
-    { token: "comment", foreground: "546e7a", fontStyle: "italic" },
-    { token: "keyword", foreground: "c792ea" },
-    { token: "string", foreground: "c3e88d" },
-    { token: "number", foreground: "f78c6c" },
+    { token: "comment", foreground: "6c6761", fontStyle: "italic" },
+    { token: "keyword", foreground: "fbbf24" },
+    { token: "string", foreground: "a3e635" },
+    { token: "number", foreground: "fb7185" },
   ],
   colors: {
-    "editor.background": "#0e0e0f",
-    "editor.foreground": "#d4d6dc",
-    "editorLineNumber.foreground": "#3a3a42",
-    "editorLineNumber.activeForeground": "#7c7c88",
-    "editor.selectionBackground": "#26406f",
-    "editorCursor.foreground": "#3d6ef5",
+    "editor.background": "#0a0b0e",
+    "editor.foreground": "#e8e3da",
+    "editorLineNumber.foreground": "#3a352f",
+    "editorLineNumber.activeForeground": "#7c7368",
+    "editor.selectionBackground": "#4a2a12",
+    "editorCursor.foreground": "#fb923c",
     "scrollbar.shadow": "#00000000",
     "scrollbarSlider.background": "#ffffff1f",
     "scrollbarSlider.hoverBackground": "#ffffff2e",

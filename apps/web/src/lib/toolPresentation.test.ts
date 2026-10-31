@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { McpServerConfig, ThreadView, ToolView } from "@orchestrator/contracts";
+import type { McpServerConfig, ThreadView, ToolView } from "@zee/contracts";
 import { describeTool } from "./toolPresentation";
 
 const tool = (over: Partial<ToolView>): ToolView => ({
@@ -63,10 +63,10 @@ test("read with metadata only collapses the body", () => {
   assert.deepEqual(p.body, { kind: "none" });
 });
 
-test("orchestrator thread ids are replaced with the agent title", () => {
+test("zee thread ids are replaced with the agent title", () => {
   const p = describeTool(
     tool({
-      tool: "orchestrator_task_status",
+      tool: "zee_task_status",
       args: JSON.stringify({ thread_id: "th_1" }),
       result: '"Builder" finished. All tests pass.',
       ok: true,

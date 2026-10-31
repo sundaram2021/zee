@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { ThreadView } from "@orchestrator/contracts";
+  import { isZeeKind, type ThreadView } from "@zee/contracts";
   import { Plus, Search, MoreHorizontal, Trash2, CornerDownRight } from "@lucide/svelte";
   import { session, harnessOf, harnessName } from "../lib/session.svelte";
   import { relTime, statusLabel } from "../lib/time";
@@ -8,13 +8,13 @@
 
   let q = $state("");
   const clearAll = async (): Promise<void> => {
-    if (!session.threads.some((t) => t.kind !== "orchestrator")) return;
+    if (!session.threads.some((t) => !isZeeKind(t.kind))) return;
     if (!confirm("Remove all chats from the sidebar? Running agents will be stopped.")) return;
     await session.clearAll();
   };
   const filtered = $derived(
     session.threads.filter(
-      (t) => t.kind !== "orchestrator" && (!q || t.title.toLowerCase().includes(q.toLowerCase())),
+      (t) => !isZeeKind(t.kind) && (!q || t.title.toLowerCase().includes(q.toLowerCase())),
     ),
   );
   const known = $derived(new Set(filtered.map((t) => t.id)));
@@ -80,7 +80,7 @@
     <div class="search-wrap">
       <span class="search-ic"><Search size={13} /></span>
       <input class="search has-ic" bind:value={q} placeholder="Search agents…" />
-      {#if session.threads.some((t) => t.kind !== "orchestrator")}
+      {#if session.threads.some((t) => !isZeeKind(t.kind))}
         <button class="clearbtn" title="Clear all chats" aria-label="Clear all chats" onclick={clearAll}>
           <Trash2 size={13} />
         </button>
@@ -142,7 +142,7 @@
       <span class="t" title={t.title}>{t.title}</span>
       {#if t.unread}<span class="tunread" title="Unread output"></span>{/if}
       <span class="tstat {dotClass(t.status)}">{statusLabel(t.status)}</span>
-      {#if t.kind !== "orchestrator"}
+      {#if !isZeeKind(t.kind)}
         <button class="tmenu" title="Session options" onclick={(e) => openMenu(e, t.id)}>
           <MoreHorizontal size={15} />
         </button>
@@ -227,7 +227,7 @@
     flex-shrink: 0;
   }
   .tstat.run {
-    color: var(--green);
+    color: var(--accent);
   }
   .tstat.err {
     color: var(--red);

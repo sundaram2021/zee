@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { MessageView, ThreadView } from "@orchestrator/contracts";
+  import { isZeeKind, type MessageView, type ThreadView } from "@zee/contracts";
   import { Brain, ChevronDown, ChevronRight, User, AlertTriangle, AlertCircle } from "@lucide/svelte";
   import { fmtDuration } from "../lib/time";
   import { harnessOf, harnessName } from "../lib/session.svelte";
@@ -16,7 +16,7 @@
     showAvatar = true,
   }: { message: MessageView; thread?: ThreadView; running?: boolean; showAvatar?: boolean } = $props();
 
-  const subagent = $derived(!!thread && thread.kind !== "orchestrator");
+  const subagent = $derived(!!thread && !isZeeKind(thread.kind));
 
   const hasReasoning = $derived(!!message.reasoning?.trim());
   const hasText = $derived(!!message.text.trim());
@@ -95,7 +95,7 @@
     <div class="msg user">{message.text}</div>
     {#if showAvatar}
       {#if subagent && thread}
-        <span class="av av-user" title="Orchestrator"><Logo flat size={18} /></span>
+        <span class="av av-user" title="Zee"><Logo flat size={18} /></span>
       {:else}
         <span class="av av-user" title="You"><User size={14} /></span>
       {/if}
@@ -111,7 +111,7 @@
           <ProviderIcon id={thread.harness} color={harnessOf(thread.harness)?.color} size={16} />
         </span>
       {:else}
-        <span class="av av-asst" title="Orchestrator"><Logo flat size={18} /></span>
+        <span class="av av-asst" title="Zee"><Logo flat size={18} /></span>
       {/if}
     {:else}
       <span class="av-spacer"></span>

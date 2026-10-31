@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { ThreadView } from "@orchestrator/contracts";
+  import { isZeeKind, type ThreadView } from "@zee/contracts";
   import { Square, Play, RotateCcw, GitFork, GitPullRequest, GitMerge, Trash2 } from "@lucide/svelte";
   import { session } from "../lib/session.svelte";
 
@@ -31,8 +31,8 @@
   };
 </script>
 
-{#if thread.kind === "orchestrator"}
-  <div class="subhead" style="padding:8px 10px">The orchestrator is always available.</div>
+{#if isZeeKind(thread.kind)}
+  <div class="subhead" style="padding:8px 10px">Zee is always available.</div>
 {:else}
   {#if thread.status === "running"}
     <button class="aitem" title="Stop this agent" onclick={() => run(() => void session.stop(thread.id))}>
@@ -57,7 +57,7 @@
   {/if}
 {/if}
 
-{#if thread.kind !== "orchestrator"}
+{#if !isZeeKind(thread.kind)}
   <div class="asep"></div>
   <button class="aitem danger" onclick={discard}><Trash2 size={14} /> Delete chat</button>
 {/if}

@@ -21,7 +21,7 @@
       const ed = monaco.editor.create(host, {
         value: content,
         language: languageOf(path),
-        theme: "orchestrator-dark",
+        theme: "zee-dark",
         automaticLayout: true,
         fontSize: 12.5,
         minimap: { enabled: false },

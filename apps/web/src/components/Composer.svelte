@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, onDestroy } from "svelte";
-  import type { FileNode } from "@orchestrator/contracts";
+  import { isZeeKind, type FileNode } from "@zee/contracts";
   import { Sparkles, Plug, Paperclip, X, Bot } from "@lucide/svelte";
   import { session } from "../lib/session.svelte";
   import { fileGlyph } from "../lib/icons";
@@ -44,7 +44,7 @@
 
   const mcp = $derived((session.config?.mcp ?? []).filter((s) => s.enabled));
   const skills = $derived((session.config?.skills ?? []).filter((s) => s.enabled));
-  const agents = $derived(session.threads.filter((t) => t.kind !== "orchestrator"));
+  const agents = $derived(session.threads.filter((t) => !isZeeKind(t.kind)));
 
   const token = $derived.by(() => {
     if (dismissed) return null;
@@ -259,13 +259,13 @@
     ta?.focus();
   };
   onMount(() => {
-    window.addEventListener("orchestrator:focus-composer", focus);
-    window.addEventListener("orchestrator:set-composer", setComposer);
+    window.addEventListener("zee:focus-composer", focus);
+    window.addEventListener("zee:set-composer", setComposer);
     ta?.focus();
   });
   onDestroy(() => {
-    window.removeEventListener("orchestrator:focus-composer", focus);
-    window.removeEventListener("orchestrator:set-composer", setComposer);
+    window.removeEventListener("zee:focus-composer", focus);
+    window.removeEventListener("zee:set-composer", setComposer);
   });
 </script>
 

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { FileNode } from "@orchestrator/contracts";
+  import type { FileNode } from "@zee/contracts";
   import { ChevronRight, ChevronDown, Folder, FolderOpen } from "@lucide/svelte";
   import { session } from "../lib/session.svelte";
   import { fileGlyph } from "../lib/icons";
