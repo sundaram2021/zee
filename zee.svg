@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#16181d"/>
+      <stop offset="1" stop-color="#0a0b0e"/>
+    </linearGradient>
+    <linearGradient id="z" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#fde68a"/>
+      <stop offset="0.5" stop-color="#fb923c"/>
+      <stop offset="1" stop-color="#f43f5e"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#fb923c" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#fb923c" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <rect x="3" y="3" width="506" height="506" rx="109" fill="none" stroke="#ffffff" stroke-opacity="0.08" stroke-width="2"/>
+  <circle cx="256" cy="256" r="150" fill="url(#glow)"/>
+
+  <!-- Z path -->
+  <path d="M148 158 H364 L148 354 H364" fill="none" stroke="url(#z)" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- agent nodes at the vertices -->
+  <g fill="#0a0b0e" stroke="#fff7ed" stroke-width="10">
+    <circle cx="148" cy="158" r="22"/>
+    <circle cx="364" cy="158" r="22"/>
+    <circle cx="148" cy="354" r="22"/>
+    <circle cx="364" cy="354" r="22"/>
+  </g>
+
+  <!-- orchestrator hub -->
+  <circle cx="256" cy="256" r="26" fill="#fff7ed"/>
+  <circle cx="256" cy="256" r="11" fill="#f97316"/>
+</svg>
