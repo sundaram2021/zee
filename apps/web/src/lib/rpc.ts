@@ -5,7 +5,7 @@ import type {
   MethodResult,
   ServerReply,
   ServerPush,
-} from "@orchestrator/contracts";
+} from "@zee/contracts";
 
 export type ConnState = "connecting" | "open" | "closed";
 

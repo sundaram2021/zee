@@ -1,4 +1,4 @@
-import type { GitFile, GitStatus } from "@orchestrator/contracts";
+import type { GitFile, GitStatus } from "@zee/contracts";
 
 export type ChangeKind = "new" | "mod" | "del" | "ren";
 

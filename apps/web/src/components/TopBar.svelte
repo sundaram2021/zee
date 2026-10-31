@@ -3,9 +3,6 @@
   import { session } from "../lib/session.svelte";
   import Logo from "./Logo.svelte";
 
-  const connLabel = $derived(
-    session.connection === "open" ? "Connected" : session.connection === "connecting" ? "Connecting" : "Offline",
-  );
   const wsName = $derived(
     session.config?.workspace
       ? (session.config.workspace.split(/[\\/]/).filter(Boolean).pop() ?? "")
@@ -24,7 +21,9 @@
 </script>
 
 <header class="topbar" data-tauri-drag-region>
-  <Logo wordmark />
+  <button class="brandbtn" title="Zee welcome" onclick={() => void session.startOnboarding()}>
+    <Logo wordmark />
+  </button>
 
   <div class="crumbbar" data-tauri-drag-region>
     <span class="sep">/</span>
@@ -38,8 +37,6 @@
   </div>
 
   <div class="spacer" data-tauri-drag-region></div>
-
-  <span class="conn {session.connection}"><span class="pulse"></span>{connLabel}</span>
 
   <button class="iconbtn" class:active={session.showRight} title="Toggle panel" onclick={() => session.toggleRight()}>
     <PanelRight size={16} />
@@ -59,3 +56,13 @@
     </div>
   {/if}
 </header>
+
+<style>
+  .brandbtn {
+    display: flex;
+    align-items: center;
+    background: transparent;
+    border: 0;
+    padding: 0;
+  }
+</style>

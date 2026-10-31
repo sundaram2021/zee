@@ -8,6 +8,7 @@
   import EditorView from "./components/EditorView.svelte";
   import RightPanel from "./components/RightPanel.svelte";
   import SettingsModal from "./components/SettingsModal.svelte";
+  import Onboarding from "./components/Onboarding.svelte";
 
   onMount(() => {
     void session.init();
@@ -31,10 +32,14 @@
       {/if}
     </section>
 
-    {#if session.showRight}
-      <RightPanel />
-    {/if}
+  {#if session.showRight}
+    <RightPanel />
+  {/if}
   </div>
+
+  {#if session.onboardingOpen}
+    <Onboarding />
+  {/if}
 
   {#if session.settingsOpen}
     <SettingsModal />

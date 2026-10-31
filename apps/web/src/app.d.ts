@@ -5,5 +5,5 @@ declare module "*.svelte" {
 }
 
 interface Window {
-  __ORCHESTRATOR_WS__?: string;
+  __ZEE_WS__?: string;
 }

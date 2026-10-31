@@ -1,21 +1,35 @@
-import type {
-  AntigravityStatus,
-  AppConfig,
-  Attachment,
-  Checkpoint,
-  DomainEvent,
-  FileNode,
-  GitBranches,
-  GitStatus,
-  MessageView,
-  ModelRef,
-  ThreadView,
-} from "@orchestrator/contracts";
+import {
+  isZeeKind,
+  type AntigravityStatus,
+  type AppConfig,
+  type Attachment,
+  type Checkpoint,
+  type DomainEvent,
+  type FileNode,
+  type GitBranches,
+  type GitStatus,
+  type MessageView,
+  type ModelRef,
+  type Preflight,
+  type ThreadView,
+} from "@zee/contracts";
 import { RpcClient, type ConnState } from "./rpc";
 import { explainError, firstLine } from "./errorHints";
 
 type EditorView = "code" | "diff";
-export type SettingsSection = "harnesses" | "mcp" | "skills" | "updates";
+export type SettingsSection = "harnesses" | "mcp" | "skills" | "updates" | "setup";
+export const requiredCheckIds = ["git", "repo", "opencode"] as const;
+
+const RECENTS_KEY = "zee.workspaces";
+const readRecents = (): string[] => {
+  if (typeof localStorage === "undefined") return [];
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(RECENTS_KEY) ?? "[]");
+    return Array.isArray(parsed) ? parsed.filter((value): value is string => typeof value === "string") : [];
+  } catch {
+    return [];
+  }
+};
 
 const uid = (): string =>
   typeof crypto !== "undefined" && "randomUUID" in crypto
@@ -42,10 +56,10 @@ export const normalizeFileRef = (raw: string): string | null => {
 
 const resolveUrl = (): string => {
   if (typeof window === "undefined") return "ws://127.0.0.1:4123";
-  if (window.__ORCHESTRATOR_WS__) return window.__ORCHESTRATOR_WS__;
+  if (window.__ZEE_WS__) return window.__ZEE_WS__;
   const param = new URLSearchParams(window.location.search).get("ws");
   if (param) return param;
-  const env = import.meta.env.VITE_ORCHESTRATOR_WS as string | undefined;
+  const env = import.meta.env.VITE_ZEE_WS as string | undefined;
   return env ?? "ws://127.0.0.1:4123";
 };
 
@@ -61,6 +75,9 @@ class Session {
   mdPreview = $state(false);
   settingsOpen = $state(false);
   settingsSection = $state<SettingsSection>("harnesses");
+  onboardingOpen = $state(false);
+  preflight = $state<Preflight | null>(null);
+  recentWorkspaces = $state<string[]>(readRecents());
 
   tree = $state<FileNode[]>([]);
   chatTabs = $state<string[]>([]);
@@ -83,6 +100,7 @@ class Session {
   toast = $state<string | null>(null);
 
   private lastSeq = -1;
+  private setupChecked = false;
   private client = new RpcClient(resolveUrl());
 
   async init(): Promise<void> {
@@ -116,27 +134,87 @@ class Session {
       this.threads = snapshot.threads;
       this.config = snapshot.config;
       this.lastSeq = snapshot.lastSeq;
+      if (snapshot.config.workspace) this.rememberWorkspace(snapshot.config.workspace);
       if (!this.activeThreadId) {
-        this.activeThreadId = this.orchestrator?.id ?? this.threads[0]?.id ?? null;
+        this.activeThreadId = this.zee?.id ?? this.threads[0]?.id ?? null;
       }
-      const orchestrator = this.orchestrator;
-      if (orchestrator && !this.chatTabs.includes(orchestrator.id)) {
-        this.chatTabs = [orchestrator.id, ...this.chatTabs];
+      const zee = this.zee;
+      if (zee && !this.chatTabs.includes(zee.id)) {
+        this.chatTabs = [zee.id, ...this.chatTabs];
       }
       this.client.resume();
       void this.refreshTree();
       void this.refreshGit();
       void this.refreshAntigravity();
+      void this.checkSetup();
     } catch {
       setTimeout(() => void this.bootstrap(), 1000);
     }
   }
 
+  private async checkSetup(): Promise<void> {
+    if (this.setupChecked) return;
+    this.setupChecked = true;
+    try {
+      const preflight = await this.refreshPreflight();
+      if (preflight) this.maybeOpenOnboarding(preflight);
+    } catch {
+      /* setup check is best-effort */
+    }
+  }
+
+  private maybeOpenOnboarding(preflight: Preflight): void {
+    if (!preflight.onboardingDone) this.onboardingOpen = true;
+  }
+
+  private rememberWorkspace(path: string): void {
+    if (!path) return;
+    const next = [path, ...this.recentWorkspaces.filter((entry) => entry !== path)].slice(0, 20);
+    this.recentWorkspaces = next;
+    try {
+      localStorage.setItem(RECENTS_KEY, JSON.stringify(next));
+    } catch {
+      /* storage may be unavailable */
+    }
+  }
+
+  async startOnboarding(): Promise<void> {
+    this.settingsOpen = false;
+    await this.refreshPreflight();
+    this.onboardingOpen = true;
+  }
+
+  async refreshPreflight(): Promise<Preflight | null> {
+    try {
+      this.preflight = await this.client.request("preflight", undefined);
+    } catch {
+      this.preflight = null;
+    }
+    return this.preflight;
+  }
+
+  async applySetupFix(fix: string): Promise<void> {
+    const result = await this.client.request("preflightFix", { fix: fix as "init-repo" });
+    if (!result.ok) {
+      this.notify(`Fix failed — ${firstLine(result.output) || "unknown error"}`);
+    }
+    await this.refreshPreflight();
+  }
+
+  async completeOnboarding(): Promise<void> {
+    this.onboardingOpen = false;
+    try {
+      await this.client.request("dispatchCommand", { kind: "SetOnboardingDone", done: true });
+    } catch {
+      /* best effort — the welcome screen is already dismissed */
+    }
+  }
+
   private ensureActive(): void {
     if (this.activeThreadId && !this.threads.some((t) => t.id === this.activeThreadId)) {
-      this.activeThreadId = this.orchestrator?.id ?? this.threads[this.threads.length - 1]?.id ?? null;
+      this.activeThreadId = this.zee?.id ?? this.threads[this.threads.length - 1]?.id ?? null;
     } else if (!this.activeThreadId && this.threads[0]) {
-      this.activeThreadId = this.orchestrator?.id ?? this.threads[0].id;
+      this.activeThreadId = this.zee?.id ?? this.threads[0].id;
     }
   }
 
@@ -144,8 +222,8 @@ class Session {
     return this.threads.find((t) => t.id === id);
   }
 
-  get orchestrator(): ThreadView | undefined {
-    return this.threads.find((t) => t.kind === "orchestrator");
+  get zee(): ThreadView | undefined {
+    return this.threads.find((t) => isZeeKind(t.kind));
   }
 
   private applyEvent(event: DomainEvent): void {
@@ -161,7 +239,7 @@ class Session {
           title: e.title,
           harness: e.harness,
           model: e.model,
-          status: e.kind === "orchestrator" ? "idle" : "running",
+          status: isZeeKind(e.kind) ? "idle" : "running",
           createdAt: now,
           updatedAt: now,
           messages: [],
@@ -173,7 +251,7 @@ class Session {
           ...(e.attachments ? { attachments: e.attachments } : {}),
         });
         if (!this.activeThreadId) this.activeThreadId = e.threadId;
-        if (e.kind === "orchestrator" && !this.chatTabs.includes(e.threadId)) {
+        if (isZeeKind(e.kind) && !this.chatTabs.includes(e.threadId)) {
           this.chatTabs = [e.threadId, ...this.chatTabs];
         }
         break;
@@ -310,12 +388,12 @@ class Session {
     const text = prompt.trim();
     if (!text || !this.config) return;
     this.view = "chat";
-    const orchestrator = this.orchestrator;
-    if (orchestrator) {
-      this.activeThreadId = orchestrator.id;
+    const zee = this.zee;
+    if (zee) {
+      this.activeThreadId = zee.id;
       await this.client.request("dispatchCommand", {
         kind: "SendMessage",
-        threadId: orchestrator.id,
+        threadId: zee.id,
         text,
         ...(attachments?.length ? { attachments } : {}),
       });
@@ -382,10 +460,12 @@ class Session {
     await this.client.request("dispatchCommand", { kind: "SetMcpRoute", name, route });
   }
 
-  async setUpdateSettings(patch: { autoUpdate?: boolean; includeMajor?: boolean }): Promise<void> {
+  async setUpdateSettings(patch: { autoUpdate?: boolean; developerSettings?: boolean }): Promise<void> {
     if (this.config) {
       if (patch.autoUpdate !== undefined) this.config.updates.autoUpdate = patch.autoUpdate;
-      if (patch.includeMajor !== undefined) this.config.updates.includeMajor = patch.includeMajor;
+      if (patch.developerSettings !== undefined) {
+        this.config.updates.developerSettings = patch.developerSettings;
+      }
     }
     await this.client.request("dispatchCommand", { kind: "SetUpdateSettings", ...patch });
   }
@@ -431,29 +511,29 @@ class Session {
   }
 
   closeConversation(id: string): void {
-    if (this.findThread(id)?.kind === "orchestrator") return;
+    if (isZeeKind(this.findThread(id)?.kind)) return;
     this.chatTabs = this.chatTabs.filter((t) => t !== id);
     if (this.activeThreadId === id) {
-      this.activeThreadId = this.chatTabs[this.chatTabs.length - 1] ?? this.orchestrator?.id ?? null;
+      this.activeThreadId = this.chatTabs[this.chatTabs.length - 1] ?? this.zee?.id ?? null;
       this.view = "chat";
     }
   }
 
   newAgent(): void {
-    const orchestrator = this.orchestrator;
-    if (orchestrator) this.openConversation(orchestrator.id);
+    const zee = this.zee;
+    if (zee) this.openConversation(zee.id);
     this.view = "chat";
     if (typeof window !== "undefined") {
-      window.dispatchEvent(new CustomEvent("orchestrator:focus-composer"));
+      window.dispatchEvent(new CustomEvent("zee:focus-composer"));
     }
   }
 
   suggest(text: string): void {
-    const orchestrator = this.orchestrator;
-    if (orchestrator) this.openConversation(orchestrator.id);
+    const zee = this.zee;
+    if (zee) this.openConversation(zee.id);
     this.view = "chat";
     if (typeof window !== "undefined") {
-      window.dispatchEvent(new CustomEvent("orchestrator:set-composer", { detail: text }));
+      window.dispatchEvent(new CustomEvent("zee:set-composer", { detail: text }));
     }
   }
 
@@ -471,6 +551,19 @@ class Session {
 
   toggleDir(path: string): void {
     this.collapsed = { ...this.collapsed, [path]: !this.collapsed[path] };
+  }
+
+  collapseAll(): void {
+    const next: Record<string, boolean> = {};
+    const walk = (nodes: FileNode[]): void => {
+      for (const node of nodes) {
+        if (node.type !== "dir") continue;
+        next[node.path] = true;
+        walk(node.children ?? []);
+      }
+    };
+    walk(this.tree);
+    this.collapsed = next;
   }
 
   async createPath(path: string, type: "file" | "dir"): Promise<void> {
@@ -638,7 +731,7 @@ class Session {
   }
 
   async createPr(): Promise<void> {
-    const title = this.prTitle.trim() || `Orchestrator: ${this.git?.branch ?? "changes"}`;
+    const title = this.prTitle.trim() || `Zee: ${this.git?.branch ?? "changes"}`;
     const body = this.prBody.trim();
     const result = await this.client.request("gitCreatePr", body ? { title, body } : { title });
     this.notify(
@@ -763,27 +856,77 @@ class Session {
     await this.client.request("antigravitySignInCancel");
   }
 
-  async openWorkspace(): Promise<void> {
-    if (!(typeof window !== "undefined" && "__TAURI_INTERNALS__" in window)) {
-      this.notify("Open folder is only available in the desktop app.");
-      return;
+  private isDesktop(): boolean {
+    return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+  }
+
+  async pickDirectory(title?: string): Promise<string | null> {
+    if (!this.isDesktop()) {
+      this.notify("Folder picker is only available in the desktop app.");
+      return null;
     }
     try {
       const { open } = await import("@tauri-apps/plugin-dialog");
-      const selected = await open({ directory: true, multiple: false });
-      if (typeof selected !== "string") return;
+      const selected = await open({ directory: true, multiple: false, ...(title ? { title } : {}) });
+      return typeof selected === "string" ? selected : null;
+    } catch (err) {
+      this.notifyError(err);
+      return null;
+    }
+  }
+
+  async openWorkspacePath(path: string): Promise<void> {
+    const target = path.trim();
+    if (!target) return;
+    if (!this.isDesktop()) {
+      this.rememberWorkspace(target);
+      await this.completeOnboarding();
+      this.notify(`Workspace: ${target}`);
+      return;
+    }
+    if (target === this.config?.workspace) {
+      await this.completeOnboarding();
+      return;
+    }
+    await this.completeOnboarding();
+    try {
       const { invoke } = await import("@tauri-apps/api/core");
-      const url = await invoke<string>("restart_sidecar", { workspace: selected });
+      const url = await invoke<string>("restart_sidecar", { workspace: target });
       this.threads = [];
       this.activeThreadId = null;
       this.git = null;
       this.checkpoints = {};
       this.lastSeq = -1;
+      this.rememberWorkspace(target);
       this.client.setUrl(url);
-      this.notify(`Workspace: ${selected}`);
+      this.notify(`Workspace: ${target}`);
     } catch (err) {
       this.notifyError(err);
     }
+  }
+
+  async openWorkspace(): Promise<void> {
+    if (!this.isDesktop()) {
+      this.notify("Open folder is only available in the desktop app.");
+      return;
+    }
+    const selected = await this.pickDirectory("Open a folder as workspace");
+    if (selected) await this.openWorkspacePath(selected);
+  }
+
+  async cloneRepository(url: string, parent: string): Promise<string | null> {
+    if (!this.isDesktop()) {
+      this.notify("Clone repository is only available in the desktop app.");
+      return null;
+    }
+    const result = await this.client.request("gitClone", { url, parent });
+    if (!result.ok) {
+      this.notify(`Clone failed — ${firstLine(result.output) || "unknown error"}`);
+      return null;
+    }
+    this.rememberWorkspace(result.path);
+    await this.openWorkspacePath(result.path);
+    return result.path;
   }
 }
 
