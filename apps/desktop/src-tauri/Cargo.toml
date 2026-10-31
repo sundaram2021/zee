@@ -1,6 +1,6 @@
 [package]
 name = "zee-desktop"
-version = "0.5.0-dev.1"
+version = "0.5.0-dev.2"
 edition = "2021"
 description = "Zee desktop shell"
 
