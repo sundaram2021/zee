@@ -1,0 +1,83 @@
+apps/web/src/app.d.ts
+  s_e813d62b7487e9::t_03fdde313ad631 8
+apps/web/src/lib/rpc.ts
+  s_e813d62b7487e9::t_219e010a79556d 8
+apps/web/src/components/Logo.svelte
+  s_e813d62b7487e9::t_acd67ea26f93bf 9,12-38,41,43,45,58-60,63-65,70-71
+apps/web/src/lib/git.ts
+  s_e813d62b7487e9::t_219e010a79556d 1
+apps/web/src/lib/session.svelte.ts
+  s_dc0bbe3fbd171c::t_677cbfb5ec22c7 103
+  s_e813d62b7487e9::t_0cfa0b987e7723 210-211,567,859-866,870-882,884-892,894,900,902,907-930
+  s_dc0bbe3fbd171c::t_1e397e6e1fbb77 22
+  s_e813d62b7487e9::t_d0faa841d97644 139,141-143,215,217,225-226,242,254,391-393,396,514,517,523-524,527,532-533,536
+  s_e813d62b7487e9::t_d00dcbb8b4db28 167-178
+  s_dc0bbe3fbd171c::t_18fdd6db056bd1 189
+  s_e813d62b7487e9::t_c7d5b31f4042ef 137
+  s_e813d62b7487e9::t_219e010a79556d 15
+  s_e813d62b7487e9::t_67652de0273f56 463,466-468
+  s_e813d62b7487e9::t_243e3eeda6b855 80
+  s_dc0bbe3fbd171c::t_7399660af79a84 78-79
+  s_dc0bbe3fbd171c::t_85626083bece0a 197
+  s_e813d62b7487e9::t_4db7cc4639fad4 1-4
+  s_dc0bbe3fbd171c::t_614f5b71ba7dc1 20-21
+  s_e813d62b7487e9::t_b8fcdc5d169027 59
+  s_e813d62b7487e9::t_de1430f14dc3fb 23-32
+  s_e813d62b7487e9::t_694cb2ce365057 556-566
+  s_e813d62b7487e9::t_c5c9065b6d55d0 883
+  s_e813d62b7487e9::t_2628473f8eb26d 6-14
+  s_dc0bbe3fbd171c::t_e5c46d9850b7cb 149,155-166,179-188,190-196,198-205
+  s_e813d62b7487e9::t_dda8f87c5d7ea2 206-209
+  s_e813d62b7487e9::t_5c09475fcbda52 5
+  s_e813d62b7487e9::t_b7a83e4872a125 734
+  s_e813d62b7487e9::t_cd18e1d07343c5 62
+  s_e813d62b7487e9::t_0b7df90be9bc2b 212
+  s_e813d62b7487e9::t_a63f0377b0881f 568
+apps/web/src/components/Onboarding.svelte
+  s_dc0bbe3fbd171c::t_b6560201e0c5f3 17
+  s_e813d62b7487e9::t_33fc466eaf03e0 261-265
+  s_dc0bbe3fbd171c::t_07a6abbd5e91f8 1,4-6,11,19,27,29-36,38-39,41-45,49-50,58-59,62-67,74,82,98,104,106,124,129,135,137,140-147,149,156-157,173-174,176,181-182,187,195,199,201,205,209,218,221-222,239-240,242,246,248,257,259-260,272,281,283-284,287-288,292-293,298,301-302,309,311,315,317,320,322-323,326,328,330,335-336,360,367,375-376
+  s_dc0bbe3fbd171c::t_f55c95e2e784e7 363
+  s_e813d62b7487e9::t_c58c3da74d9e97 2-3,7-10,12-16,18,20-21,28,37,40,46-48,51-57,60-61,68-73,75-81,83-97,99-101,103,105,107-110,112-123,125-128,130-133,136,138-139,148,150-155,158-172,175,177-180,183-186,188-194,196-198,200,202-204,206-208,210-217,219-220,223-238,241,243-245,247,249-256,258,266-271,273-280,282,285-286,289-291,294-297,299-300,303-308,310,312-314,316,318-319,321,324-325,327,329,331-334,337-359,361-362,364-366,368-374
+  s_e813d62b7487e9::t_98819de9f63072 134
+  s_e813d62b7487e9::t_3766125babda2a 102
+  s_dc0bbe3fbd171c::t_0397d0ec90671f 26
+  s_e813d62b7487e9::t_af0d93e0f3df25 22-25
+  s_e813d62b7487e9::t_941034e2a141d4 111
+apps/web/src/App.svelte
+  s_dc0bbe3fbd171c::t_4a222d2283e137 11
+  s_dc0bbe3fbd171c::t_916fec30a3fd69 35-37,40-42
+  s_dc0bbe3fbd171c::t_b8cb3e46f9bbaf 43
+apps/web/public/zee.svg
+  s_e813d62b7487e9::t_2233f036c1abae 1-36
+apps/web/src/components/TopBar.svelte
+  s_e813d62b7487e9::t_1ecd25caf97db6 59-68
+  s_e813d62b7487e9::t_09e3bf7c05aa51 24-26
+apps/web/index.html
+  s_e813d62b7487e9::t_25984c648bc373 6
+  s_e813d62b7487e9::t_b7a83e4872a125 7
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "cd3b8f3acf8fb8e42d950796abdfcebb3ef0cd4e",
+  "prompts": {},
+  "sessions": {
+    "s_dc0bbe3fbd171c": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_e8c28a909ffee9w0FgC2yT3rWM",
+        "model": "unknown"
+      },
+      "human_author": "Sundaram Kumar Jha <jhasundaram@outlook.com>"
+    },
+    "s_e813d62b7487e9": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_e74c9cf17ffejhpitc1nk84Qq9",
+        "model": "unknown"
+      },
+      "human_author": "Sundaram Kumar Jha <jhasundaram@outlook.com>"
+    }
+  }
+}
