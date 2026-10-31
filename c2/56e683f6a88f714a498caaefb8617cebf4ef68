@@ -1,0 +1,24 @@
+apps/web/src/app.css
+  s_e813d62b7487e9::t_fda6e05899eeac 462-463
+  s_e813d62b7487e9::t_e05083add2b656 1536-1537
+  s_e813d62b7487e9::t_4df9d22735d790 242-243
+  s_e813d62b7487e9::t_80507234269ebd 2-18,20-22
+  s_e813d62b7487e9::t_2d2fe7f653ab97 185
+  s_e813d62b7487e9::t_50b67b22e31e69 61
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "c256e683f6a88f714a498caaefb8617cebf4ef68",
+  "prompts": {},
+  "sessions": {
+    "s_e813d62b7487e9": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_e74c9cf17ffejhpitc1nk84Qq9",
+        "model": "unknown"
+      },
+      "human_author": "Sundaram Kumar Jha <jhasundaram@outlook.com>"
+    }
+  }
+}
