@@ -40,6 +40,31 @@ test("releaseWorkspace swallows adapter errors", async () => {
   await assert.doesNotReject(() => manager.releaseWorkspace("/wt/1"));
 });
 
+test("prewarmWorkspace calls prewarmWorkspace on capable adapters only", async () => {
+  const seen: string[] = [];
+  const withCap: HarnessAdapter = {
+    ...base("a"),
+    prewarmWorkspace: async (dir, profile) => void seen.push(`${dir}:${profile}:a`),
+  };
+  const without: HarnessAdapter = base("b");
+  const manager = new AdapterManager();
+  manager.register(withCap);
+  manager.register(without);
+  await manager.prewarmWorkspace("/wt/1", "agents");
+  assert.deepEqual(seen, ["/wt/1:agents:a"]);
+});
+
+test("prewarmWorkspace swallows adapter errors", async () => {
+  const manager = new AdapterManager();
+  manager.register({
+    ...base("a"),
+    prewarmWorkspace: async () => {
+      throw new Error("boom");
+    },
+  });
+  await assert.doesNotReject(() => manager.prewarmWorkspace("/wt/1"));
+});
+
 test("executorFor prefers a connected adapter and falls back", () => {
   const manager = new AdapterManager();
   const primary = base("opencode");

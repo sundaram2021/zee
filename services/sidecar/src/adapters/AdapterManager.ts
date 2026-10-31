@@ -1,4 +1,5 @@
 import type { HarnessAdapter } from "./HarnessAdapter.js";
+import type { McpProfile } from "../mcp/profile.js";
 import { logger } from "../util/logger.js";
 
 const log = logger("adapters");
@@ -57,6 +58,17 @@ export class AdapterManager {
         await adapter.disposeWorkspace(dir);
       } catch (err) {
         log.error(`failed to release ${adapter.id} for ${dir}`, err);
+      }
+    }
+  }
+
+  async prewarmWorkspace(dir: string, profile: McpProfile = "agents"): Promise<void> {
+    for (const adapter of this.adapters.values()) {
+      if (!adapter.prewarmWorkspace) continue;
+      try {
+        await adapter.prewarmWorkspace(dir, profile);
+      } catch (err) {
+        log.warn(`failed to prewarm ${adapter.id} for ${dir}`, err);
       }
     }
   }

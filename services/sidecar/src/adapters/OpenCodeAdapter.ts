@@ -168,7 +168,10 @@ export class OpenCodeAdapter implements HarnessAdapter {
   private async limitsFor(server: ServerHandle): Promise<Map<string, number>> {
     if (this.limitCache.size) return this.limitCache;
     try {
-      const limits = await server.providerLimits();
+      const timeout = new Promise<Map<string, number>>((resolve) =>
+        setTimeout(() => resolve(new Map()), 500),
+      );
+      const limits = await Promise.race([server.providerLimits(), timeout]);
       for (const [key, value] of limits) this.limitCache.set(key, value);
     } catch {
       /* ignore — context limit stays unknown */
@@ -245,6 +248,16 @@ export class OpenCodeAdapter implements HarnessAdapter {
 
   async disposeWorkspace(dir: string): Promise<void> {
     await this.poolInstance?.drop(dir);
+  }
+
+  async prewarmWorkspace(dir: string, profile: McpProfile = "agents"): Promise<void> {
+    if (!this.available || !this.liveServer) return;
+    try {
+      const server = await this.pool.probe(dir, profile);
+      void this.limitsFor(server).catch(() => undefined);
+    } catch (err) {
+      log.warn("failed to prewarm opencode serve for worktree", err instanceof Error ? err.message : err);
+    }
   }
 
   private simulate(model: string): AsyncIterable<ProviderEvent> {
@@ -370,7 +383,7 @@ export class OpenCodeAdapter implements HarnessAdapter {
       try {
         let serverID = session.externalId;
         if (!serverID) {
-          serverID = await server.createSession(modelRef, session.cwd);
+          serverID = await server.createSession(modelRef, session.cwd, session.cwd);
           session.externalId = serverID;
         }
 

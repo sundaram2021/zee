@@ -3,7 +3,7 @@ import type { McpProfile } from "../mcp/profile.js";
 
 export interface ServerHandle {
   url(cwd: string): Promise<string>;
-  createSession(model: ServerModel, title?: string): Promise<string>;
+  createSession(model: ServerModel, title?: string, directory?: string): Promise<string>;
   sendMessage(
     sessionID: string,
     model: ServerModel,

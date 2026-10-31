@@ -60,4 +60,7 @@ export interface HarnessAdapter {
 
   /** Optional: release pooled processes rooted at a workspace dir (called before a worktree is removed). */
   disposeWorkspace?(dir: string): Promise<void>;
+
+  /** Optional: pre-warm a server/process for an idle or background worktree dir. */
+  prewarmWorkspace?(dir: string, profile?: McpProfile): Promise<void>;
 }

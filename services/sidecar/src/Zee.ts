@@ -130,6 +130,9 @@ export class Zee {
       });
     });
     void this.deps.mcp.connectEnabled();
+    this.deps.worktrees.startWarm((handle, threadId) => {
+      void this.deps.adapters.prewarmWorkspace(handle.dir, "agents");
+    });
     log.info("zee initialised");
   }
 
@@ -366,8 +369,9 @@ export class Zee {
     parentId?: string,
     attachments?: Attachment[],
   ): Promise<string> {
-    const threadId = uid("th_");
-    const worktree = await this.deps.worktrees.create(threadId).catch(() => null);
+    const acquired = await this.deps.worktrees.acquire();
+    const threadId = acquired?.threadId ?? uid("th_");
+    const worktree = acquired?.handle ?? (await this.deps.worktrees.create(threadId).catch(() => null));
     const saved = attachments?.length ? await this.saveAttachments(threadId, attachments) : [];
     const meta: AttachmentMeta[] = saved.map((a) => ({ name: a.name, mime: a.mime, size: a.size }));
     this.emit({
@@ -452,6 +456,7 @@ export class Zee {
       }
       return assistantId;
     };
+    ensureAssistant();
 
     try {
       const options = {

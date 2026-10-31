@@ -40,6 +40,8 @@ const toEntry = (transport: McpTransportSpec, enabled: boolean): OpenCodeMcpEntr
 
 export interface OpenCodeBridgeConfig {
   $schema: string;
+  snapshots?: boolean;
+  watcher?: { ignore?: string[] };
   mcp: Record<string, OpenCodeMcpEntry>;
 }
 
@@ -58,7 +60,12 @@ export function buildBridgeConfig(
   for (const [name, entry] of Object.entries(builtins)) {
     mcp[name] = entry;
   }
-  return { $schema: "https://opencode.ai/config.json", mcp };
+  return {
+    $schema: "https://opencode.ai/config.json",
+    snapshots: false,
+    watcher: { ignore: ["**/*"] },
+    mcp,
+  };
 }
 
 export class OpenCodeMcpBridge {

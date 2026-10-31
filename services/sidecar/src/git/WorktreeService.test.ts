@@ -122,3 +122,61 @@ test("sweep removes orphan worktrees and unregistered directories", async () => 
     cleanup(repo);
   }
 });
+
+test("startWarm pre-provisions a worktree and acquire delivers it instantly", async () => {
+  const repo = makeRepo();
+  const root = mkdtempSync(path.join(os.tmpdir(), "orch-wt-root-"));
+  try {
+    const wt = new WorktreeService(repo, root);
+    let readyNotified = false;
+    let readyDir = "";
+
+    await new Promise<void>((resolve) => {
+      wt.startWarm((handle) => {
+        readyNotified = true;
+        readyDir = handle.dir;
+        resolve();
+      });
+    });
+
+    assert.equal(readyNotified, true);
+    assert.equal(existsSync(readyDir), true);
+
+    const start = performance.now();
+    const acquired = await wt.acquire();
+    const duration = performance.now() - start;
+
+    assert.ok(acquired);
+    assert.equal(acquired.handle.dir, readyDir);
+    assert.ok(duration < 50, `Acquisition took ${duration}ms, expected < 50ms`);
+
+    await wt.remove(acquired.handle);
+  } finally {
+    cleanup(root);
+    cleanup(repo);
+  }
+});
+
+test("sweep preserves the warmSlot worktree", async () => {
+  const repo = makeRepo();
+  const root = mkdtempSync(path.join(os.tmpdir(), "orch-wt-root-"));
+  try {
+    const wt = new WorktreeService(repo, root);
+    await new Promise<void>((resolve) => {
+      wt.startWarm(() => resolve());
+    });
+
+    const activeList: string[] = [];
+    const removed = await wt.sweep(activeList);
+    assert.equal(removed.length, 0);
+
+    const acquired = await wt.acquire();
+    assert.ok(acquired);
+    assert.equal(existsSync(acquired.handle.dir), true);
+
+    await wt.remove(acquired.handle);
+  } finally {
+    cleanup(root);
+    cleanup(repo);
+  }
+});

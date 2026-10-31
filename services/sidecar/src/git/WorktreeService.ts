@@ -8,13 +8,64 @@ import { worktreesDir } from "../config/paths.js";
 export interface WorktreeHandle {
   dir: string;
   branch: string;
+  threadId?: string;
+}
+
+export interface AcquiredWorktree {
+  threadId: string;
+  handle: WorktreeHandle;
 }
 
 export class WorktreeService {
+  private warmSlot: { threadId: string; handle: Promise<WorktreeHandle | null> } | null = null;
+  private onWarmReady?: (handle: WorktreeHandle, threadId: string) => void;
+  private warmStarted = false;
+
   constructor(
     private readonly workspace: string,
     private readonly root = worktreesDir,
   ) {}
+
+  startWarm(onReady?: (handle: WorktreeHandle, threadId: string) => void): void {
+    this.warmStarted = true;
+    if (onReady) this.onWarmReady = onReady;
+    this.replenishWarm();
+  }
+
+  replenishWarm(): void {
+    if (!this.warmStarted || this.warmSlot) return;
+    const threadId = `th_${Math.random().toString(36).slice(2, 10)}`;
+    const promise = this.create(threadId);
+    this.warmSlot = { threadId, handle: promise };
+    promise
+      .then((handle) => {
+        if (handle && this.onWarmReady) {
+          this.onWarmReady(handle, threadId);
+        }
+      })
+      .catch(() => {
+        if (this.warmSlot?.threadId === threadId) {
+          this.warmSlot = null;
+        }
+      });
+  }
+
+  async acquire(): Promise<AcquiredWorktree | null> {
+    if (this.warmSlot) {
+      const slot = this.warmSlot;
+      this.warmSlot = null;
+      if (this.warmStarted) this.replenishWarm();
+      const handle = await slot.handle;
+      if (handle) {
+        return { threadId: slot.threadId, handle: { ...handle, threadId: slot.threadId } };
+      }
+    }
+    const threadId = `th_${Math.random().toString(36).slice(2, 10)}`;
+    const handle = await this.create(threadId);
+    if (!handle) return null;
+    if (this.warmStarted) this.replenishWarm();
+    return { threadId, handle: { ...handle, threadId } };
+  }
 
   private dir(threadId: string): string {
     return path.join(this.root, threadId.replace(/[^A-Za-z0-9_-]/g, ""));
@@ -70,6 +121,9 @@ export class WorktreeService {
 
   async sweep(activeThreadIds: Iterable<string>): Promise<string[]> {
     const alive = new Set([...activeThreadIds].map((id) => id.replace(/[^A-Za-z0-9_-]/g, "")));
+    if (this.warmSlot) {
+      alive.add(this.warmSlot.threadId.replace(/[^A-Za-z0-9_-]/g, ""));
+    }
     const removed: string[] = [];
     for (const name of this.list()) {
       if (alive.has(name)) continue;

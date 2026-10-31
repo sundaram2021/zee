@@ -139,8 +139,9 @@ export class OpenCodeServer {
     return text ? (JSON.parse(text) as unknown) : null;
   }
 
-  async createSession(model: ServerModel, title?: string): Promise<string> {
-    const result = (await this.request("POST", "/session", {
+  async createSession(model: ServerModel, title?: string, directory?: string): Promise<string> {
+    const query = directory ? `?directory=${encodeURIComponent(directory)}` : "";
+    const result = (await this.request("POST", `/session${query}`, {
       title,
       model: { providerID: model.providerID, id: model.modelID, ...(model.variant ? { variant: model.variant } : {}) },
     })) as { id?: string };
