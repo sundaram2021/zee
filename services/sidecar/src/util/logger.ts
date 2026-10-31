@@ -1,7 +1,7 @@
 type Level = "debug" | "info" | "warn" | "error";
 
 const order: Record<Level, number> = { debug: 10, info: 20, warn: 30, error: 40 };
-const threshold = order[(process.env.ORCHESTRATOR_LOG_LEVEL as Level) ?? "info"] ?? 20;
+const threshold = order[(process.env.ZEE_LOG_LEVEL ?? "info") as Level] ?? 20;
 
 const emit = (level: Level, scope: string, message: string, extra?: unknown): void => {
   if (order[level] < threshold) return;

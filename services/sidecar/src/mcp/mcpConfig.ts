@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import type { McpServerConfig } from "@orchestrator/contracts";
+import type { McpServerConfig } from "@zee/contracts";
 import { configPaths } from "../config/paths.js";
 import { asStringRecord } from "../util/coerce.js";
 import { logger } from "../util/logger.js";

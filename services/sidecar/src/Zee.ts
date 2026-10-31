@@ -1,21 +1,22 @@
-import type {
-  AppConfig,
-  Attachment,
-  AttachmentMeta,
-  Checkpoint,
-  Command,
-  DomainEvent,
-  EventBody,
-  ModelRef,
-  MessageLevel,
-  ReadModel as ReadModelData,
-  ThreadView,
-  Usage,
-} from "@orchestrator/contracts";
+import {
+  isZeeKind,
+  type AppConfig,
+  type Attachment,
+  type AttachmentMeta,
+  type Checkpoint,
+  type Command,
+  type DomainEvent,
+  type EventBody,
+  type ModelRef,
+  type MessageLevel,
+  type ReadModel as ReadModelData,
+  type ThreadView,
+  type Usage,
+} from "@zee/contracts";
 import { mkdir, writeFile } from "node:fs/promises";
 import { errMessage } from "./util/coerce.js";
-import { homedir } from "node:os";
 import { join } from "node:path";
+import { runtimeDir } from "./config/paths.js";
 import { EventStore } from "./event/EventStore.js";
 import { ReadModel } from "./event/ReadModel.js";
 import type { Broadcaster } from "./Broadcaster.js";
@@ -26,26 +27,26 @@ import type { McpManager } from "./mcp/McpManager.js";
 import type { SkillsLoader } from "./skills/SkillsLoader.js";
 import type { WorktreeService } from "./git/WorktreeService.js";
 import type { MemoryStore } from "./memory/MemoryStore.js";
+import type { UpdateService } from "./updates/UpdateService.js";
 import { uid, truncate } from "./util/ids.js";
 import { parseAgentMentions, slugify, stripAgentMentions } from "./util/mentions.js";
 import { logger } from "./util/logger.js";
 
-const log = logger("orchestrator");
+const log = logger("zee");
 
-const ORCHESTRATOR_THREAD_ID = "th_orchestrator";
+const ZEE_THREAD_ID = "th_zee";
 
-const ORCHESTRATOR_TOOL_NAMES =
-  "orchestrator_capabilities, orchestrator_create_thread, orchestrator_delegate_task, orchestrator_task_status, orchestrator_task_cancel, orchestrator_thread_list, orchestrator_thread_read, orchestrator_thread_wait, orchestrator_thread_interrupt, orchestrator_send_message, orchestrator_memory_write, orchestrator_memory_search, orchestrator_memory_list, orchestrator_agent_registry";
+const ZEE_TOOL_NAMES =
+  "zee_capabilities, zee_create_thread, zee_delegate_task, zee_task_status, zee_task_cancel, zee_thread_list, zee_thread_read, zee_thread_wait, zee_thread_interrupt, zee_send_message, zee_memory_write, zee_memory_search, zee_memory_list, zee_agent_registry";
 
-const threadContext = (threadId: string): string => {
-  const role =
-    threadId === ORCHESTRATOR_THREAD_ID
-      ? "You are the Orchestrator of this workspace."
-      : "You are a subagent in this workspace.";
+const threadContext = (threadId: string, persistent: boolean): string => {
+  const role = persistent
+    ? "You are Zee, the lead agent of this workspace."
+    : "You are a subagent in this workspace.";
   return (
     `${role} Your thread id is "${threadId}". ` +
-    `You can orchestrate other agents through the "orchestrator" MCP tools (${ORCHESTRATOR_TOOL_NAMES}). ` +
-    `Use orchestrator_delegate_task to hand off independent work to a child agent and wait for its result; ` +
+    `You can orchestrate other agents through the "zee" MCP tools (${ZEE_TOOL_NAMES}). ` +
+    `Use zee_delegate_task to hand off independent work to a child agent and wait for its result; ` +
     `pass parent_id="${threadId}" so the child is linked to this thread. ` +
     `When asked what an agent is doing or how it is going, answer in plain conversational prose: ` +
     `one or two sentences about its actual current activity. Never use headings, labels, bullet lists, ` +
@@ -65,7 +66,7 @@ interface Run {
   lastUsage?: Usage;
 }
 
-export interface OrchestratorDeps {
+export interface ZeeDeps {
   workspace: string;
   store: EventStore;
   readModel: ReadModel;
@@ -76,14 +77,15 @@ export interface OrchestratorDeps {
   worktrees: WorktreeService;
   memory: MemoryStore;
   bus: Broadcaster;
+  updates: UpdateService;
 }
 
-export class Orchestrator {
+export class Zee {
   private readonly runs = new Map<string, Run>();
-  private readonly deps: OrchestratorDeps;
-  private orchestratorId: string | null = null;
+  private readonly deps: ZeeDeps;
+  private zeeId: string | null = null;
 
-  constructor(deps: OrchestratorDeps) {
+  constructor(deps: ZeeDeps) {
     this.deps = deps;
   }
 
@@ -117,7 +119,7 @@ export class Orchestrator {
         this.emit({ type: "agent.status", threadId: thread.id, status: "stopped" });
       }
     }
-    this.ensureOrchestrator();
+    this.ensureZee();
     this.deps.mcp.subscribe((server) => {
       this.emit({
         type: "mcp.status",
@@ -128,24 +130,24 @@ export class Orchestrator {
       });
     });
     void this.deps.mcp.connectEnabled();
-    log.info("orchestrator initialised");
+    log.info("zee initialised");
   }
 
-  private ensureOrchestrator(): void {
-    const existing = this.deps.readModel.snapshot().threads.find((t) => t.kind === "orchestrator");
+  private ensureZee(): void {
+    const existing = this.deps.readModel.snapshot().threads.find((t) => isZeeKind(t.kind));
     if (existing) {
-      this.orchestratorId = existing.id;
+      this.zeeId = existing.id;
       return;
     }
     const config = this.deps.readModel.snapshot().config;
-    this.orchestratorId = ORCHESTRATOR_THREAD_ID;
+    this.zeeId = ZEE_THREAD_ID;
     this.emit({
       type: "thread.started",
-      threadId: ORCHESTRATOR_THREAD_ID,
-      title: "Orchestrator",
+      threadId: ZEE_THREAD_ID,
+      title: "Zee",
       harness: config.model.harness || "opencode",
       model: config.model.id,
-      kind: "orchestrator",
+      kind: "zee",
     });
   }
 
@@ -341,9 +343,17 @@ export class Orchestrator {
       case "SetUpdateSettings":
         this.deps.config.setUpdateSettings({
           ...(command.autoUpdate !== undefined ? { autoUpdate: command.autoUpdate } : {}),
-          ...(command.includeMajor !== undefined ? { includeMajor: command.includeMajor } : {}),
+          ...(command.developerSettings !== undefined
+            ? { developerSettings: command.developerSettings }
+            : {}),
         });
         await this.publishConfig();
+        void this.deps.updates
+          .maybeCheckAndInstall()
+          .catch((err) => log.warn("update check failed", err));
+        break;
+      case "SetOnboardingDone":
+        this.deps.config.setOnboardingDone(command.done);
         break;
     }
     return { accepted: true };
@@ -389,8 +399,8 @@ export class Orchestrator {
       return;
     }
 
-    const persistent = threadId === this.orchestratorId;
-    const profile = persistent ? "orchestrator" : "agents";
+    const persistent = threadId === this.zeeId;
+    const profile = persistent ? "zee" : "agents";
     const session = await executor.startSession(cwd, profile).catch((err: unknown) => {
       this.emit({ type: "agent.error", threadId, message: errMessage(err) });
       return null;
@@ -421,7 +431,7 @@ export class Orchestrator {
     const view = this.findThread(threadId);
     const memoryBlock =
       run.persistent && view ? this.deps.memory.render(view, this.listThreadViews()) : "";
-    const system = [threadContext(threadId), memoryBlock, this.deps.skills.systemPrompt()]
+    const system = [threadContext(threadId, run.persistent), memoryBlock, this.deps.skills.systemPrompt()]
       .filter(Boolean)
       .join("\n\n");
 
@@ -533,7 +543,7 @@ export class Orchestrator {
   }
 
   private markUnread(threadId: string): void {
-    if (threadId === this.orchestratorId) return;
+    if (threadId === this.zeeId) return;
     const thread = this.findThread(threadId);
     if (!thread || thread.unread) return;
     this.emit({ type: "thread.unread", threadId });
@@ -546,14 +556,14 @@ export class Orchestrator {
   }
 
   private compactMemory(): void {
-    const thread = this.orchestratorId ? this.findThread(this.orchestratorId) : undefined;
+    const thread = this.zeeId ? this.findThread(this.zeeId) : undefined;
     if (!thread) return;
     this.deps.memory.compact(thread.messages);
     this.deps.memory.syncAgents(this.listThreadViews());
   }
 
   memoryWrite(text: string, tags: string[] = []): string {
-    const note = this.deps.memory.writeNote(text, tags, "orchestrator");
+    const note = this.deps.memory.writeNote(text, tags, "zee");
     const tagText = note.tags.length ? ` (tags: ${note.tags.join(", ")})` : "";
     return `Saved to memory${tagText}: "${note.text}"`;
   }
@@ -579,7 +589,7 @@ export class Orchestrator {
   }
 
   agentRegistry(): string {
-    const threads = this.listThreadViews().filter((thread) => thread.kind !== "orchestrator");
+    const threads = this.listThreadViews().filter((thread) => !isZeeKind(thread.kind));
     if (!threads.length) return "No agents yet.";
     const titles = new Map(threads.map((thread) => [thread.id, thread.title]));
     const shown = threads.slice(-20);
@@ -603,7 +613,7 @@ export class Orchestrator {
     const thread = this.findThread(threadId);
     if (!thread) return;
 
-    if (thread.kind === "orchestrator") {
+    if (isZeeKind(thread.kind)) {
       const targets = this.resolveMentionTargets(text);
       if (targets.length) {
         this.emit({ type: "message.appended", threadId, messageId: uid("m"), role: "user", text, source: "user" });
@@ -641,7 +651,7 @@ export class Orchestrator {
   private resolveMentionTargets(text: string): ThreadView[] {
     const slugs = parseAgentMentions(text);
     if (!slugs.length) return [];
-    const agents = this.deps.readModel.snapshot().threads.filter((t) => t.kind !== "orchestrator");
+    const agents = this.deps.readModel.snapshot().threads.filter((t) => t.kind !== "zee");
     const bySlug = new Map<string, ThreadView>();
     for (const agent of agents) {
       const slug = slugify(agent.title);
@@ -659,7 +669,7 @@ export class Orchestrator {
     threadId: string,
     attachments: Attachment[],
   ): Promise<{ name: string; mime: string; data: string; size: number; path: string }[]> {
-    const dir = join(homedir(), ".orchestrator", "uploads", threadId);
+    const dir = join(runtimeDir, "uploads", threadId);
     await mkdir(dir, { recursive: true });
     const saved: { name: string; mime: string; data: string; size: number; path: string }[] = [];
     for (const [index, a] of attachments.entries()) {
@@ -696,18 +706,18 @@ export class Orchestrator {
       }
     }
     for (const thread of threads) {
-      if (thread.kind === "orchestrator" || blocked.has(thread.id)) continue;
+      if (isZeeKind(thread.kind) || blocked.has(thread.id)) continue;
       await this.deleteThread(thread.id);
     }
   }
 
   private async clearAll(): Promise<void> {
     for (const threadId of [...this.runs.keys()]) {
-      if (threadId === this.orchestratorId) continue;
+      if (threadId === this.zeeId) continue;
       await this.stopAgent(threadId);
     }
     for (const thread of this.deps.readModel.snapshot().threads) {
-      if (thread.kind === "orchestrator") continue;
+      if (isZeeKind(thread.kind)) continue;
       await this.deleteThread(thread.id);
     }
   }
@@ -718,19 +728,19 @@ export class Orchestrator {
 
   private retryThread(threadId: string, model?: string): void {
     const thread = this.findThread(threadId);
-    if (!thread || thread.kind === "orchestrator") return;
+    if (!thread || isZeeKind(thread.kind)) return;
     void this.startThread(thread.prompt ?? thread.title, thread.harness, model ?? thread.model, thread.id);
   }
 
   private forkThread(threadId: string): void {
     const thread = this.findThread(threadId);
-    if (!thread || thread.kind === "orchestrator") return;
+    if (!thread || isZeeKind(thread.kind)) return;
     void this.startThread(thread.prompt ?? thread.title, thread.harness, thread.model, thread.id);
   }
 
   private async deleteThread(threadId: string): Promise<void> {
-    if (threadId === this.orchestratorId) {
-      this.system(threadId, "The orchestrator can't be deleted.");
+    if (threadId === this.zeeId) {
+      this.system(threadId, "Zee can't be deleted.");
       return;
     }
     const thread = this.findThread(threadId);

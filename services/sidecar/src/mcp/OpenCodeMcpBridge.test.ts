@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { McpServerConfig } from "@orchestrator/contracts";
+import type { McpServerConfig } from "@zee/contracts";
 import { buildBridgeConfig } from "./OpenCodeMcpBridge.js";
 import type { LoadedMcpServer } from "./mcpConfig.js";
 
@@ -69,14 +69,14 @@ test("keeps enabled servers disabled in the bridge until they are routed", () =>
   });
 });
 
-test("orchestrator profile disables every discovered server", () => {
+test("zee profile disables every discovered server", () => {
   const bridge = buildBridgeConfig(
     [server("resend", true, { kind: "http", url: "https://mcp.resend.com/mcp", headers: {} })],
-    { orchestrator: { type: "remote", url: "http://127.0.0.1:4123/mcp", enabled: true } },
-    "orchestrator",
+    { zee: { type: "remote", url: "http://127.0.0.1:4123/mcp", enabled: true } },
+    "zee",
   );
   assert.equal(bridge.mcp.resend?.enabled, false);
-  assert.equal(bridge.mcp.orchestrator?.enabled, true);
+  assert.equal(bridge.mcp.zee?.enabled, true);
 });
 
 test("skips servers without a transport that are already disabled", () => {
@@ -86,10 +86,10 @@ test("skips servers without a transport that are already disabled", () => {
 
 test("merges builtin servers and lets them win over discovered ones", () => {
   const bridge = buildBridgeConfig(
-    [server("orchestrator", false, { kind: "http", url: "https://stale.example/mcp", headers: {} })],
-    { orchestrator: { type: "remote", url: "http://127.0.0.1:4123/mcp", enabled: true } },
+    [server("other", false, { kind: "http", url: "https://stale.example/mcp", headers: {} })],
+    { zee: { type: "remote", url: "http://127.0.0.1:4123/mcp", enabled: true } },
   );
-  assert.deepEqual(bridge.mcp.orchestrator, {
+  assert.deepEqual(bridge.mcp.zee, {
     type: "remote",
     url: "http://127.0.0.1:4123/mcp",
     enabled: true,

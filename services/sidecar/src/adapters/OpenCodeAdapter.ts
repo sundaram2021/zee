@@ -1,7 +1,7 @@
 import type { ChildProcess } from "node:child_process";
 import { errMessage } from "../util/coerce.js";
 import { existsSync } from "node:fs";
-import type { HarnessStatus, ModelDescriptor, Usage } from "@orchestrator/contracts";
+import type { HarnessStatus, ModelDescriptor, Usage } from "@zee/contracts";
 import { killTree, runCapture, spawnStream } from "../util/process.js";
 import { uid } from "../util/ids.js";
 import { logger } from "../util/logger.js";

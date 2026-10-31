@@ -1,10 +1,11 @@
-import type {
-  AppConfig,
-  DomainEvent,
-  MessageView,
-  ReadModel as ReadModelData,
-  ThreadView,
-} from "@orchestrator/contracts";
+import {
+  isZeeKind,
+  type AppConfig,
+  type DomainEvent,
+  type MessageView,
+  type ReadModel as ReadModelData,
+  type ThreadView,
+} from "@zee/contracts";
 import { uid } from "../util/ids.js";
 
 export class ReadModel {
@@ -36,7 +37,7 @@ export class ReadModel {
           title: e.title,
           harness: e.harness,
           model: e.model,
-          status: e.kind === "orchestrator" ? "idle" : "running",
+          status: isZeeKind(e.kind) ? "idle" : "running",
           createdAt: now,
           updatedAt: now,
           messages: [],

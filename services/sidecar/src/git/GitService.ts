@@ -1,4 +1,4 @@
-import type { GitBranches, GitFile, GitStatus } from "@orchestrator/contracts";
+import type { GitBranches, GitFile, GitStatus } from "@zee/contracts";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { runCapture } from "../util/process.js";
@@ -58,6 +58,38 @@ export class GitService {
     };
   }
 
+  async repoInfo(): Promise<{ available: boolean; hasCommits: boolean; branch: string }> {
+    const inside = await runCapture("git", ["rev-parse", "--is-inside-work-tree"], { cwd: this.cwd });
+    if (inside.failed) return { available: false, hasCommits: false, branch: "" };
+    const head = await runCapture("git", ["rev-parse", "HEAD"], { cwd: this.cwd });
+    return { available: true, hasCommits: !head.failed, branch: head.failed ? "" : await this.branch() };
+  }
+
+  async initRepo(): Promise<{ ok: boolean; output: string }> {
+    const inside = await runCapture("git", ["rev-parse", "--is-inside-work-tree"], { cwd: this.cwd });
+    let output = "";
+    if (inside.failed || inside.stdout.trim() !== "true") {
+      const init = await runCapture("git", ["init"], { cwd: this.cwd });
+      output = `${init.stdout}${init.stderr}`.trim();
+      if (init.failed) return { ok: false, output };
+    }
+    const head = await runCapture("git", ["rev-parse", "HEAD"], { cwd: this.cwd });
+    if (head.failed) {
+      await runCapture("git", ["add", "-A"], { cwd: this.cwd });
+      const commit = await runCapture("git", ["commit", "-m", "Initial commit"], { cwd: this.cwd });
+      let commitOut = `${commit.stdout}${commit.stderr}`.trim();
+      if (commit.failed && /nothing to commit/i.test(commitOut)) {
+        const empty = await runCapture("git", ["commit", "--allow-empty", "-m", "Initial commit"], { cwd: this.cwd });
+        commitOut = `${empty.stdout}${empty.stderr}`.trim();
+        if (empty.failed) return { ok: false, output: [...output, commitOut].filter(Boolean).join(" · ") };
+      } else if (commit.failed) {
+        return { ok: false, output: [...output, commitOut].filter(Boolean).join(" · ") };
+      }
+      return { ok: true, output: [...output, commitOut].filter(Boolean).join(" · ") };
+    }
+    return { ok: true, output: "already initialized" };
+  }
+
   async branches(): Promise<GitBranches> {
     const res = await runCapture("git", ["branch", "--format=%(refname:short)"], { cwd: this.cwd });
     const local = res.failed
@@ -75,6 +107,17 @@ export class GitService {
     args.push(branch);
     const res = await runCapture("git", args, { cwd: this.cwd, timeoutMs: 30_000 });
     return { ok: !res.failed, output: `${res.stdout}${res.stderr}`.trim() };
+  }
+
+  async clone(url: string, parent: string): Promise<{ ok: boolean; path: string; output: string }> {
+    const cleaned = url.trim().replace(/\.git$/i, "").replace(/[\\/]+$/, "");
+    const name = cleaned.split(/[\\/:]/).filter(Boolean).pop() ?? "repository";
+    const dest = path.join(parent, name);
+    const res = await runCapture("git", ["clone", url.trim(), dest], {
+      cwd: parent,
+      timeoutMs: 180_000,
+    });
+    return { ok: !res.failed, path: dest, output: `${res.stdout}${res.stderr}`.trim() };
   }
 
   async createPullRequest(options: {

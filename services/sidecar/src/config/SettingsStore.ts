@@ -1,6 +1,6 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import type { ModelRef } from "@orchestrator/contracts";
+import type { ModelRef } from "@zee/contracts";
 import { asBoolRecord } from "../util/coerce.js";
 
 type Overrides = Record<string, boolean>;
@@ -11,7 +11,8 @@ interface SettingsData {
   mcp: Overrides;
   mcpRoute: Overrides;
   skills: Overrides;
-  updates: { autoUpdate?: boolean; includeMajor?: boolean };
+  updates: { autoUpdate?: boolean; developerSettings?: boolean };
+  onboarding: { done?: boolean };
 }
 
 export class SettingsStore {
@@ -22,11 +23,12 @@ export class SettingsStore {
   }
 
   private load(): SettingsData {
-    const empty: SettingsData = { harnesses: {}, mcp: {}, mcpRoute: {}, skills: {}, updates: {} };
+    const empty: SettingsData = { harnesses: {}, mcp: {}, mcpRoute: {}, skills: {}, updates: {}, onboarding: {} };
     if (!this.file) return empty;
     try {
       const parsed = JSON.parse(readFileSync(this.file, "utf8")) as Record<string, unknown>;
       const updates = (parsed.updates ?? {}) as Record<string, unknown>;
+      const onboarding = (parsed.onboarding ?? {}) as Record<string, unknown>;
       return {
         model: parsed.model as ModelRef | undefined,
         harnesses: asBoolRecord(parsed.harnesses),
@@ -35,7 +37,11 @@ export class SettingsStore {
         skills: asBoolRecord(parsed.skills),
         updates: {
           autoUpdate: typeof updates.autoUpdate === "boolean" ? updates.autoUpdate : undefined,
-          includeMajor: typeof updates.includeMajor === "boolean" ? updates.includeMajor : undefined,
+          developerSettings:
+            typeof updates.developerSettings === "boolean" ? updates.developerSettings : undefined,
+        },
+        onboarding: {
+          done: typeof onboarding.done === "boolean" ? onboarding.done : undefined,
         },
       };
     } catch {
@@ -102,8 +108,8 @@ export class SettingsStore {
     return this.data.updates.autoUpdate ?? true;
   }
 
-  get includeMajor(): boolean {
-    return this.data.updates.includeMajor ?? true;
+  get developerSettings(): boolean {
+    return this.data.updates.developerSettings ?? false;
   }
 
   setAutoUpdate(enabled: boolean): void {
@@ -111,8 +117,17 @@ export class SettingsStore {
     this.write();
   }
 
-  setIncludeMajor(enabled: boolean): void {
-    this.data.updates.includeMajor = enabled;
+  setDeveloperSettings(enabled: boolean): void {
+    this.data.updates.developerSettings = enabled;
+    this.write();
+  }
+
+  get onboardingDone(): boolean {
+    return this.data.onboarding.done ?? false;
+  }
+
+  setOnboardingDone(done: boolean): void {
+    this.data.onboarding.done = done;
     this.write();
   }
 }

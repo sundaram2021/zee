@@ -2,19 +2,19 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
-import type { ThreadView } from "@orchestrator/contracts";
+import type { ThreadView } from "@zee/contracts";
 import {
-  ORCHESTRATOR_TOOLS,
-  callOrchestratorTool,
+  ZEE_TOOLS,
+  callZeeTool,
   createMcpHandler,
   handleMcpMessage,
-  type OrchestratorApi,
-} from "./OrchestratorMcpServer.js";
+  type ZeeApi,
+} from "./ZeeMcpServer.js";
 
-const makeStub = (): { api: OrchestratorApi; threads: Map<string, ThreadView> } => {
+const makeStub = (): { api: ZeeApi; threads: Map<string, ThreadView> } => {
   const threads = new Map<string, ThreadView>();
   let counter = 0;
-  const api: OrchestratorApi = {
+  const api: ZeeApi = {
     capabilities: () => ({
       model: { harness: "opencode", id: "opencode/x", name: "x" },
       harnesses: [
@@ -66,8 +66,8 @@ const makeStub = (): { api: OrchestratorApi; threads: Map<string, ThreadView> } 
   return { api, threads };
 };
 
-test("tools/list exposes the orchestrator toolset", () => {
-  const names = ORCHESTRATOR_TOOLS.map((t) => t.name);
+test("tools/list exposes the zee toolset", () => {
+  const names = ZEE_TOOLS.map((t) => t.name);
   for (const expected of [
     "capabilities",
     "create_thread",
@@ -99,7 +99,7 @@ test("initialize echoes protocol version and identifies the server", async () =>
   assert.ok(reply);
   const result = reply.result as { protocolVersion: string; serverInfo: { name: string } };
   assert.equal(result.protocolVersion, "2025-06-18");
-  assert.equal(result.serverInfo.name, "orchestrator");
+  assert.equal(result.serverInfo.name, "zee");
 });
 
 test("notifications return no reply", async () => {
@@ -130,28 +130,28 @@ test("tools/call capabilities returns harness/model catalog", async () => {
 
 test("create_thread spawns a thread and returns its id", async () => {
   const { api, threads } = makeStub();
-  const text = await callOrchestratorTool(api, "create_thread", { prompt: "do work" });
+  const text = await callZeeTool(api, "create_thread", { prompt: "do work" });
   assert.match(text, /th_1/);
   assert.equal(threads.size, 1);
 });
 
 test("delegate_task with wait blocks and returns the result", async () => {
   const { api } = makeStub();
-  const text = await callOrchestratorTool(api, "delegate_task", { prompt: "say pong", wait: true, parent_id: "th_parent" });
+  const text = await callZeeTool(api, "delegate_task", { prompt: "say pong", wait: true, parent_id: "th_parent" });
   assert.match(text, /finished/);
   assert.match(text, /PONG/);
 });
 
 test("delegate_task without wait returns immediately", async () => {
   const { api } = makeStub();
-  const text = await callOrchestratorTool(api, "delegate_task", { prompt: "background" });
+  const text = await callZeeTool(api, "delegate_task", { prompt: "background" });
   assert.match(text, /Delegated task/);
 });
 
 test("send_message delivers an instruction to an existing thread", async () => {
   const { api, threads } = makeStub();
-  await callOrchestratorTool(api, "create_thread", { prompt: "child" });
-  const text = await callOrchestratorTool(api, "send_message", { thread_id: "th_1", text: "do more" });
+  await callZeeTool(api, "create_thread", { prompt: "child" });
+  const text = await callZeeTool(api, "send_message", { thread_id: "th_1", text: "do more" });
   assert.match(text, /Sent instruction to thread th_1/);
   const messages = threads.get("th_1")?.messages ?? [];
   assert.ok(messages.some((m) => m.role === "user" && m.text === "do more"));
@@ -202,7 +202,7 @@ test("http handler serves initialize and tools/list over POST", async () => {
       body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }),
     });
     const body = (await listed.json()) as { result: { tools: unknown[] } };
-    assert.equal(body.result.tools.length, ORCHESTRATOR_TOOLS.length);
+    assert.equal(body.result.tools.length, ZEE_TOOLS.length);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
@@ -228,7 +228,7 @@ test("thread_read caps messages and total output size", async () => {
     updatedAt: 0,
     messages,
   });
-  const out = await callOrchestratorTool(api, "thread_read", { thread_id: "th_long" });
+  const out = await callZeeTool(api, "thread_read", { thread_id: "th_long" });
   assert.ok(out.length <= 12_100, `thread_read returned ${out.length} chars`);
   assert.match(out, /message 39/);
   assert.doesNotMatch(out, /message 0 /);

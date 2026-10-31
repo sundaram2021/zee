@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import type { AppConfig } from "@orchestrator/contracts";
+import type { AppConfig } from "@zee/contracts";
 import { ReadModel } from "./ReadModel.js";
 
 const config: AppConfig = {
@@ -9,7 +9,7 @@ const config: AppConfig = {
   harnesses: [],
   mcp: [],
   skills: [],
-  updates: { autoUpdate: true, includeMajor: true },
+  updates: { autoUpdate: true, developerSettings: false },
   version: "0.1.0",
 };
 

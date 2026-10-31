@@ -1,5 +1,5 @@
 {
-  "name": "orchestrator",
+  "name": "zee",
   "version": "0.4.0",
   "private": true,
   "description": "Dark desktop IDE that orchestrates local coding harnesses (OpenCode + Antigravity).",
@@ -8,12 +8,12 @@
     "node": ">=20"
   },
   "scripts": {
-    "build:contracts": "pnpm --filter @orchestrator/contracts build",
-    "dev": "pnpm build:contracts && concurrently -n sidecar,web -c blue,green \"pnpm --filter @orchestrator/sidecar dev\" \"pnpm --filter @orchestrator/web dev\"",
-    "sidecar": "pnpm --filter @orchestrator/sidecar dev",
-    "web": "pnpm --filter @orchestrator/web dev",
-    "build": "pnpm build:contracts && pnpm --filter @orchestrator/sidecar build && pnpm --filter @orchestrator/web build",
-    "tauri": "pnpm build:contracts && pnpm --filter @orchestrator/sidecar build && pnpm --filter @orchestrator/desktop dev",
+    "build:contracts": "pnpm --filter @zee/contracts build",
+    "dev": "pnpm build:contracts && concurrently -n sidecar,web -c blue,green \"pnpm --filter @zee/sidecar dev\" \"pnpm --filter @zee/web dev\"",
+    "sidecar": "pnpm --filter @zee/sidecar dev",
+    "web": "pnpm --filter @zee/web dev",
+    "build": "pnpm build:contracts && pnpm --filter @zee/sidecar build && pnpm --filter @zee/web build",
+    "tauri": "pnpm build:contracts && pnpm --filter @zee/sidecar build && pnpm --filter @zee/desktop dev",
     "test": "pnpm build:contracts && pnpm -r --if-present test",
     "lint": "pnpm -r --if-present lint",
     "typecheck": "pnpm build:contracts && pnpm -r --if-present typecheck"

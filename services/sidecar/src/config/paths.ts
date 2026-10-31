@@ -1,6 +1,7 @@
 import os from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, renameSync } from "node:fs";
 
 export const homeDir = os.homedir();
 
@@ -16,14 +17,30 @@ export const skillDirs = [
   path.join(homeDir, ".claude", "skills"),
 ];
 
-export const runtimeDir = path.join(homeDir, ".orchestrator");
+export const legacyRuntimeDir = path.join(homeDir, ".orchestrator");
+export const runtimeDir = path.join(homeDir, ".zee");
+
+const ensureRuntimeDir = (): void => {
+  if (existsSync(runtimeDir)) return;
+  try {
+    if (existsSync(legacyRuntimeDir)) {
+      renameSync(legacyRuntimeDir, runtimeDir);
+      return;
+    }
+  } catch {
+    /* fall back to a fresh directory if the legacy one cannot be moved */
+  }
+  mkdirSync(runtimeDir, { recursive: true });
+};
+
+ensureRuntimeDir();
 
 export const openCodeBridgeConfig = path.join(runtimeDir, "opencode.merged.json");
 export const openCodeAgentConfig = path.join(runtimeDir, "opencode.agents.json");
-export const openCodeOrchestratorConfig = path.join(runtimeDir, "opencode.orchestrator.json");
+export const openCodeZeeConfig = path.join(runtimeDir, "opencode.zee.json");
 export const openCodeBridgeConfigs = {
   agents: openCodeAgentConfig,
-  orchestrator: openCodeOrchestratorConfig,
+  zee: openCodeZeeConfig,
 } as const;
 
 export const eventsDir = path.join(runtimeDir, "events");

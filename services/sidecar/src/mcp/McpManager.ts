@@ -1,4 +1,4 @@
-import type { McpServerConfig, McpStatus } from "@orchestrator/contracts";
+import type { McpServerConfig, McpStatus } from "@zee/contracts";
 import { loadMcpServers, type LoadedMcpServer } from "./mcpConfig.js";
 import { connectHttp, connectStdio, type McpConnection } from "./McpClient.js";
 import { OpenCodeMcpBridge, type OpenCodeMcpEntry } from "./OpenCodeMcpBridge.js";

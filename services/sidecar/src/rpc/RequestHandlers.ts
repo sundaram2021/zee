@@ -1,19 +1,21 @@
-import { CommandSchema, type MethodName } from "@orchestrator/contracts";
-import type { Orchestrator } from "../Orchestrator.js";
+import { CommandSchema, type MethodName } from "@zee/contracts";
+import type { Zee } from "../Zee.js";
 import type { FilesService } from "../files/FilesService.js";
 import type { GitService } from "../git/GitService.js";
 import type { AdapterManager } from "../adapters/AdapterManager.js";
 import type { AntigravityHarness } from "../adapters/AntigravityHarness.js";
 import type { McpManager } from "../mcp/McpManager.js";
+import type { PreflightService } from "../preflight/PreflightService.js";
 import { asRecord, asString } from "../util/coerce.js";
 
 export interface HandlerDeps {
-  orchestrator: Orchestrator;
+  zee: Zee;
   files: FilesService;
   git: GitService;
   adapters: AdapterManager;
   mcp: McpManager;
   antigravity: AntigravityHarness;
+  preflight: PreflightService;
 }
 
 export class RequestHandlers {
@@ -25,14 +27,14 @@ export class RequestHandlers {
       case "ping":
         return { pong: true, ts: Date.now() };
       case "getConfig":
-        return this.deps.orchestrator.config;
+        return this.deps.zee.config;
       case "getSnapshot":
-        return this.deps.orchestrator.snapshot();
+        return this.deps.zee.snapshot();
       case "replayEvents":
-        return this.deps.orchestrator.replay(typeof p.fromSeq === "number" ? p.fromSeq : 0);
+        return this.deps.zee.replay(typeof p.fromSeq === "number" ? p.fromSeq : 0);
       case "dispatchCommand": {
         const command = CommandSchema.parse(params);
-        await this.deps.orchestrator.handle(command);
+        await this.deps.zee.handle(command);
         return { accepted: true };
       }
       case "listTree":
@@ -81,17 +83,19 @@ export class RequestHandlers {
           body: typeof p.body === "string" ? p.body : undefined,
           base: typeof p.base === "string" ? p.base : undefined,
         });
+      case "gitClone":
+        return this.deps.git.clone(asString(p.url), asString(p.parent));
       case "listCheckpoints":
-        return this.deps.orchestrator.listCheckpoints(asString(p.threadId));
+        return this.deps.zee.listCheckpoints(asString(p.threadId));
       case "createCheckpoint":
-        return this.deps.orchestrator.createCheckpoint(
+        return this.deps.zee.createCheckpoint(
           asString(p.threadId),
           typeof p.label === "string" ? p.label : undefined,
         );
       case "restoreCheckpoint":
-        return this.deps.orchestrator.restoreCheckpoint(asString(p.threadId), asString(p.sha));
+        return this.deps.zee.restoreCheckpoint(asString(p.threadId), asString(p.sha));
       case "landThread":
-        return this.deps.orchestrator.landThread(asString(p.threadId), {
+        return this.deps.zee.landThread(asString(p.threadId), {
           title: typeof p.title === "string" ? p.title : undefined,
           body: typeof p.body === "string" ? p.body : undefined,
           base: typeof p.base === "string" ? p.base : undefined,
@@ -100,16 +104,23 @@ export class RequestHandlers {
         return this.deps.antigravity.statusInfo();
       case "installAntigravity": {
         const status = await this.deps.antigravity.install();
-        await this.deps.orchestrator.refreshConfig();
+        await this.deps.zee.refreshConfig();
         return status;
       }
       case "antigravitySignIn":
         return this.deps.antigravity.signIn(() => undefined);
-      case "antigravitySignInComplete":
-        return { ok: await this.deps.antigravity.completeSignIn(asString(p.callbackUrl)) };
+      case "antigravitySignInComplete": {
+        const ok = await this.deps.antigravity.completeSignIn(asString(p.callbackUrl));
+        if (ok) await this.deps.zee.refreshConfig();
+        return { ok };
+      }
       case "antigravitySignInCancel":
         this.deps.antigravity.cancelSignIn();
         return { ok: true };
+      case "preflight":
+        return this.deps.preflight.run();
+      case "preflightFix":
+        return this.deps.preflight.fix(asString(p.fix));
       case "mcpCallTool": {
         const result = await this.deps.mcp.callTool(asString(p.server), asString(p.tool), asRecord(p.args));
         return { ok: true, result };

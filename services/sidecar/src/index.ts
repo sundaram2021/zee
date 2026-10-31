@@ -12,17 +12,20 @@ import { FilesService } from "./files/FilesService.js";
 import { GitService } from "./git/GitService.js";
 import { WorktreeService } from "./git/WorktreeService.js";
 import { RequestHandlers } from "./rpc/RequestHandlers.js";
-import { Orchestrator } from "./Orchestrator.js";
+import { Zee } from "./Zee.js";
+import { PreflightService } from "./preflight/PreflightService.js";
 import { startServer } from "./server.js";
 import { journalPath, memoryPath, userConfigPath, worktreesDir } from "./config/paths.js";
 import { MemoryStore } from "./memory/MemoryStore.js";
+import { UpdateService } from "./updates/UpdateService.js";
+import { appVersion } from "./version.js";
 import { logger } from "./util/logger.js";
 
 const log = logger("main");
 
 async function main(): Promise<void> {
-  const workspace = process.env.ORCHESTRATOR_WORKSPACE ?? process.cwd();
-  const envPort = process.env.ORCHESTRATOR_PORT;
+  const workspace = process.env.ZEE_WORKSPACE ?? process.cwd();
+  const envPort = process.env.ZEE_PORT;
   const parsedPort = envPort === undefined || envPort === "" ? 4123 : Number(envPort);
   const preferredPort = Number.isFinite(parsedPort) ? parsedPort : 4123;
 
@@ -34,8 +37,8 @@ async function main(): Promise<void> {
     harnesses: [],
     mcp: [],
     skills: [],
-    updates: { autoUpdate: true, includeMajor: true },
-    version: "0.1.0",
+    updates: { autoUpdate: true, developerSettings: false },
+    version: appVersion,
   });
 
   const replayed = store.load();
@@ -48,13 +51,20 @@ async function main(): Promise<void> {
   adapters.register(antigravity);
 
   const settings = new SettingsStore(userConfigPath);
+  const updates = new UpdateService({
+    currentVersion: appVersion,
+    settings: () => ({
+      autoUpdate: settings.autoUpdate,
+      developerSettings: settings.developerSettings,
+    }),
+  });
   const mcp = new McpManager(undefined, settings);
   const skills = new SkillsLoader(settings);
   const config = new ConfigService(workspace, adapters, mcp, skills, settings);
 
   const worktrees = new WorktreeService(workspace);
   const memory = new MemoryStore(memoryPath(workspace));
-  const orchestrator = new Orchestrator({
+  const zee = new Zee({
     workspace,
     store,
     readModel,
@@ -65,36 +75,41 @@ async function main(): Promise<void> {
     worktrees,
     memory,
     bus,
+    updates,
   });
   const files = new FilesService(workspace);
   files.allowRoot(worktreesDir);
+  const git = new GitService(workspace);
   const handlers = new RequestHandlers({
-    orchestrator,
+    zee,
     files,
-    git: new GitService(workspace),
+    git,
     adapters,
     mcp,
     antigravity,
+    preflight: new PreflightService(workspace, git, antigravity, config),
   });
 
-  await orchestrator.init();
-  const activeWorktrees = orchestrator
+  await zee.init();
+  const activeWorktrees = zee
     .listThreadViews()
     .filter((thread) => thread.worktree)
     .map((thread) => thread.id);
   const swept = await worktrees.sweep(activeWorktrees);
   if (swept.length > 0) log.info(`removed ${swept.length} orphan worktree(s)`);
-  const server = await startServer(orchestrator, handlers, bus, preferredPort);
+  const server = await startServer(zee, handlers, bus, preferredPort);
 
-  mcp.setBuiltin("orchestrator", {
+  mcp.setBuiltin("zee", {
     type: "remote",
     url: `http://127.0.0.1:${server.port}/mcp`,
     enabled: true,
   });
 
-  process.stdout.write(`ORCHESTRATOR_PORT=${server.port}\n`);
-  process.stdout.write(`ORCHESTRATOR_WS=ws://127.0.0.1:${server.port}\n`);
+  process.stdout.write(`ZEE_PORT=${server.port}\n`);
+  process.stdout.write(`ZEE_WS=ws://127.0.0.1:${server.port}\n`);
   log.info(`workspace ${workspace}`);
+
+  void updates.maybeCheckAndInstall().catch((err) => log.warn("update check failed", err));
 
   const shutdown = async (): Promise<void> => {
     log.info("shutting down");

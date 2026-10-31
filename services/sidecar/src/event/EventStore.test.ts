@@ -25,7 +25,7 @@ test("since returns events from an inclusive sequence", () => {
 });
 
 test("persists events to a journal and replays them on load", () => {
-  const file = path.join(mkdtempSync(path.join(tmpdir(), "orchestrator-")), "events.jsonl");
+  const file = path.join(mkdtempSync(path.join(tmpdir(), "zee-")), "events.jsonl");
   const first = new EventStore(file);
   first.append({ type: "thread.started", threadId: "t1", title: "a", harness: "opencode", model: "m" });
   first.append({ type: "turn.completed", threadId: "t1" });

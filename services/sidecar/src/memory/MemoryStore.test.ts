@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { MessageView, ThreadView } from "@orchestrator/contracts";
+import type { MessageView, ThreadView } from "@zee/contracts";
 import { MemoryStore } from "./MemoryStore.js";
 
 const message = (id: string, role: MessageView["role"], text: string): MessageView => ({
@@ -68,10 +68,10 @@ test("compact summarizes only un-compacted older messages", () => {
   assert.match(memory.snapshot().summary, /line 9/);
 });
 
-test("syncAgents records the latest assistant summary and skips the orchestrator", () => {
+test("syncAgents records the latest assistant summary and skips the zee thread", () => {
   const memory = new MemoryStore();
   memory.syncAgents([
-    thread({ kind: "orchestrator", id: "th_orchestrator", title: "Orchestrator" }),
+    thread({ kind: "zee", id: "th_zee", title: "Zee" }),
     thread({ id: "th_agent", messages: [message("m1", "assistant", "Implemented the parser")] }),
   ]);
   const agents = memory.snapshot().agents;
@@ -83,18 +83,18 @@ test("syncAgents records the latest assistant summary and skips the orchestrator
 test("render includes notes, agents, summary and recent conversation", () => {
   const memory = new MemoryStore();
   memory.writeNote("Use the T3 palette", ["ui"]);
-  const orchestrator = thread({
-    kind: "orchestrator",
-    id: "th_orchestrator",
-    title: "Orchestrator",
+  const zee = thread({
+    kind: "zee",
+    id: "th_zee",
+    title: "Zee",
     messages: [
       message("u1", "user", "older request"),
       message("a1", "assistant", "older answer"),
       message("u2", "user", "current request"),
     ],
   });
-  const text = memory.render(orchestrator, [
-    orchestrator,
+  const text = memory.render(zee, [
+    zee,
     thread({ id: "th_agent", title: "Parser work" }),
   ]);
   assert.match(text, /### Notes/);
@@ -109,10 +109,10 @@ test("render includes notes, agents, summary and recent conversation", () => {
 test("render caps notes, agents and total size", () => {
   const memory = new MemoryStore();
   for (let i = 0; i < 50; i++) memory.writeNote(`note ${i} ${"x".repeat(400)}`, ["tag"]);
-  const orchestrator = thread({
-    kind: "orchestrator",
-    id: "th_orchestrator",
-    title: "Orchestrator",
+  const zee = thread({
+    kind: "zee",
+    id: "th_zee",
+    title: "Zee",
     messages: [message("u1", "user", "current request")],
   });
   const agents = Array.from({ length: 30 }, (_, i) =>
@@ -124,7 +124,7 @@ test("render caps notes, agents and total size", () => {
       messages: [message(`m${i}`, "assistant", "z".repeat(500))],
     }),
   );
-  const text = memory.render(orchestrator, [orchestrator, ...agents]);
+  const text = memory.render(zee, [zee, ...agents]);
   assert.ok(text.length <= 6000, `render was ${text.length} chars`);
   assert.match(text, /memory trimmed/);
 });

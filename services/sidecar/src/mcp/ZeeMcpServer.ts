@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { PROTOCOL_VERSION } from "./protocol.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { ThreadView } from "@orchestrator/contracts";
+import type { ThreadView } from "@zee/contracts";
 import { asRecord, errMessage } from "../util/coerce.js";
 
-const SERVER_NAME = "orchestrator";
+const SERVER_NAME = "zee";
 const SERVER_VERSION = "0.1.0";
 
 export interface McpToolDef {
@@ -25,7 +25,7 @@ const obj = (
 
 const threadIdProp = { type: "string", description: "Target thread id (e.g. th_abc123)." };
 
-export const ORCHESTRATOR_TOOLS: McpToolDef[] = [
+export const ZEE_TOOLS: McpToolDef[] = [
   {
     name: "capabilities",
     description:
@@ -120,7 +120,7 @@ export const ORCHESTRATOR_TOOLS: McpToolDef[] = [
   {
     name: "memory_write",
     description:
-      "Save a durable fact, user preference, architectural decision or important agent detail to orchestrator memory. Use tags to group entries.",
+      "Save a durable fact, user preference, architectural decision or important agent detail to Zee memory. Use tags to group entries.",
     inputSchema: obj(
       {
         text: { type: "string", description: "The fact to remember, written concisely." },
@@ -131,7 +131,7 @@ export const ORCHESTRATOR_TOOLS: McpToolDef[] = [
   },
   {
     name: "memory_search",
-    description: "Search orchestrator memory notes by text or tag.",
+    description: "Search Zee memory notes by text or tag.",
     inputSchema: obj(
       {
         query: { type: "string", description: "Text or tag to search for." },
@@ -142,7 +142,7 @@ export const ORCHESTRATOR_TOOLS: McpToolDef[] = [
   },
   {
     name: "memory_list",
-    description: "List the most recent orchestrator memory notes.",
+    description: "List the most recent Zee memory notes.",
     inputSchema: obj({ limit: { type: "number", description: "Max notes (default 20)." } }),
   },
   {
@@ -153,7 +153,7 @@ export const ORCHESTRATOR_TOOLS: McpToolDef[] = [
   },
 ];
 
-export interface OrchestratorApi {
+export interface ZeeApi {
   capabilities(): {
     harnesses: { id: string; name: string; models: { id: string; name: string }[] }[];
     model: { harness: string; id: string; name: string };
@@ -282,7 +282,7 @@ const toolArgBrief = (args: string): string => {
   return "";
 };
 
-const formatCapabilities = (cap: ReturnType<OrchestratorApi["capabilities"]>): string => {
+const formatCapabilities = (cap: ReturnType<ZeeApi["capabilities"]>): string => {
   const lines = [`Default model: ${cap.model.name} (${cap.model.harness} / ${cap.model.id})`];
   for (const harness of cap.harnesses) {
     lines.push("", `${harness.name} (${harness.id})`);
@@ -316,8 +316,8 @@ const readThread = (thread: ThreadView, view: string): string => {
   return `${header}\n… (older output trimmed)\n${body.slice(-(MAX_READ_CHARS - header.length - 32))}`;
 };
 
-export async function callOrchestratorTool(
-  api: OrchestratorApi,
+export async function callZeeTool(
+  api: ZeeApi,
   name: string,
   args: Record<string, unknown>,
 ): Promise<string> {
@@ -449,7 +449,7 @@ const err = (id: number | string | null, code: number, message: string): JsonRpc
 });
 
 export async function handleMcpMessage(
-  api: OrchestratorApi,
+  api: ZeeApi,
   message: JsonRpcRequest,
 ): Promise<JsonRpcResponse | null> {
   const id = message.id ?? null;
@@ -470,13 +470,13 @@ export async function handleMcpMessage(
     case "ping":
       return ok(id, {});
     case "tools/list":
-      return ok(id, { tools: ORCHESTRATOR_TOOLS });
+      return ok(id, { tools: ZEE_TOOLS });
     case "tools/call": {
       const params = asRecord(message.params);
       const name = typeof params.name === "string" ? params.name : "";
       const args = asRecord(params.arguments);
       try {
-        const text = await callOrchestratorTool(api, name, args);
+        const text = await callZeeTool(api, name, args);
         return ok(id, { content: [{ type: "text", text }] });
       } catch (error) {
         const text = `Error: ${errMessage(error)}`;
@@ -497,7 +497,7 @@ const readBody = (req: IncomingMessage): Promise<string> =>
   });
 
 const handlePost = async (
-  api: OrchestratorApi,
+  api: ZeeApi,
   req: IncomingMessage,
   res: ServerResponse,
 ): Promise<void> => {
@@ -525,7 +525,7 @@ const handleSse = (req: IncomingMessage, res: ServerResponse): void => {
     "cache-control": "no-cache",
     connection: "keep-alive",
   });
-  res.write(": orchestrator mcp ready\n\n");
+  res.write(": zee mcp ready\n\n");
   const timer = setInterval(() => {
     if (!res.writableEnded) res.write(": ping\n\n");
   }, 25_000);
@@ -533,7 +533,7 @@ const handleSse = (req: IncomingMessage, res: ServerResponse): void => {
 };
 
 export function createMcpHandler(
-  api: OrchestratorApi,
+  api: ZeeApi,
 ): (req: IncomingMessage, res: ServerResponse) => void {
   return (req, res) => {
     if (req.method === "POST") {

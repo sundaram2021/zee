@@ -1,6 +1,6 @@
 import path from "node:path";
 import { mkdirSync } from "node:fs";
-import type { AntigravityStatus, HarnessStatus, ModelDescriptor, Usage } from "@orchestrator/contracts";
+import type { AntigravityStatus, HarnessStatus, ModelDescriptor, Usage } from "@zee/contracts";
 import { runtimeDir } from "../config/paths.js";
 import { uid } from "../util/ids.js";
 import { logger } from "../util/logger.js";
@@ -83,9 +83,14 @@ export class AntigravityHarness implements HarnessAdapter {
     return resolveRuntime() !== null;
   }
 
+  private refreshState(): void {
+    const installed = installState().installed;
+    const signedIn = hasCredentials(this.getProfileDir());
+    this.state = installed && signedIn ? "connected" : "disabled";
+  }
+
   async start(): Promise<void> {
-    this.state = "connecting";
-    this.state = (await this.detect()) ? "connected" : "disabled";
+    this.refreshState();
     log.info(`antigravity ${this.state}`);
   }
 
@@ -98,7 +103,7 @@ export class AntigravityHarness implements HarnessAdapter {
 
   async models(): Promise<ModelDescriptor[]> {
     if (this.modelCache.length) return this.modelCache;
-    if (installState().installed) return DEFAULT_MODELS;
+    if (installState().installed && hasCredentials(this.getProfileDir())) return DEFAULT_MODELS;
     return [];
   }
 
@@ -137,7 +142,7 @@ export class AntigravityHarness implements HarnessAdapter {
 
   async install(onProgress?: (progress: InstallProgress) => void): Promise<AntigravityStatus> {
     await installRuntime(onProgress);
-    this.state = "connected";
+    this.refreshState();
     return this.statusInfo();
   }
 
@@ -172,7 +177,7 @@ export class AntigravityHarness implements HarnessAdapter {
     await client.request("initialize", {
       protocolVersion: 1,
       clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
-      clientInfo: { name: "orchestrator", version: "0.1.0" },
+      clientInfo: { name: "zee", version: "0.1.0" },
     });
     await this.authenticate(client);
     const result = await client.request<{ sessionId?: string; configOptions?: ConfigOption[] }>(
@@ -239,7 +244,7 @@ export class AntigravityHarness implements HarnessAdapter {
       await client.request("initialize", {
         protocolVersion: 1,
         clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
-        clientInfo: { name: "orchestrator", version: "0.1.0" },
+        clientInfo: { name: "zee", version: "0.1.0" },
       });
       void client
         .request("authenticate", { methodId: this.authConfig.authMethod })
@@ -263,7 +268,9 @@ export class AntigravityHarness implements HarnessAdapter {
 
   async completeSignIn(callbackUrl: string): Promise<boolean> {
     if (!this.pendingSignIn) throw new Error("No Antigravity sign-in is in progress.");
-    return forwardCallback(callbackUrl);
+    const ok = await forwardCallback(callbackUrl);
+    if (ok) this.refreshState();
+    return ok;
   }
 
   cancelSignIn(): void {

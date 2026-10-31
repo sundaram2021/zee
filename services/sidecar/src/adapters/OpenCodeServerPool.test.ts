@@ -61,9 +61,9 @@ test("acquire reuses one server per cwd", async () => {
 test("uses a separate server per MCP profile", async () => {
   const { pool, created, profiles } = makePool();
   const agents = await pool.acquire("/a", "agents");
-  const orchestrator = await pool.acquire("/a", "orchestrator");
-  assert.notEqual(agents, orchestrator);
-  assert.deepEqual(profiles, ["agents", "orchestrator"]);
+  const zee = await pool.acquire("/a", "zee");
+  assert.notEqual(agents, zee);
+  assert.deepEqual(profiles, ["agents", "zee"]);
   assert.equal(created.length, 2);
   assert.equal(pool.size(), 2);
   await pool.drop("/a");

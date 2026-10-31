@@ -6,11 +6,11 @@ import {
   type DomainEvent,
   type ServerReply,
   type ServerPush,
-} from "@orchestrator/contracts";
-import type { Orchestrator } from "./Orchestrator.js";
+} from "@zee/contracts";
+import type { Zee } from "./Zee.js";
 import type { Broadcaster } from "./Broadcaster.js";
 import type { RequestHandlers } from "./rpc/RequestHandlers.js";
-import { createMcpHandler } from "./mcp/OrchestratorMcpServer.js";
+import { createMcpHandler } from "./mcp/ZeeMcpServer.js";
 import { logger } from "./util/logger.js";
 
 const log = logger("server");
@@ -21,17 +21,17 @@ export interface ServerHandle {
 }
 
 export function startServer(
-  orchestrator: Orchestrator,
+  zee: Zee,
   handlers: RequestHandlers,
   bus: Broadcaster,
   preferredPort: number,
 ): Promise<ServerHandle> {
-  const mcpHandler = createMcpHandler(orchestrator);
+  const mcpHandler = createMcpHandler(zee);
   const httpServer = http.createServer((req, res) => {
     const path = req.url?.split("?")[0] ?? "";
     if (path === "/health") {
       res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({ ok: true, status: orchestrator.snapshot().status }));
+      res.end(JSON.stringify({ ok: true, status: zee.snapshot().status }));
       return;
     }
     if (path === "/mcp") {

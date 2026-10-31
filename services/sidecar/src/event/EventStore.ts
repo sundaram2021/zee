@@ -1,6 +1,6 @@
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
-import type { DomainEvent, EventBody } from "@orchestrator/contracts";
+import type { DomainEvent, EventBody } from "@zee/contracts";
 
 const FLUSH_INTERVAL_MS = 100;
 const FLUSH_THRESHOLD = 256;
@@ -26,6 +26,12 @@ export class EventStore {
       if (!trimmed) continue;
       try {
         const event = JSON.parse(trimmed) as DomainEvent;
+        if (event.event.type === "thread.started" && (event.event.kind as string | undefined) === "orchestrator") {
+          event.event.kind = "zee";
+        }
+        if (event.event.type === "message.appended" && (event.event.source as string | undefined) === "orchestrator") {
+          event.event.source = "zee";
+        }
         this.events.push(event);
         this.seq = Math.max(this.seq, event.seq + 1);
       } catch {

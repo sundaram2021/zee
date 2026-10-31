@@ -1,6 +1,6 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
-import type { FileNode } from "@orchestrator/contracts";
+import type { FileNode } from "@zee/contracts";
 
 const IGNORED = new Set([
   "node_modules",
@@ -9,7 +9,7 @@ const IGNORED = new Set([
   "build",
   ".svelte-kit",
   "target",
-  ".orchestrator",
+  ".zee",
   ".turbo",
   ".next",
 ]);

@@ -124,7 +124,7 @@ class HttpConnection implements McpConnection {
     await this.request("initialize", {
       protocolVersion: PROTOCOL_VERSION,
       capabilities: {},
-      clientInfo: { name: "orchestrator", version: "0.1.0" },
+      clientInfo: { name: "zee", version: "0.1.0" },
     });
     await this.post({ jsonrpc: "2.0", method: "notifications/initialized" }, false);
   }
@@ -218,7 +218,7 @@ class StdioConnection implements McpConnection {
     await this.request("initialize", {
       protocolVersion: PROTOCOL_VERSION,
       capabilities: {},
-      clientInfo: { name: "orchestrator", version: "0.1.0" },
+      clientInfo: { name: "zee", version: "0.1.0" },
     });
     this.write({ jsonrpc: "2.0", method: "notifications/initialized" });
   }

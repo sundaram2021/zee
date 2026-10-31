@@ -1,10 +1,11 @@
-import type { AppConfig, HarnessConfig, ModelRef } from "@orchestrator/contracts";
+import type { AppConfig, HarnessConfig, ModelRef } from "@zee/contracts";
 import type { AdapterManager } from "../adapters/AdapterManager.js";
 import type { McpManager } from "../mcp/McpManager.js";
 import type { SkillsLoader } from "../skills/SkillsLoader.js";
 import { SettingsStore } from "./SettingsStore.js";
 import { parseOpenCodeModels, buildOpenCodeModels, type CatalogModel } from "../models/catalog.js";
 import { runCapture } from "../util/process.js";
+import { appVersion } from "../version.js";
 import { logger } from "../util/logger.js";
 
 const log = logger("config");
@@ -43,13 +44,14 @@ export class ConfigService {
       models: HarnessConfig["models"],
     ): HarnessConfig => {
       const adapter = this.adapters.get(id);
+      const fallbackEnabled = id === "antigravity" ? adapter?.status === "connected" : true;
       return {
         id,
         name,
         color,
         status: adapter?.status ?? "disabled",
         detail: adapter?.describe?.() ?? detail,
-        enabled: this.settings.harnessEnabled(id, true),
+        enabled: this.settings.harnessEnabled(id, fallbackEnabled),
         models,
       };
     };
@@ -89,8 +91,11 @@ export class ConfigService {
       harnesses,
       mcp: this.mcp.list(),
       skills: this.skills.list(),
-      updates: { autoUpdate: this.settings.autoUpdate, includeMajor: this.settings.includeMajor },
-      version: "0.1.0",
+      updates: {
+        autoUpdate: this.settings.autoUpdate,
+        developerSettings: this.settings.developerSettings,
+      },
+      version: appVersion,
     };
     this.config = config;
     log.info(`config: ${harnesses.length} harnesses, ${this.mcp.list().length} mcp, ${this.skills.list().length} skills`);
@@ -108,14 +113,22 @@ export class ConfigService {
     if (harness) harness.enabled = enabled;
   }
 
-  setUpdateSettings(settings: { autoUpdate?: boolean; includeMajor?: boolean }): void {
+  setUpdateSettings(settings: { autoUpdate?: boolean; developerSettings?: boolean }): void {
     if (settings.autoUpdate !== undefined) {
       this.settings.setAutoUpdate(settings.autoUpdate);
       if (this.config) this.config.updates.autoUpdate = settings.autoUpdate;
     }
-    if (settings.includeMajor !== undefined) {
-      this.settings.setIncludeMajor(settings.includeMajor);
-      if (this.config) this.config.updates.includeMajor = settings.includeMajor;
+    if (settings.developerSettings !== undefined) {
+      this.settings.setDeveloperSettings(settings.developerSettings);
+      if (this.config) this.config.updates.developerSettings = settings.developerSettings;
     }
+  }
+
+  get onboardingDone(): boolean {
+    return this.settings.onboardingDone;
+  }
+
+  setOnboardingDone(done: boolean): void {
+    this.settings.setOnboardingDone(done);
   }
 }

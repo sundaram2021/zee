@@ -1,5 +1,5 @@
 {
-  "name": "@orchestrator/desktop",
+  "name": "@zee/desktop",
   "version": "0.4.0",
   "private": true,
   "type": "module",
@@ -7,7 +7,7 @@
     "dev": "tauri dev",
     "build": "tauri build",
     "tauri": "tauri",
-    "sidecar:build": "pnpm --filter @orchestrator/sidecar build"
+    "sidecar:build": "pnpm --filter @zee/sidecar build"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.1.1"

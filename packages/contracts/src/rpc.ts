@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { AttachmentSchema } from "./attachments.js";
-import { AppConfigSchema, AntigravityStatusSchema, ModelRefSchema } from "./config.js";
+import { AppConfigSchema, AntigravityStatusSchema, ModelRefSchema, PreflightSchema } from "./config.js";
 import { DomainEventSchema } from "./events.js";
 import { ReadModelSchema } from "./readmodel.js";
 import {
@@ -48,8 +48,9 @@ export const CommandSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("SetUpdateSettings"),
     autoUpdate: z.boolean().optional(),
-    includeMajor: z.boolean().optional(),
+    developerSettings: z.boolean().optional(),
   }),
+  z.object({ kind: z.literal("SetOnboardingDone"), done: z.boolean() }),
 ]);
 export type Command = z.infer<typeof CommandSchema>;
 
@@ -73,6 +74,7 @@ export const METHOD_NAMES = [
   "gitBranches",
   "gitCheckout",
   "gitCreatePr",
+  "gitClone",
   "listCheckpoints",
   "createCheckpoint",
   "restoreCheckpoint",
@@ -82,6 +84,8 @@ export const METHOD_NAMES = [
   "antigravitySignIn",
   "antigravitySignInComplete",
   "antigravitySignInCancel",
+  "preflight",
+  "preflightFix",
   "mcpCallTool",
 ] as const;
 
@@ -128,6 +132,10 @@ export interface MethodMap {
     params: { title: string; body?: string; base?: string };
     result: { ok: boolean; output: string };
   };
+  gitClone: {
+    params: { url: string; parent: string };
+    result: { ok: boolean; path: string; output: string };
+  };
   listCheckpoints: { params: { threadId: string }; result: z.infer<typeof CheckpointSchema>[] };
   createCheckpoint: {
     params: { threadId: string; label?: string };
@@ -143,6 +151,8 @@ export interface MethodMap {
   antigravitySignIn: { params: undefined; result: { url: string } };
   antigravitySignInComplete: { params: { callbackUrl: string }; result: { ok: boolean } };
   antigravitySignInCancel: { params: undefined; result: { ok: true } };
+  preflight: { params: undefined; result: z.infer<typeof PreflightSchema> };
+  preflightFix: { params: { fix: "init-repo" }; result: { ok: boolean; output: string } };
   mcpCallTool: {
     params: { server: string; tool: string; args: Record<string, unknown> };
     result: { ok: boolean; result: string };

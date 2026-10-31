@@ -62,7 +62,7 @@ export type SkillConfig = z.infer<typeof SkillConfigSchema>;
 
 export const UpdateSettingsSchema = z.object({
   autoUpdate: z.boolean(),
-  includeMajor: z.boolean(),
+  developerSettings: z.boolean(),
 });
 export type UpdateSettings = z.infer<typeof UpdateSettingsSchema>;
 
@@ -74,6 +74,22 @@ export const AntigravityStatusSchema = z.object({
   detail: z.string(),
 });
 export type AntigravityStatus = z.infer<typeof AntigravityStatusSchema>;
+
+export const PrecheckSchema = z.object({
+  id: z.string(),
+  label: z.string(),
+  ok: z.boolean(),
+  detail: z.string(),
+  fixable: z.boolean(),
+});
+export type Precheck = z.infer<typeof PrecheckSchema>;
+
+export const PreflightSchema = z.object({
+  workspace: z.string(),
+  onboardingDone: z.boolean(),
+  checks: z.array(PrecheckSchema),
+});
+export type Preflight = z.infer<typeof PreflightSchema>;
 
 export const AppConfigSchema = z.object({
   workspace: z.string(),

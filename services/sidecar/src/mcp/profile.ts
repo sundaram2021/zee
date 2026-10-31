@@ -1,3 +1,3 @@
-export type McpProfile = "agents" | "orchestrator";
+export type McpProfile = "agents" | "zee";
 
-export const MCP_PROFILES: readonly McpProfile[] = ["agents", "orchestrator"];
+export const MCP_PROFILES: readonly McpProfile[] = ["agents", "zee"];

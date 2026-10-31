@@ -1,4 +1,4 @@
-import type { ModelDescriptor } from "@orchestrator/contracts";
+import type { ModelDescriptor } from "@zee/contracts";
 
 export interface CatalogModel {
   provider: string;

@@ -1,9 +1,9 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import type { MessageView, ThreadView } from "@orchestrator/contracts";
+import { isZeeKind, type MessageView, type ThreadView } from "@zee/contracts";
 import { uid } from "../util/ids.js";
 
-export type MemorySource = "orchestrator" | "user" | "auto";
+export type MemorySource = "zee" | "user" | "auto";
 
 export interface MemoryNote {
   id: string;
@@ -72,7 +72,7 @@ export class MemoryStore {
                   ? note.tags.filter((tag): tag is string => typeof tag === "string")
                   : [],
                 ts: typeof note.ts === "number" ? note.ts : 0,
-                source: note.source === "user" || note.source === "auto" ? note.source : "orchestrator",
+                source: note.source === "user" || note.source === "auto" ? note.source : "zee",
               },
             ];
           })
@@ -127,7 +127,7 @@ export class MemoryStore {
     };
   }
 
-  writeNote(text: string, tags: string[] = [], source: MemorySource = "orchestrator"): MemoryNote {
+  writeNote(text: string, tags: string[] = [], source: MemorySource = "zee"): MemoryNote {
     const note: MemoryNote = {
       id: uid("note_"),
       text: text.trim().slice(0, 500),
@@ -174,7 +174,7 @@ export class MemoryStore {
   syncAgents(threads: ThreadView[]): void {
     const now = Date.now();
     for (const thread of threads) {
-      if (thread.kind === "orchestrator") continue;
+      if (isZeeKind(thread.kind)) continue;
       const last = [...thread.messages].reverse().find((m) => m.role === "assistant" && m.text.trim());
       this.data.agents[thread.id] = {
         id: thread.id,
@@ -192,8 +192,8 @@ export class MemoryStore {
 
   render(thread: ThreadView, threads: ThreadView[]): string {
     const lines: string[] = [
-      "## Orchestrator memory",
-      "You are the Orchestrator, the user's single point of contact. Save durable facts, decisions and preferences with orchestrator_memory_write; look them up with orchestrator_memory_search; inspect agents with orchestrator_agent_registry.",
+      "## Zee memory",
+      "You are Zee, the user's single point of contact. Save durable facts, decisions and preferences with zee_memory_write; look them up with zee_memory_search; inspect agents with zee_agent_registry.",
     ];
     if (this.data.summary.trim()) {
       lines.push("", "### Summary of earlier conversation", this.data.summary.trim());
@@ -207,7 +207,7 @@ export class MemoryStore {
       }
     }
     const agents = threads
-      .filter((t) => t.kind !== "orchestrator")
+      .filter((t) => !isZeeKind(t.kind))
       .sort((a, b) => b.updatedAt - a.updatedAt)
       .slice(0, RENDERED_AGENTS);
     if (agents.length) {

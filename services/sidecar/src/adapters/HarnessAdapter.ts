@@ -1,4 +1,4 @@
-import type { HarnessStatus, ModelDescriptor, Usage } from "@orchestrator/contracts";
+import type { HarnessStatus, ModelDescriptor, Usage } from "@zee/contracts";
 import type { McpProfile } from "../mcp/profile.js";
 
 export interface SessionHandle {

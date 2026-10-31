@@ -1,4 +1,4 @@
-import type { DomainEvent } from "@orchestrator/contracts";
+import type { DomainEvent } from "@zee/contracts";
 
 export class Broadcaster {
   private readonly listeners = new Set<(event: DomainEvent) => void>();

@@ -1,6 +1,6 @@
 import { mkdirSync, readdirSync, rmSync } from "node:fs";
 import path from "node:path";
-import type { Checkpoint } from "@orchestrator/contracts";
+import type { Checkpoint } from "@zee/contracts";
 import { runCapture } from "../util/process.js";
 import { createPullRequest, type PullRequestOptions } from "./gh.js";
 import { worktreesDir } from "../config/paths.js";

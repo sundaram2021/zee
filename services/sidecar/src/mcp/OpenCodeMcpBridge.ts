@@ -101,7 +101,7 @@ export class OpenCodeMcpBridge {
       log.info(
         profile === "agents"
           ? `routed ${routed} MCP servers to agents -> ${path}`
-          : `wrote orchestrator MCP profile -> ${path}`,
+          : `wrote Zee MCP profile -> ${path}`,
       );
     } catch (err) {
       log.warn(`failed to write ${path}`, err instanceof Error ? err.message : err);

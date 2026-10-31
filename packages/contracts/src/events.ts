@@ -4,10 +4,12 @@ import { AppConfigSchema, HarnessStatusSchema, McpStatusSchema } from "./config.
 
 export const MessageRoleSchema = z.enum(["user", "assistant", "system"]);
 
-export const ThreadKindSchema = z.enum(["orchestrator", "agent"]);
+export const ThreadKindSchema = z.enum(["zee", "agent"]);
 export type ThreadKind = z.infer<typeof ThreadKindSchema>;
 
-export const MessageSourceSchema = z.enum(["user", "orchestrator"]);
+export const isZeeKind = (kind: ThreadKind | undefined): boolean => kind === "zee";
+
+export const MessageSourceSchema = z.enum(["user", "zee"]);
 export type MessageSource = z.infer<typeof MessageSourceSchema>;
 
 export const MessageLevelSchema = z.enum(["info", "warning", "error"]);

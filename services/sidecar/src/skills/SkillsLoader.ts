@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync, existsSync } from "node:fs";
 import path from "node:path";
-import type { SkillConfig } from "@orchestrator/contracts";
+import type { SkillConfig } from "@zee/contracts";
 import { skillDirs } from "../config/paths.js";
 import { SettingsStore } from "../config/SettingsStore.js";
 
