@@ -1,0 +1,46 @@
+apps/desktop/src-tauri/src/lib.rs
+  s_e813d62b7487e9::t_8b9bf423f8db25 67,97
+  s_e813d62b7487e9::t_007f761f590a6c 156
+  s_e813d62b7487e9::t_c7599ca602a168 187
+  s_e813d62b7487e9::t_3e2152f1d2fc7c 82-83
+  s_e813d62b7487e9::t_bb7d959bf81e75 23-29,34-36
+  s_e813d62b7487e9::t_b7a83e4872a125 3,12,19-22,30-33,37-57,135,157-160,192,196
+  s_e813d62b7487e9::t_f3df7fef965613 80-81,84-88
+apps/desktop/src-tauri/src/main.rs
+  s_e813d62b7487e9::t_cd348d4360e1a7 5
+apps/desktop/src-tauri/tauri.conf.json
+  s_e813d62b7487e9::t_d9e31ab82902b7 5
+  s_e813d62b7487e9::t_219e010a79556d 9-10
+  s_e813d62b7487e9::t_b7a83e4872a125 3
+  s_dc0bbe3fbd171c::t_4eadcfe8f42e85 22-40
+apps/desktop/src-tauri/Cargo.toml
+  s_e813d62b7487e9::t_084a5c5c94d76d 2
+  s_e813d62b7487e9::t_651c2bcbc5e70c 8
+  s_e813d62b7487e9::t_b713af03e910eb 5
+apps/desktop/src-tauri/Cargo.lock
+  s_e813d62b7487e9::t_7a244119f4a840 4399-4409
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "7043f81df3675ca30b55904b641c0839b52c4910",
+  "prompts": {},
+  "sessions": {
+    "s_dc0bbe3fbd171c": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_e8c28a909ffee9w0FgC2yT3rWM",
+        "model": "unknown"
+      },
+      "human_author": "Sundaram Kumar Jha <jhasundaram@outlook.com>"
+    },
+    "s_e813d62b7487e9": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_e74c9cf17ffejhpitc1nk84Qq9",
+        "model": "unknown"
+      },
+      "human_author": "Sundaram Kumar Jha <jhasundaram@outlook.com>"
+    }
+  }
+}
