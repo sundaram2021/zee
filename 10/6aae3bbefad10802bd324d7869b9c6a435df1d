@@ -1,0 +1,61 @@
+apps/web/src/lib/usage.ts
+  s_e813d62b7487e9::t_219e010a79556d 1
+apps/web/src/components/Composer.svelte
+  s_e813d62b7487e9::t_b874af6f6d2f4d 3,47,262-263,267-268
+apps/web/src/lib/toolText.ts
+  s_e813d62b7487e9::t_219e010a79556d 1
+apps/web/src/components/Message.svelte
+  s_e813d62b7487e9::t_b874af6f6d2f4d 2,19
+  s_e813d62b7487e9::t_b7a83e4872a125 98,114
+apps/web/src/components/FileTree.svelte
+  s_e813d62b7487e9::t_eeb754f24203a5 74-85
+  s_e813d62b7487e9::t_219e010a79556d 2
+apps/web/src/lib/monaco.ts
+  s_e813d62b7487e9::t_b7a83e4872a125 34
+  s_e813d62b7487e9::t_63cd4e7af2085e 38-41,44-49
+apps/web/src/components/CodeEditor.svelte
+  s_e813d62b7487e9::t_b7a83e4872a125 24
+apps/web/src/lib/toolPresentation.ts
+  s_e813d62b7487e9::t_219e010a79556d 1
+  s_e813d62b7487e9::t_0367ac536230a8 35,179-180,194
+apps/web/src/components/ToolCall.svelte
+  s_e813d62b7487e9::t_219e010a79556d 2
+apps/web/src/components/ChatView.svelte
+  s_e813d62b7487e9::t_b874af6f6d2f4d 10,113,139,156,172
+  s_e813d62b7487e9::t_1f2a8e168e7102 16
+  s_e813d62b7487e9::t_b7a83e4872a125 2-3,30-38,54,61-65,142,157,177,183-199
+apps/web/src/lib/toolPresentation.test.ts
+  s_e813d62b7487e9::t_0367ac536230a8 66,69
+  s_e813d62b7487e9::t_219e010a79556d 3
+apps/web/src/components/ThreadActions.svelte
+  s_e813d62b7487e9::t_b7a83e4872a125 35
+  s_e813d62b7487e9::t_b874af6f6d2f4d 2,34,60
+apps/web/src/components/LiveStatus.svelte
+  s_e813d62b7487e9::t_219e010a79556d 3
+  s_e813d62b7487e9::t_3aa942372d862f 78
+  s_e813d62b7487e9::t_5175a8d0757a82 73
+  s_e813d62b7487e9::t_cecf92270f8752 138
+apps/web/src/components/CenterTabs.svelte
+  s_e813d62b7487e9::t_b874af6f6d2f4d 6,28
+apps/web/src/components/FileNodeView.svelte
+  s_e813d62b7487e9::t_219e010a79556d 2
+apps/web/src/components/Sidebar.svelte
+  s_e813d62b7487e9::t_f326b9c9d02333 230
+  s_e813d62b7487e9::t_b874af6f6d2f4d 2,11,17,83,145
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "106aae3bbefad10802bd324d7869b9c6a435df1d",
+  "prompts": {},
+  "sessions": {
+    "s_e813d62b7487e9": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_e74c9cf17ffejhpitc1nk84Qq9",
+        "model": "unknown"
+      },
+      "human_author": "Sundaram Kumar Jha <jhasundaram@outlook.com>"
+    }
+  }
+}
