@@ -1,0 +1,21 @@
+LICENSE
+  s_e813d62b7487e9::t_d01bfb8793718f 1-21
+README.md
+  s_e813d62b7487e9::t_0b37ec26fe4135 1-106,108-132,134-154,157-165,167-172,174-225,228-251
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "78da33077013ee3a0c9dd7aacdd135431cca222e",
+  "prompts": {},
+  "sessions": {
+    "s_e813d62b7487e9": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_e74c9cf17ffejhpitc1nk84Qq9",
+        "model": "unknown"
+      },
+      "human_author": "Sundaram Kumar Jha <jhasundaram@outlook.com>"
+    }
+  }
+}
