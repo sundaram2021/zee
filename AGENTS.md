@@ -4,7 +4,7 @@ Guidance for AI agents working in this repo.
 
 ## What this is
 A dark desktop IDE (Tauri 2) that orchestrates local coding harnesses:
-**OpenCode** (full agent runtime) and **Antigravity** (model + MCP source).
+**OpenCode** (HTTP/SSE agent runtime) and **Antigravity** (independent ACP agent runtime).
 Product spec: `README.md`.
 
 ## Layout
@@ -59,11 +59,11 @@ apps/desktop         Tauri 2 shell (Rust) — requires `rustup`/cargo
 
 ## MCP routing to agents (verified)
 - `McpManager` collects discovered servers and `OpenCodeMcpBridge` writes two profiles under
-  `~/.zee/`: `opencode.agents.json` (routed servers + the built-in `zee`
-  server) and `opencode.zee.json` (only the built-in; every third-party server is
-  written with `enabled:false`).
+  `~/.zee/profiles/<workspaceHash>/`: `opencode.agents.json` and `opencode.zee.json`.
+  Both include explicitly routed servers and the built-in `zee` server. Profiles are
+  workspace-owned so instances cannot redirect each other's orchestration tools.
 - **Third-party MCP is opt-in.** A server is injected into agents only when its `route` flag is
-  set (Settings → MCP → "Share with agents"). The flag defaults to `false`; `enabled` merely
+  set (Settings → MCP → "Share with Zee and agents"). The flag defaults to `false`; `enabled` merely
   controls the sidecar connection/Test panel. This prevents huge tool schemas (e.g. Resend:
   137 tools, ~101k tokens) from consuming every request.
 - Both profile files list every discovered server with an explicit `enabled` value. OpenCode
@@ -134,10 +134,10 @@ apps/desktop         Tauri 2 shell (Rust) — requires `rustup`/cargo
   `stop()` → `pool.disposeAll()`. Unit-tested with an injected factory (`OpenCodeServerPool.test.ts`).
 
 ## Multi-agent isolation (verified)
-- Each `StartThread` gets its own git worktree at `~/.zee/worktrees/<threadId>` on
+- Each `StartThread` gets its own git worktree at `~/.zee/worktrees/<workspaceHash>/<threadId>` on
   branch `orch/<shortId>` (`git/WorktreeService.ts`, from `HEAD`). The OpenCode session cwd is the
   worktree, so parallel agents never collide. Requires the workspace to be a git repo with ≥1
-  commit; otherwise the thread falls back to the shared workspace (no `branch`/`worktree`).
+  commit; otherwise creation fails explicitly. Agents never fall back to editing the shared workspace.
 - `thread.started` carries optional `prompt`, `branch`, `worktree`, `parentId`; commands
   `RetryThread`/`ForkThread` re-run a thread's prompt as a new isolated thread, `MergeThread`
   merges its branch into the workspace, `DiscardThread` removes the worktree + branch.
@@ -166,5 +166,54 @@ apps/desktop         Tauri 2 shell (Rust) — requires `rustup`/cargo
   `build.removeUnusedCommands: true` and `app.security.csp` (not null). `tauri-plugin-dialog` +
   `restart_sidecar(workspace)` command back the TitleBar "Open folder" picker; `RpcClient.setUrl`
   reconnects and `session.onOpen` re-bootstraps when `lastSeq < 0`.
-- Window is frameless; controls + `data-tauri-drag-region` in `TitleBar.svelte`; exit kills the
-  process tree (`taskkill /T /F`).
+- Window is frameless; controls + `data-tauri-drag-region` in `TopBar.svelte`; exit requests
+  graceful shutdown over stdin before force-killing the process tree (`taskkill /T /F`).
+
+## Runtime hardening and onboarding
+- `executorFor` never substitutes another harness; missing OpenCode reports a setup error instead
+  of simulated output. Its model catalog includes all discovered providers. Antigravity discovers
+  models through ACP config options or legacy model state rather than hardcoded ids.
+- Antigravity receives routed MCP servers through ACP `session/new`. HTTP is capability-negotiated;
+  otherwise `antigravity/McpRouting.ts` uses `mcp/StdioProxy.ts`. The proxy is bundled separately.
+  A routing revision recreates sessions on the next turn; Rescan reloads source configurations.
+- Turns serialize per thread. `turn.queued`/`turn.dequeued` events preserve queued instructions.
+  Native sessions survive follow-ups; idle child sessions expire after five minutes. Recreated
+  sessions receive bounded conversation history. Interrupted instructions remain visible after restart.
+- `ZEE_MAX_CONCURRENT_AGENTS` controls delegated execution (default 8, range 1–64). Waiting parents
+  release scheduling capacity for their children. Delegation depth is capped at 8.
+- `thread.model.changed` records next-turn orchestrator model/harness changes. `queued`, `starting`,
+  `running`, and `cancelling` are active states in the UI, cleanup, and MCP waiting.
+- Onboarding is workspace selection then repository/harness/model readiness. Either harness suffices.
+  Browser dev uses the sidecar workspace. Desktop switching resets workspace UI state and checks
+  for unsaved files. Settings exposes Setup; the repository fix id is `init-repo`.
+- Worktree cleanup verifies repository ownership, and preserves dirty/unlanded work and unregistered
+  folders. Existing legacy journals and memory paths remain readable after workspace-key normalization.
+- Local Merge checkpoints changes first. Fork starts from the source checkpoint; Retry starts fresh.
+  Checkpoint/restore/landing reject active threads. Clean checkpoints do not create empty commits.
+- `apps/desktop/prepare.mjs` bundles sidecar + MCP proxy and copies Node (22+) into Tauri resources.
+  Release startup resolves bundled resources; development uses system Node. External links use opener.
+  MSI uses a numeric `bundle.windows.wix.version` because `dev.2` is invalid as an MSI prerelease.
+- Canonical icon source is `zee.svg`; `pnpm icons` syncs web branding and regenerates Tauri icons.
+- `pnpm test:e2e` validates production-web onboarding/recovery against a controlled WS service.
+  `pnpm --filter @zee/desktop test:bundle` verifies bundled startup, snapshot, orchestration MCP,
+  and shutdown from an unrelated directory with an empty PATH. Real-account inference and Google
+  OAuth still require an interactive smoke test. Windows validation is configured in GitHub Actions.
+- `pnpm --filter @zee/sidecar test:opencode` exercises the installed CLI against an isolated home:
+  generated profile validation, SSE connection, session creation and abort, without inference.
+  The canonical profile key is `snapshot: false` (singular). The installed 1.19.0 CLI also
+  normalizes the old plural alias; it must not be described as a proven startup failure.
+
+## Review regressions
+- Every WS reconnect verifies the snapshot's workspace identity, including when the URL stays the
+  same. Workspace changes share one editor-state reset; declining an unsaved-edit discard preserves
+  the original editor and blocks saves until it reconnects to the original workspace. Stale file and
+  Git replies are ignored using the connection generation. Browser regressions cover both choices.
+- `HttpConnection.post` stores the protocol version negotiated by `initialize` and uses it in later
+  headers. This also covers raw forwarding in `StdioProxy`; proxy initialization is ordered before
+  tool requests. Do not substitute the client's default protocol version for the negotiated one.
+- OpenCode HTTP POST completion is not a terminal agent event. `serveTurn` waits for terminal SSE
+  confirmation and HTTP settlement; missing confirmation reports an error rather than dropping late
+  text/tool/usage events. `TurnOptions.signal` propagates cancellation through startup and turns.
+  Stop has bounded cooperative/force-cleanup waits, and native server disposal cancels pending startup.
+- `apps/desktop/runtime.mjs` compares runtime contents before copying. An unchanged, running Node
+  binary is left untouched, avoiding Windows `EBUSY`; desktop tests exercise a real locked executable.

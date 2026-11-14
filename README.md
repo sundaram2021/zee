@@ -21,7 +21,7 @@
   <img src="docs/welcome.png" alt="Zee welcome screen" width="920" />
 </p>
 
-Zee is an open-source, local-first desktop IDE that puts a real code editor, a multi-agent workspace, and your local coding harnesses in one window. It does not resell tokens or proxy your subscriptions. It orchestrates the tools you already use: **OpenCode** for agent execution and **Antigravity** as a model and MCP source.
+Zee is an open-source, local-first desktop IDE that puts a real code editor, a multi-agent workspace, and your local coding harnesses in one window. It does not resell tokens or proxy your subscriptions. **OpenCode and Antigravity are independent agent runtimes**; either can execute Zee's orchestrator and its delegated agents. Existing MCP configurations are imported from both.
 
 Every message can become an independent agent thread with its own git worktree. Parallel agents can work on the same repository without stepping on each other. When a thread is done, commit and open a PR, merge it locally, or discard it.
 
@@ -49,16 +49,20 @@ Every message can become an independent agent thread with its own git worktree. 
 - Per-thread model and harness selection.
 
 ### Isolated execution
-- Each thread runs in `~/.zee/worktrees/<threadId>` on branch `orch/<shortId>`.
+- Each thread runs in `~/.zee/worktrees/<workspaceHash>/<threadId>` on branch `orch/<shortId>`.
 - Agents never share a working directory, so parallel edits do not collide.
 - Checkpoints are git commits in the thread worktree and can be restored.
 - Land work with **Commit & PR**, merge locally, or discard the worktree.
+- Agent execution requires a successfully created worktree. Failed isolation never falls back to editing the shared workspace.
+- Automatic cleanup preserves other repositories' worktrees and unlanded changes.
 
 ### Harnesses and models
 - **OpenCode** is the full agent runtime: sessions, turns, streaming, tools, and interrupts.
-- **Antigravity** contributes models and MCP configuration.
+- **Antigravity** executes agents over ACP, with model discovery, Google sign-in, streaming, cancellation, and MCP routing.
 - Two-level model picker with search and recent models.
 - Harness enable/disable and per-harness model lists.
+- Changing Zee's harness/model applies to its next turn. Unavailable harnesses fail explicitly.
+- Follow-up instructions queue per thread. By default up to eight agents execute concurrently; set `ZEE_MAX_CONCURRENT_AGENTS` (1–64) before startup to change this. Waiting parents release scheduling capacity for their children.
 
 ### MCP
 - Discovers servers from OpenCode, Antigravity, and Engram.
@@ -66,6 +70,8 @@ Every message can become an independent agent thread with its own git worktree. 
 - Third-party MCP routing is **opt-in** per server.
 - Shows serialized tool-schema size so a 100k-token server does not silently consume every request.
 - Test panel for calling a tool with JSON arguments.
+- Supports imported stdio commands and Streamable HTTP servers, including HTTP responses delivered as SSE. Antigravity receives native HTTP MCP entries when supported, otherwise a bundled stdio-to-HTTP proxy.
+- **Share with Zee and agents** controls injection into both runtimes; changes apply on the next turn. **Rescan configurations** reloads configuration files without restarting Zee.
 
 ### Skills
 - Discovers `SKILL.md` files from `~/.agents/skills`, `~/.config/opencode/skills`, and `~/.claude/skills`.
@@ -107,17 +113,28 @@ pnpm tauri
 
 ### Prerequisites
 
+Windows installers include the Node runtime and bundled sidecar. Node.js and this source checkout are not required to launch an installed build. Git and at least one configured agent harness are required to execute isolated tasks.
+
 | Requirement | Needed for |
 | --- | --- |
-| Node.js 20+ | Sidecar and web UI |
+| Node.js 22+ | Building from source and packaging the bundled runtime |
 | pnpm 11+ | Workspace install and scripts |
 | Git | Worktrees, checkpoints, and PR landing |
 | Rust stable + platform toolchain | Tauri desktop shell |
-| [OpenCode CLI](https://opencode.ai) | Agent runtime |
+| [OpenCode CLI](https://opencode.ai) | Optional execution harness |
 | GitHub CLI (`gh`) | Optional: Commit & PR |
-| Antigravity | Optional: model and MCP source |
+| Antigravity ACP | Optional execution harness; install and sign in from Zee |
 
-On Windows, install the MSVC Build Tools when setting up Rust. If `opencode` is not on `PATH`, install it before starting Zee.
+On Windows, install the MSVC Build Tools when setting up Rust. If you choose OpenCode, its CLI must be on `PATH`. Antigravity can be installed and authenticated from onboarding.
+
+### First run
+
+1. Open a folder or clone a repository. Browser development uses the sidecar's current workspace; set `ZEE_WORKSPACE` before starting the sidecar to change it.
+2. Verify Git and an initial commit. The setup screen can initialize a repository and reports Git identity errors when a commit cannot be created.
+3. Set up either harness, choose a model, and optionally share imported MCP servers and skills.
+4. Select **Start building**, then chat with Zee. The orchestrator can delegate independent tasks to isolated agents.
+
+Setup remains available in **Settings → Setup**. Interrupted queued instructions are preserved in the conversation after restart rather than silently executed again.
 
 ## Development
 
@@ -129,6 +146,11 @@ pnpm web        # web UI only
 pnpm build      # contracts, sidecar, and web production build
 pnpm test       # unit tests
 pnpm typecheck  # build contracts, then typecheck every package
+pnpm test:e2e  # production-web onboarding and failed-send browser checks
+pnpm --filter @zee/desktop test:bundle # startup without system Node, snapshot, MCP, shutdown
+pnpm --filter @zee/sidecar test:opencode # real CLI profile/SSE/session smoke; no inference
+pnpm --filter @zee/desktop build # self-contained Windows installers
+pnpm icons      # generate all icon assets from zee.svg
 pnpm lint       # lint every package that defines a lint script
 ```
 
@@ -188,15 +210,16 @@ docs                Screenshots and documentation assets
 | --- | --- |
 | `~/.zee/config.json` | User settings: model, harness/MCP/skill toggles, update channel |
 | `~/.zee/events/<hash>.jsonl` | Per-workspace event journal |
-| `~/.zee/worktrees/<threadId>` | Isolated agent worktrees |
+| `~/.zee/worktrees/<workspaceHash>/<threadId>` | Workspace-owned isolated agent worktrees |
 | `~/.zee/memory/<hash>.json` | Workspace memory store |
-| `~/.zee/opencode.agents.json` | Generated OpenCode profile for subagents |
-| `~/.zee/opencode.zee.json` | Generated OpenCode profile for the Zee session |
+| `~/.zee/profiles/<workspaceHash>/opencode.agents.json` | Generated OpenCode profile for subagents |
+| `~/.zee/profiles/<workspaceHash>/opencode.zee.json` | Generated OpenCode profile for the Zee session |
 | `~/.zee/updates/` | Downloaded update installers |
 
 Zee reads existing configuration instead of copying it into the repository:
 
 - OpenCode: `~/.config/opencode/opencode.json`
+- OpenCode JSONC: `~/.config/opencode/opencode.jsonc`
 - Antigravity MCP: `~/.gemini/antigravity/mcp_config.json` and `~/.gemini/antigravity-ide/mcp_config.json`
 - Skills: `~/.agents/skills`, `~/.config/opencode/skills`, `~/.claude/skills`
 
@@ -231,7 +254,7 @@ Use conventional commit messages (`feat:`, `fix:`, `docs:`, `refactor:`, `test:`
 
 ## Status
 
-Zee is under active development. The event schemas and internal APIs may change before a stable `1.0`. Current release: `v0.5.0-dev.1`.
+Zee is under active development. The event schemas and internal APIs may change before a stable `1.0`. Current development version: `v0.5.0-dev.2`.
 
 Planned work:
 
