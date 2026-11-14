@@ -6,6 +6,7 @@ import { killTree, runCapture, spawnStream } from "../util/process.js";
 import { uid } from "../util/ids.js";
 import { logger } from "../util/logger.js";
 import { cleanToolText } from "../util/text.js";
+import { abortable } from "../util/abort.js";
 import { parseOpenCodeModels } from "../models/catalog.js";
 import { openCodeBridgeConfigs } from "../config/paths.js";
 import type { McpProfile } from "../mcp/profile.js";
@@ -14,8 +15,6 @@ import { OpenCodeServerPool, type ServerHandle } from "./OpenCodeServerPool.js";
 import type { HarnessAdapter, ProviderEvent, SessionHandle, TurnAttachment, TurnOptions } from "./HarnessAdapter.js";
 
 const log = logger("adapter:opencode");
-
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 const harnessEnv = (profile: McpProfile = "agents"): NodeJS.ProcessEnv => {
   const path = openCodeBridgeConfigs[profile];
@@ -164,6 +163,9 @@ export class OpenCodeAdapter implements HarnessAdapter {
   private poolInstance: OpenCodeServerPool | null = null;
   private liveServer = true;
   private readonly limitCache = new Map<string, number>();
+  private readonly turns = new Map<string, AbortController>();
+
+  constructor(private readonly options: { pool?: OpenCodeServerPool; probe?: typeof runCapture; terminalEventTimeoutMs?: number } = {}) {}
 
   private async limitsFor(server: ServerHandle): Promise<Map<string, number>> {
     if (this.limitCache.size) return this.limitCache;
@@ -180,6 +182,7 @@ export class OpenCodeAdapter implements HarnessAdapter {
   }
 
   private get pool(): OpenCodeServerPool {
+    if (this.options.pool) { this.poolInstance = this.options.pool; return this.options.pool; }
     if (!this.poolInstance) {
       this.poolInstance = new OpenCodeServerPool(
         (_profile, env) => new OpenCodeServer(env),
@@ -194,7 +197,7 @@ export class OpenCodeAdapter implements HarnessAdapter {
   }
 
   async detect(): Promise<boolean> {
-    const res = await runCapture("opencode", ["--version"], { timeoutMs: 15000 });
+    const res = await (this.options.probe ?? runCapture)("opencode", ["--version"], { timeoutMs: 15000 });
     this.available = !res.failed && /\d+\.\d+/.test(res.stdout || res.stderr);
     return this.available;
   }
@@ -207,6 +210,7 @@ export class OpenCodeAdapter implements HarnessAdapter {
   }
 
   async stop(): Promise<void> {
+    for (const controller of this.turns.values()) controller.abort();
     for (const child of this.children.values()) killTree(child);
     this.children.clear();
     await this.poolInstance?.disposeAll();
@@ -220,11 +224,13 @@ export class OpenCodeAdapter implements HarnessAdapter {
     return parseOpenCodeModels(res.stdout).map((m) => ({ id: m.id, name: m.short }));
   }
 
-  async startSession(cwd: string, mcpProfile: McpProfile = "agents"): Promise<SessionHandle> {
+  async startSession(cwd: string, mcpProfile: McpProfile = "agents", signal?: AbortSignal): Promise<SessionHandle> {
+    signal?.throwIfAborted();
     return { id: uid("ses_"), cwd, mcpProfile };
   }
 
   async interrupt(session: SessionHandle): Promise<void> {
+    this.turns.get(session.id)?.abort();
     const child = this.children.get(session.id);
     if (child) {
       killTree(child);
@@ -232,6 +238,7 @@ export class OpenCodeAdapter implements HarnessAdapter {
     }
     const server = this.poolInstance?.peek(session.cwd, session.mcpProfile);
     if (session.externalId && server) await server.abort(session.externalId);
+    else await this.poolInstance?.drop(session.cwd, session.mcpProfile);
   }
 
   async compact(session: SessionHandle, model: string): Promise<boolean> {
@@ -260,38 +267,22 @@ export class OpenCodeAdapter implements HarnessAdapter {
     }
   }
 
-  private simulate(model: string): AsyncIterable<ProviderEvent> {
-    const steps: Array<{ wait: number; event: ProviderEvent }> = [
-      { wait: 400, event: { kind: "system", text: `OpenCode unavailable — running in simulation · ${model}` } },
-      {
-        wait: 900,
-        event: { kind: "assistant", text: "Reading the request and planning the steps." },
-      },
-      { wait: 700, event: { kind: "tool", callId: uid("call"), tool: "read", args: '{"path":"src/main.ts"}' } },
-      { wait: 500, event: { kind: "assistant", text: "\n\nApplying the change." } },
-      { wait: 700, event: { kind: "done" } },
-    ];
-    return (async function* () {
-      for (const step of steps) {
-        await sleep(step.wait);
-        yield step.event;
-      }
-    })();
-  }
-
   private runTurn(
     session: SessionHandle,
     prompt: string,
     model: string,
     system?: string,
     attachments?: TurnAttachment[],
+    signal?: AbortSignal,
   ): AsyncIterable<ProviderEvent> {
     const children = this.children;
     const modelRef = parseModelRef(model);
     const fullPrompt = system ? `${system}\n\n${prompt}` : prompt;
 
     async function* run(): AsyncGenerator<ProviderEvent> {
+      signal?.throwIfAborted();
       const args = ["run", fullPrompt, "--format", "json", "-m", modelRef.model];
+      if (session.externalId) args.push("--session", session.externalId);
       if (modelRef.variant) args.push("--variant", modelRef.variant);
       for (const a of attachments ?? []) {
         if (a.path) args.push("-f", a.path);
@@ -328,32 +319,44 @@ export class OpenCodeAdapter implements HarnessAdapter {
         });
       });
 
-      while (true) {
-        if (lines.length === 0) {
-          const closedNow = await Promise.race([
-            closed.then(() => "closed" as const),
-            new Promise<"tick">((r) => {
-              notify = () => r("tick");
-            }),
-          ]);
-          notify = null;
-          if (closedNow === "closed" && lines.length === 0) break;
-          continue;
+      const cancel = (): void => { killTree(child); };
+      signal?.addEventListener("abort", cancel, { once: true });
+      try {
+        while (true) {
+          signal?.throwIfAborted();
+          if (lines.length === 0) {
+            const closedNow = await abortable(Promise.race([
+              closed.then(() => "closed" as const),
+              new Promise<"tick">((r) => {
+                notify = () => r("tick");
+              }),
+            ]), signal);
+            notify = null;
+            if (closedNow === "closed" && lines.length === 0) break;
+            continue;
+          }
+          const line = lines.shift()!;
+          try {
+            const info = JSON.parse(line) as { sessionID?: string };
+            if (info.sessionID) session.externalId = info.sessionID;
+          } catch { /* non-JSON diagnostic output */ }
+          for (const evt of parseRunLine(line)) {
+            if (evt.kind === "error") errored.value = true;
+            yield evt;
+          }
         }
-        const line = lines.shift()!;
-        for (const evt of parseRunLine(line)) {
-          if (evt.kind === "error") errored.value = true;
-          yield evt;
-        }
-      }
 
-      const code = await closed;
-      children.delete(session.id);
-      if (code !== 0 && !errored.value) {
-        yield { kind: "error", message: `opencode exited with code ${code}` };
-        return;
+        const code = await closed;
+        if (code !== 0 && !errored.value) {
+          yield { kind: "error", message: `opencode exited with code ${code}` };
+          return;
+        }
+        if (code === 0) yield { kind: "done" };
+      } finally {
+        signal?.removeEventListener("abort", cancel);
+        if (signal?.aborted) killTree(child);
+        children.delete(session.id);
       }
-      if (code === 0) yield { kind: "done" };
     }
 
     return run();
@@ -365,6 +368,7 @@ export class OpenCodeAdapter implements HarnessAdapter {
     model: string,
     system?: string,
     attachments?: TurnAttachment[],
+    signal?: AbortSignal,
   ): AsyncIterable<ProviderEvent> {
     const self = this;
     const modelRef = toServerModel(model);
@@ -375,38 +379,53 @@ export class OpenCodeAdapter implements HarnessAdapter {
       const queue: ServerEvent[] = [];
       let notify: (() => void) | null = null;
       let finished = false;
+      let postSettled = false;
+      let terminalTimer: ReturnType<typeof setTimeout> | undefined;
       const streamedParts = new Set<string>();
       const partTypes = new Map<string, string>();
       const toolState = new Map<string, "called" | "done">();
       let unsub: (() => void) | null = null;
 
       try {
+        signal?.throwIfAborted();
         let serverID = session.externalId;
         if (!serverID) {
-          serverID = await server.createSession(modelRef, session.cwd, session.cwd);
+          serverID = await abortable(server.createSession(modelRef, session.cwd, session.cwd, signal), signal);
           session.externalId = serverID;
         }
 
-        const limits = await self.limitsFor(server);
+        const limits = await abortable(self.limitsFor(server), signal);
+        signal?.throwIfAborted();
 
         unsub = server.subscribe((event) => {
-          const sid = event.properties?.sessionID;
+          const props = event.properties;
+          const nested = (props?.part ?? props?.info) as { sessionID?: string } | undefined;
+          const sid = props?.sessionID ?? nested?.sessionID;
           if (typeof sid === "string" && sid !== serverID) return;
           queue.push(event);
           notify?.();
         });
 
-        const post = server.sendMessage(serverID, modelRef, prompt, system, attachments).catch((err: unknown) => {
+        const post = server.sendMessage(serverID, modelRef, prompt, system, attachments, signal).then(() => {
+          postSettled = true;
+          if (!finished && !signal?.aborted) terminalTimer = setTimeout(() => {
+            queue.push({ type: "__error", properties: { message: "OpenCode did not confirm turn completion on its event stream. Retry the instruction." } });
+            notify?.();
+          }, self.options.terminalEventTimeoutMs ?? 10_000);
+          notify?.();
+        }).catch((err: unknown) => {
+          postSettled = true;
           queue.push({ type: "__error", properties: { message: errMessage(err) } });
           notify?.();
         });
 
         while (true) {
+          signal?.throwIfAborted();
           if (queue.length === 0) {
-            if (finished) break;
-            await new Promise<void>((resolve) => {
+            if (finished && postSettled) break;
+            await abortable(new Promise<void>((resolve) => {
               notify = () => resolve();
-            });
+            }), signal);
             notify = null;
             continue;
           }
@@ -485,6 +504,7 @@ export class OpenCodeAdapter implements HarnessAdapter {
               if (info?.role === "assistant") {
                 if (info.error) {
                   yield { kind: "error", message: errorMessage(info.error, "opencode error") };
+                  return;
                 }
                 const usage = toUsage(info, limits);
                 if (usage) yield { kind: "usage", usage };
@@ -493,11 +513,17 @@ export class OpenCodeAdapter implements HarnessAdapter {
             }
             case "session.idle":
               finished = true;
+              clearTimeout(terminalTimer);
+              break;
+            case "session.status":
+              if ((props.status as { type?: string } | undefined)?.type === "idle") {
+                finished = true;
+                clearTimeout(terminalTimer);
+              }
               break;
             case "session.error": {
               yield { kind: "error", message: errorMessage(props.error, "opencode session error") };
-              finished = true;
-              break;
+              return;
             }
             default:
               break;
@@ -506,6 +532,7 @@ export class OpenCodeAdapter implements HarnessAdapter {
         await post;
         yield { kind: "done" };
       } finally {
+        clearTimeout(terminalTimer);
         unsub?.();
         self.pool.release(session.cwd, session.mcpProfile);
       }
@@ -520,21 +547,35 @@ export class OpenCodeAdapter implements HarnessAdapter {
     model: string,
     options?: TurnOptions,
   ): AsyncIterable<ProviderEvent> {
-    if (!this.available) return this.simulate(model);
-    if (!this.liveServer) return this.runTurn(session, prompt, model, options?.system, options?.attachments);
-
+    if (!this.available) return (async function* () {
+      yield { kind: "error" as const, message: "OpenCode CLI is unavailable. Install it and re-check setup before running a task." };
+    })();
     const self = this;
     async function* guarded(): AsyncGenerator<ProviderEvent> {
+      const controller = new AbortController();
+      const signal = options?.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal;
+      self.turns.set(session.id, controller);
       try {
-        await self.pool.probe(session.cwd, session.mcpProfile);
-      } catch (err) {
-        self.liveServer = false;
-        log.warn("opencode serve unavailable, falling back to run mode", err instanceof Error ? err.message : err);
-        await self.pool.drop(session.cwd, session.mcpProfile).catch(() => undefined);
-        yield* self.runTurn(session, prompt, model, options?.system, options?.attachments);
-        return;
+        signal.throwIfAborted();
+        if (self.liveServer) {
+          try {
+            await abortable(self.pool.probe(session.cwd, session.mcpProfile), signal);
+          } catch (err) {
+            if (signal.aborted) return;
+            self.liveServer = false;
+            log.warn("opencode serve unavailable, falling back to run mode", err instanceof Error ? err.message : err);
+            await self.pool.drop(session.cwd, session.mcpProfile).catch(() => undefined);
+          }
+        }
+        signal.throwIfAborted();
+        if (self.liveServer) yield* self.serveTurn(session, prompt, model, options?.system, options?.attachments, signal);
+        else yield* self.runTurn(session, prompt, model, options?.system, options?.attachments, signal);
+      } catch (error) {
+        if (!signal.aborted) throw error;
+      } finally {
+        self.turns.delete(session.id);
+        if (signal.aborted && !session.externalId) await self.poolInstance?.drop(session.cwd, session.mcpProfile);
       }
-      yield* self.serveTurn(session, prompt, model, options?.system, options?.attachments);
     }
     return guarded();
   }

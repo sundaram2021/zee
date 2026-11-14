@@ -1,5 +1,6 @@
 import {
   isZeeKind,
+  isActiveStatus,
   type AppConfig,
   type Attachment,
   type AttachmentMeta,
@@ -31,6 +32,7 @@ import type { UpdateService } from "./updates/UpdateService.js";
 import { uid, truncate } from "./util/ids.js";
 import { parseAgentMentions, slugify, stripAgentMentions } from "./util/mentions.js";
 import { logger } from "./util/logger.js";
+import { settlesWithin } from "./util/abort.js";
 
 const log = logger("zee");
 
@@ -64,9 +66,13 @@ interface Run {
   stopped: boolean;
   busy: boolean;
   lastUsage?: Usage;
+  mcpRevision?: number;
 }
 
+interface PendingTurn { id?: string; text: string; attachments?: Attachment[] }
+
 export interface ZeeDeps {
+  cancellationGraceMs?: number;
   workspace: string;
   store: EventStore;
   readModel: ReadModel;
@@ -84,6 +90,16 @@ export class Zee {
   private readonly runs = new Map<string, Run>();
   private readonly deps: ZeeDeps;
   private zeeId: string | null = null;
+  private readonly queued = new Map<string, PendingTurn[]>();
+  private readonly tasks = new Map<string, Promise<void>>();
+  private readonly cancelled = new Set<string>();
+  private readonly stopping = new Set<string>();
+  private readonly stopTasks = new Map<string, Promise<void>>();
+  private readonly abortControllers = new Map<string, AbortController>();
+  private shuttingDown = false;
+  private readonly waiting = new Map<string, number>();
+  private readonly idleTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly maxConcurrent = Math.max(1, Math.min(64, Number(process.env.ZEE_MAX_CONCURRENT_AGENTS) || 8));
 
   constructor(deps: ZeeDeps) {
     this.deps = deps;
@@ -115,8 +131,12 @@ export class Zee {
       this.emit({ type: "harness.status", harnessId: adapter.id, status: adapter.status });
     }
     for (const thread of this.deps.readModel.snapshot().threads) {
-      if (thread.status === "running") {
+      if (isActiveStatus(thread.status)) {
         this.emit({ type: "agent.status", threadId: thread.id, status: "stopped" });
+      }
+      for (const turn of thread.pendingTurns ?? []) {
+        this.system(thread.id, "Queued instruction interrupted by restart. Send it again to resume.", { details: turn.text });
+        this.emit({ type: "turn.dequeued", threadId: thread.id, turnId: turn.id });
       }
     }
     this.ensureZee();
@@ -127,12 +147,11 @@ export class Zee {
         status: server.status,
         tools: server.tools,
         ...(server.schemaChars !== undefined ? { schemaChars: server.schemaChars } : {}),
+        ...(server.error ? { error: server.error } : {}),
       });
     });
     void this.deps.mcp.connectEnabled();
-    this.deps.worktrees.startWarm((handle, threadId) => {
-      void this.deps.adapters.prewarmWorkspace(handle.dir, "agents");
-    });
+    this.deps.worktrees.startWarm();
     log.info("zee initialised");
   }
 
@@ -165,7 +184,7 @@ export class Zee {
     const config = this.deps.readModel.snapshot().config;
     return {
       model: config.model,
-      harnesses: config.harnesses.map((h) => ({
+      harnesses: config.harnesses.filter((h) => h.enabled && h.status === "connected").map((h) => ({
         id: h.id,
         name: h.name,
         models: h.models.map((m) => ({ id: m.id, name: m.name })),
@@ -181,7 +200,7 @@ export class Zee {
   }): Promise<string> {
     const config = this.deps.readModel.snapshot().config;
     const harness = opts.harness?.trim() || config.model.harness;
-    const model = opts.model?.trim() || config.model.id;
+    const model = opts.model?.trim() || (harness === config.model.harness ? config.model.id : config.harnesses.find((h) => h.id === harness)?.models[0]?.id ?? "");
     return this.startThread(opts.prompt, harness, model, opts.parentId);
   }
 
@@ -198,13 +217,22 @@ export class Zee {
   }
 
   async awaitThread(threadId: string, timeoutMs = 600_000): Promise<ThreadView | undefined> {
-    const deadline = Date.now() + Math.max(0, timeoutMs);
-    for (;;) {
-      const view = this.findThread(threadId);
-      if (!view) return undefined;
-      if (view.status !== "running") return view;
-      if (Date.now() >= deadline) return view;
-      await new Promise((resolve) => setTimeout(resolve, 250));
+    const parent = this.findThread(threadId)?.parentId;
+    if (parent) { this.waiting.set(parent, (this.waiting.get(parent) ?? 0) + 1); this.drain(); }
+    try {
+      const deadline = Date.now() + Math.max(0, timeoutMs);
+      for (;;) {
+        const view = this.findThread(threadId);
+        if (!view) return undefined;
+        if (!isActiveStatus(view.status)) return view;
+        if (Date.now() >= deadline) return view;
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+    } finally {
+      if (parent) {
+        const count = (this.waiting.get(parent) ?? 1) - 1;
+        if (count) this.waiting.set(parent, count); else this.waiting.delete(parent);
+      }
     }
   }
 
@@ -224,6 +252,7 @@ export class Zee {
   ): Promise<{ ok: boolean; sha: string; output: string }> {
     const thread = this.findThread(threadId);
     if (!thread?.worktree) return { ok: false, sha: "", output: "This thread has no isolated worktree." };
+    if (isActiveStatus(thread.status)) throw new Error("Stop the agent before creating a checkpoint.");
     const message = label?.trim() || `checkpoint ${new Date().toISOString()}`;
     const res = await this.deps.worktrees.checkpoint(thread.worktree, message);
     this.system(
@@ -237,6 +266,8 @@ export class Zee {
   async restoreCheckpoint(threadId: string, sha: string): Promise<{ ok: boolean; output: string }> {
     const thread = this.findThread(threadId);
     if (!thread?.worktree) return { ok: false, output: "This thread has no isolated worktree." };
+    if (isActiveStatus(thread.status)) throw new Error("Stop the agent before restoring a checkpoint.");
+    if (!/^[0-9a-f]{7,40}$/i.test(sha)) throw new Error("Invalid checkpoint revision.");
     const res = await this.deps.worktrees.restore(thread.worktree, sha);
     this.system(
       threadId,
@@ -255,6 +286,7 @@ export class Zee {
       return { ok: false, output: "This thread has no isolated branch to land." };
     }
     const title = options.title?.trim() || thread.title;
+    if (isActiveStatus(thread.status)) throw new Error("Stop the agent before landing its work.");
     const commit = await this.deps.worktrees.checkpoint(thread.worktree, title);
     if (!commit.ok) {
       this.system(threadId, "Commit failed", { level: "warning", details: commit.output });
@@ -303,7 +335,7 @@ export class Zee {
   async handle(command: Command): Promise<{ accepted: true }> {
     switch (command.kind) {
       case "StartThread":
-        void this.startThread(command.prompt, command.harness, command.model, undefined, command.attachments);
+        await this.startThread(command.prompt, command.harness, command.model, undefined, command.attachments);
         break;
       case "StopAgent":
         await this.stopAgent(command.threadId);
@@ -315,10 +347,10 @@ export class Zee {
         this.markRead(command.threadId);
         break;
       case "RetryThread":
-        this.retryThread(command.threadId, command.model);
+        await this.retryThread(command.threadId, command.model);
         break;
       case "ForkThread":
-        this.forkThread(command.threadId);
+        await this.forkThread(command.threadId);
         break;
       case "DiscardThread":
         await this.deleteThread(command.threadId);
@@ -333,8 +365,10 @@ export class Zee {
         await this.clearAll();
         break;
       case "SetModel":
+        this.validateModel(command.model.harness, command.model.id);
         this.deps.config.setModel(command.model as ModelRef);
         await this.publishConfig();
+        if (this.zeeId && !this.tasks.has(this.zeeId)) this.emit({ type: "thread.model.changed", threadId: this.zeeId, harness: command.model.harness, model: command.model.id });
         break;
       case "SetEnabled":
         await this.setEnabled(command.target, command.id, command.enabled);
@@ -368,12 +402,20 @@ export class Zee {
     model: string,
     parentId?: string,
     attachments?: Attachment[],
+    base?: string,
   ): Promise<string> {
-    const acquired = await this.deps.worktrees.acquire();
+    this.validateModel(harness, model);
+    if (parentId) {
+      if (!this.findThread(parentId)) throw new Error("Parent thread no longer exists.");
+      let depth = 0;
+      let parent = this.findThread(parentId);
+      while (parent?.parentId) { if (++depth >= 8) throw new Error("Delegation depth limit reached."); parent = this.findThread(parent.parentId); }
+    }
+    const acquired = base ? null : await this.deps.worktrees.acquire();
     const threadId = acquired?.threadId ?? uid("th_");
-    const worktree = acquired?.handle ?? (await this.deps.worktrees.create(threadId).catch(() => null));
-    const saved = attachments?.length ? await this.saveAttachments(threadId, attachments) : [];
-    const meta: AttachmentMeta[] = saved.map((a) => ({ name: a.name, mime: a.mime, size: a.size }));
+    const worktree = acquired?.handle ?? (await this.deps.worktrees.create(threadId, base));
+    if (!worktree) throw new Error("Could not create an isolated worktree. Open a Git repository with an initial commit, then re-check Setup.");
+    const meta: AttachmentMeta[] = (attachments ?? []).map((a) => ({ name: a.name, mime: a.mime, size: Buffer.byteLength(a.data, "base64") }));
     this.emit({
       type: "thread.started",
       threadId,
@@ -385,41 +427,99 @@ export class Zee {
       ...(parentId ? { parentId } : {}),
       ...(meta.length ? { attachments: meta } : {}),
     });
-    void this.runThread(threadId, prompt, harness, model, worktree?.dir ?? this.deps.workspace, saved);
+    this.enqueue(threadId, { text: prompt, attachments });
     return threadId;
   }
 
-  private async runThread(
-    threadId: string,
-    prompt: string,
-    harness: string,
-    model: string,
-    cwd: string,
-    saved: { name: string; mime: string; data: string; size: number; path: string }[],
-  ): Promise<void> {
+  private validateModel(harness: string, model: string): HarnessAdapter {
+    const config = this.deps.readModel.snapshot().config.harnesses.find((h) => h.id === harness);
     const executor = this.deps.adapters.executorFor(harness);
-    if (!executor) {
-      this.emit({ type: "agent.error", threadId, message: `No adapter available for ${harness}` });
+    if (!config?.enabled || !executor) throw new Error(`${config?.name ?? harness} is not ready. Enable it and finish setup in Settings.`);
+    if (!model || !config.models.some((m) => m.id === model)) throw new Error("Select an available model for this harness.");
+    return executor;
+  }
+
+  private enqueue(threadId: string, turn: PendingTurn): void {
+    const queue = this.queued.get(threadId) ?? [];
+    if (queue.length >= 50) throw new Error("This thread already has 50 queued instructions. Wait or stop it before sending more.");
+    queue.push(turn);
+    turn.id = uid("turn_");
+    this.emit({ type: "turn.queued", threadId, turnId: turn.id, text: turn.text });
+    this.queued.set(threadId, queue);
+    if (!this.tasks.has(threadId)) this.emit({ type: "agent.status", threadId, status: "queued" });
+    queueMicrotask(() => this.drain());
+  }
+
+  private drain(): void {
+    if (this.shuttingDown) return;
+    let active = [...this.tasks.keys()].filter((id) => id !== this.zeeId && !this.waiting.has(id)).length;
+    for (const [threadId, queue] of this.queued) {
+      if (!queue.length) { this.queued.delete(threadId); continue; }
+      if (this.tasks.has(threadId) || this.stopping.has(threadId) || (threadId !== this.zeeId && active >= this.maxConcurrent)) continue;
+      const turn = queue.shift()!;
+      const controller = new AbortController();
+      this.abortControllers.set(threadId, controller);
+      this.cancelled.delete(threadId);
+      if (threadId !== this.zeeId) active++;
+      const task = this.executeTurn(threadId, turn, controller.signal).catch((error: unknown) => {
+        if (!this.cancelled.has(threadId)) this.emit({ type: "agent.error", threadId, message: errMessage(error) });
+      }).finally(() => {
+        this.tasks.delete(threadId);
+        this.abortControllers.delete(threadId);
+        this.cancelled.delete(threadId);
+        if (this.queued.get(threadId)?.length) this.emit({ type: "agent.status", threadId, status: "queued" });
+        this.drain();
+      });
+      this.tasks.set(threadId, task);
+    }
+  }
+
+  private async executeTurn(threadId: string, turn: PendingTurn, signal: AbortSignal): Promise<void> {
+    signal.throwIfAborted();
+    const thread = this.findThread(threadId);
+    if (!thread) return;
+    const persistent = isZeeKind(thread.kind);
+    const earlierConversation = thread.messages.filter((m) => m.text.trim()).slice(-20).map((m) => `${m.role}: ${m.text}`).join("\n\n").slice(-12_000);
+    if (turn.id) this.emit({ type: "turn.dequeued", threadId, turnId: turn.id });
+    this.emit({ type: "message.appended", threadId, messageId: uid("m"), role: "user", text: turn.text, source: persistent ? "user" : "zee" });
+    const selected = persistent ? this.deps.readModel.snapshot().config.model : { harness: thread.harness, id: thread.model };
+    const executor = this.validateModel(selected.harness, selected.id);
+    clearTimeout(this.idleTimers.get(threadId));
+    this.idleTimers.delete(threadId);
+    let run = this.runs.get(threadId);
+    if (run && (run.harness !== selected.harness || run.mcpRevision !== this.deps.mcp.revision)) {
+      await run.executor.disposeSession?.(run.session);
+      await run.executor.disposeWorkspace?.(run.session.cwd);
+      this.runs.delete(threadId);
+      run = undefined;
+    }
+    this.emit({ type: "thread.model.changed", threadId, harness: selected.harness, model: selected.id });
+    this.emit({ type: "agent.status", threadId, status: "starting" });
+    const saved = turn.attachments?.length ? await this.saveAttachments(threadId, turn.attachments) : [];
+    const resumed = !run && thread.messages.some((m) => m.role === "assistant");
+    if (!run) {
+      const session = await executor.startSession(thread.worktree ?? this.deps.workspace, persistent ? "zee" : "agents", signal);
+      run = { threadId, executor, session, harness: selected.harness, model: selected.id, persistent, stopped: false, busy: false, mcpRevision: this.deps.mcp.revision };
+      this.runs.set(threadId, run);
+    }
+    if (signal.aborted) {
+      await executor.disposeSession?.(run.session);
+      this.runs.delete(threadId);
       return;
     }
-
-    const persistent = threadId === this.zeeId;
-    const profile = persistent ? "zee" : "agents";
-    const session = await executor.startSession(cwd, profile).catch((err: unknown) => {
-      this.emit({ type: "agent.error", threadId, message: errMessage(err) });
-      return null;
-    });
-    if (!session) return;
-    const run: Run = { threadId, session, executor, harness, model, persistent, stopped: false, busy: false };
-    this.runs.set(threadId, run);
-
-    try {
-      await this.runTurn(run, prompt, saved);
-    } finally {
-      if (!persistent) {
+    run.model = selected.id;
+    const history = resumed ? earlierConversation : "";
+    this.emit({ type: "agent.status", threadId, status: "running" });
+    await this.runTurn(run, history ? `Earlier conversation (context only):\n${history}\n\nCurrent instruction:\n${turn.text}` : turn.text, saved, signal);
+    if (!persistent && this.runs.get(threadId) === run) {
+      const timer = setTimeout(() => {
+        if (this.tasks.has(threadId) || this.runs.get(threadId) !== run) return;
         this.runs.delete(threadId);
-        await executor.disposeSession?.(session);
-      }
+        this.idleTimers.delete(threadId);
+        void executor.disposeSession?.(run.session);
+      }, 5 * 60_000);
+      timer.unref();
+      this.idleTimers.set(threadId, timer);
     }
   }
 
@@ -427,7 +527,9 @@ export class Zee {
     run: Run,
     prompt: string,
     saved: { name: string; mime: string; data: string; size: number; path: string }[],
+    signal: AbortSignal,
   ): Promise<void> {
+    signal.throwIfAborted();
     const { threadId } = run;
     run.stopped = false;
     run.busy = true;
@@ -461,6 +563,7 @@ export class Zee {
     try {
       const options = {
         system,
+        signal,
         ...(saved.length
           ? {
               attachments: saved.map((a) => ({
@@ -486,7 +589,7 @@ export class Zee {
             this.emit({ type: "message.reasoning", threadId, messageId: ensureAssistant(), delta: evt.text });
             break;
           case "tool":
-            this.emit({ type: "tool.called", threadId, callId: evt.callId, tool: evt.tool, args: evt.args });
+            this.emit({ type: "tool.called", threadId, messageId: ensureAssistant(), callId: evt.callId, tool: evt.tool, args: evt.args });
             break;
           case "toolResult":
             this.emit({
@@ -514,18 +617,21 @@ export class Zee {
         }
       }
     } catch (err) {
-      this.markUnread(threadId);
-      this.emit({ type: "agent.error", threadId, message: errMessage(err) });
+      if (!signal.aborted && !run.stopped) {
+        this.markUnread(threadId);
+        this.emit({ type: "agent.error", threadId, message: errMessage(err) });
+      }
     } finally {
-      if (run.persistent) {
-        await this.maybeCompact(run);
+      if (run.persistent && !run.stopped) {
+        await this.maybeCompact(run, signal);
         this.compactMemory();
       }
       run.busy = false;
+      if (!run.stopped && this.findThread(threadId)?.status === "running") this.emit({ type: "agent.status", threadId, status: run.persistent ? "idle" : "done" });
     }
   }
 
-  private async maybeCompact(run: Run): Promise<void> {
+  private async maybeCompact(run: Run, signal: AbortSignal): Promise<void> {
     const usage = run.lastUsage;
     if (!usage) return;
     const used =
@@ -537,11 +643,13 @@ export class Zee {
     const compacted = run.executor.compact
       ? await run.executor.compact(run.session, run.model).catch(() => false)
       : false;
+    if (signal.aborted) return;
     if (compacted) {
       this.system(run.threadId, "Compacted the conversation to free context.", { level: "info" });
       return;
     }
-    run.session.externalId = undefined;
+    await run.executor.disposeSession?.(run.session);
+    run.session = await run.executor.startSession(run.session.cwd, run.persistent ? "zee" : "agents", signal);
     this.system(run.threadId, "Started a fresh session to free context. Earlier work is preserved in memory.", {
       level: "info",
     });
@@ -629,28 +737,10 @@ export class Zee {
       }
     }
 
-    const saved = attachments?.length ? await this.saveAttachments(threadId, attachments) : [];
-    this.emit({
-      type: "message.appended",
-      threadId,
-      messageId: uid("m"),
-      role: "user",
-      text,
-      source: "user",
-    });
-    const existing = this.runs.get(threadId);
-    if (existing) {
-      if (existing.busy) {
-        this.system(threadId, "Still working on the previous message — try again once it finishes.");
-        return;
-      }
-      this.emit({ type: "agent.status", threadId, status: "running" });
-      void this.runTurn(existing, text, saved);
-      return;
-    }
-    this.emit({ type: "agent.status", threadId, status: "running" });
-    const cwd = thread.worktree ?? this.deps.workspace;
-    void this.runThread(threadId, text, thread.harness, thread.model, cwd, saved);
+    const selected = isZeeKind(thread.kind) ? this.deps.readModel.snapshot().config.model : { harness: thread.harness, id: thread.model };
+    this.validateModel(selected.harness, selected.id);
+    if (!isZeeKind(thread.kind) && !thread.worktree) throw new Error("This legacy thread has no isolated worktree. Retry it to create one.");
+    this.enqueue(threadId, { text, attachments });
   }
 
   private resolveMentionTargets(text: string): ThreadView[] {
@@ -688,14 +778,61 @@ export class Zee {
   }
 
   private async stopAgent(threadId: string): Promise<void> {
+    const existing = this.stopTasks.get(threadId);
+    if (existing) return existing;
+    this.stopping.add(threadId);
+    const stopping = this.cancelThread(threadId).finally(() => {
+      this.stopping.delete(threadId);
+      this.stopTasks.delete(threadId);
+      this.drain();
+    });
+    this.stopTasks.set(threadId, stopping);
+    return stopping;
+  }
+
+  private async cancelThread(threadId: string): Promise<void> {
+    for (const turn of this.queued.get(threadId) ?? []) {
+      this.system(threadId, "Cancelled queued instruction.", { details: turn.text });
+      if (turn.id) this.emit({ type: "turn.dequeued", threadId, turnId: turn.id });
+    }
+    this.queued.delete(threadId);
+    this.cancelled.add(threadId);
+    const task = this.tasks.get(threadId);
     const run = this.runs.get(threadId);
-    if (!run) return;
-    run.stopped = true;
-    await run.executor.interrupt(run.session);
-    this.emit({ type: "agent.status", threadId, status: run.persistent ? "idle" : "stopped" });
+    if (task) this.emit({ type: "agent.status", threadId, status: "cancelling" });
+    if (run) run.stopped = true;
+    this.abortControllers.get(threadId)?.abort();
+    const grace = this.deps.cancellationGraceMs ?? 5000;
+    const interrupt = run ? Promise.resolve().then(() => run.executor.interrupt(run.session)) : Promise.resolve();
+    if (!await settlesWithin(Promise.all([interrupt, task]), grace)) {
+      const current = this.runs.get(threadId);
+      const cleanup = (async () => {
+        if (current) {
+          await current.executor.disposeSession?.(current.session);
+          await current.executor.disposeWorkspace?.(current.session.cwd);
+          this.runs.delete(threadId);
+          clearTimeout(this.idleTimers.get(threadId));
+          this.idleTimers.delete(threadId);
+        }
+      })();
+      if (!await settlesWithin(cleanup, grace) || !await settlesWithin(task ?? Promise.resolve(), grace)) {
+        const message = "The harness did not confirm cancellation. The existing execution remains isolated; retry in a new thread.";
+        this.emit({ type: "agent.error", threadId, message });
+        throw new Error(message);
+      }
+    }
+    if (!this.findThread(threadId)) return;
+    this.emit({ type: "agent.status", threadId, status: threadId === this.zeeId ? "idle" : "stopped" });
     this.emit({ type: "message.appended", threadId, messageId: uid("m"), role: "system", text: "Stopped by user." });
-    if (run.persistent) run.busy = false;
-    else this.runs.delete(threadId);
+  }
+
+  async shutdown(): Promise<void> {
+    this.shuttingDown = true;
+    this.queued.clear();
+    for (const timer of this.idleTimers.values()) clearTimeout(timer);
+    this.idleTimers.clear();
+    await Promise.all([...this.tasks.keys()].map((id) => this.stopAgent(id)));
+    await this.deps.worktrees.stopWarm();
   }
 
   private async clearFinished(): Promise<void> {
@@ -703,7 +840,7 @@ export class Zee {
     const byId = new Map(threads.map((thread) => [thread.id, thread]));
     const blocked = new Set<string>();
     for (const thread of threads) {
-      if (thread.status !== "running") continue;
+      if (!isActiveStatus(thread.status)) continue;
       let current: ThreadView | undefined = thread;
       while (current && !blocked.has(current.id)) {
         blocked.add(current.id);
@@ -731,16 +868,21 @@ export class Zee {
     return this.deps.readModel.find(threadId);
   }
 
-  private retryThread(threadId: string, model?: string): void {
+  private async retryThread(threadId: string, model?: string): Promise<void> {
     const thread = this.findThread(threadId);
     if (!thread || isZeeKind(thread.kind)) return;
-    void this.startThread(thread.prompt ?? thread.title, thread.harness, model ?? thread.model, thread.id);
+    await this.startThread(thread.prompt ?? thread.title, thread.harness, model ?? thread.model, thread.id);
   }
 
-  private forkThread(threadId: string): void {
+  private async forkThread(threadId: string): Promise<void> {
     const thread = this.findThread(threadId);
     if (!thread || isZeeKind(thread.kind)) return;
-    void this.startThread(thread.prompt ?? thread.title, thread.harness, thread.model, thread.id);
+    if (isActiveStatus(thread.status)) throw new Error("Stop the agent before forking its work.");
+    if (!thread.worktree) throw new Error("This thread has no isolated worktree to fork.");
+    const checkpoint = await this.deps.worktrees.checkpoint(thread.worktree, `Fork: ${thread.title}`);
+    if (!checkpoint.ok) throw new Error(checkpoint.output);
+    const latest = [...thread.messages].reverse().find((message) => message.role === "assistant" && message.text.trim())?.text.slice(-4000) ?? "";
+    await this.startThread(`Continue this task from a fork of its existing checkpoint. The checkpointed changes are already applied; inspect them before making further edits.\n\nOriginal task: ${thread.prompt ?? thread.title}\n\nLatest result:\n${latest}`, thread.harness, thread.model, thread.id, undefined, checkpoint.sha);
   }
 
   private async deleteThread(threadId: string): Promise<void> {
@@ -754,7 +896,12 @@ export class Zee {
       .snapshot()
       .threads.filter((candidate) => candidate.parentId === threadId);
     for (const child of children) await this.deleteThread(child.id);
-    if (this.runs.has(threadId)) await this.stopAgent(threadId);
+    await this.stopAgent(threadId);
+    clearTimeout(this.idleTimers.get(threadId));
+    this.idleTimers.delete(threadId);
+    const run = this.runs.get(threadId);
+    if (run) await run.executor.disposeSession?.(run.session);
+    this.runs.delete(threadId);
     if (thread.worktree) {
       await this.deps.adapters.releaseWorkspace(thread.worktree);
       await this.deps.worktrees.remove({
@@ -770,6 +917,11 @@ export class Zee {
     if (!thread?.branch) {
       this.system(threadId, "Nothing to merge — this thread has no isolated branch.", { level: "warning" });
       return;
+    }
+    if (isActiveStatus(thread.status)) throw new Error("Stop the agent before merging its work.");
+    if (thread.worktree) {
+      const checkpoint = await this.deps.worktrees.checkpoint(thread.worktree, thread.title);
+      if (!checkpoint.ok) throw new Error(checkpoint.output);
     }
     const res = await this.deps.worktrees.merge(thread.branch);
     this.system(

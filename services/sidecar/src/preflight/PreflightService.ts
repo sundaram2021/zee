@@ -84,7 +84,7 @@ export class PreflightService {
     return {
       id: "opencode",
       label: "OpenCode CLI",
-      ok: match !== null,
+      ok: !res.failed && match !== null,
       detail: match ? `opencode ${match[0]}` : "OpenCode CLI not found — install it to run agents.",
       fixable: false,
     };

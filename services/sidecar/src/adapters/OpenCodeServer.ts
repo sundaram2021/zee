@@ -25,10 +25,15 @@ export class OpenCodeServer {
   private starting: Promise<string> | null = null;
   private sseAbort: AbortController | null = null;
   private readonly listeners = new Set<(event: ServerEvent) => void>();
+  private disposed = false;
+  private cancelStart: (() => void) | null = null;
+  private readonly requestAbort = new AbortController();
 
   constructor(private readonly env: NodeJS.ProcessEnv) {}
 
   async url(cwd: string): Promise<string> {
+    if (this.disposed) throw new Error("OpenCode server was disposed");
+    if (this.starting) return this.starting;
     if (this.base) return this.base;
     if (!this.starting) this.starting = this.start(cwd).finally(() => (this.starting = null));
     return this.starting;
@@ -42,37 +47,48 @@ export class OpenCodeServer {
         windowsHide: true,
         stdio: ["ignore", "pipe", "pipe"],
       }) as ServerChild;
+      this.child = child;
 
       let settled = false;
+      let addressFound = false;
       let buffer = "";
-      const timer = setTimeout(() => {
+      const fail = (error: Error): void => {
         if (settled) return;
         settled = true;
+        clearTimeout(timer);
+        this.cancelStart = null;
+        this.sseAbort?.abort();
+        this.base = null;
+        if (this.child === child) this.child = null;
         killTree(child);
-        reject(new Error("opencode serve did not start in time"));
-      }, 20_000);
+        reject(error);
+      };
+      const timer = setTimeout(() => fail(new Error("opencode serve did not start in time")), 20_000);
+      this.cancelStart = () => fail(new Error("OpenCode startup cancelled"));
 
       child.stdout.on("data", (chunk: Buffer) => {
         buffer += chunk.toString();
         const match = /https?:\/\/127\.0\.0\.1:(\d+)/.exec(buffer);
-        if (!match || settled) return;
-        settled = true;
-        clearTimeout(timer);
-        this.child = child;
+        if (!match || settled || addressFound) return;
+        addressFound = true;
         this.base = `http://127.0.0.1:${match[1]}`;
-        this.attachEvents();
-        log.info(`server ready at ${this.base}`);
-        resolve(this.base);
+        void this.attachEvents().then(() => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          this.cancelStart = null;
+          log.info(`server ready at ${this.base}`);
+          resolve(this.base!);
+        }).catch((error: unknown) => fail(error instanceof Error ? error : new Error(String(error))));
       });
       child.stderr.on("data", (chunk: Buffer) => log.debug(chunk.toString().trim()));
       child.on("error", (err) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        reject(err instanceof Error ? err : new Error(String(err)));
+        fail(err instanceof Error ? err : new Error(String(err)));
       });
       child.on("close", () => {
+        if (!settled) fail(new Error("opencode serve exited before becoming ready"));
         if (this.child === child) {
+          this.notifyDisconnected();
           this.child = null;
           this.base = null;
           this.sseAbort?.abort();
@@ -82,19 +98,25 @@ export class OpenCodeServer {
     });
   }
 
-  private attachEvents(): void {
+  private notifyDisconnected(): void {
+    const event = { type: "__error", properties: { message: "OpenCode event stream disconnected. Retry the instruction." } };
+    for (const listener of this.listeners) listener(event);
+  }
+
+  private async attachEvents(): Promise<void> {
     if (!this.base) return;
     const controller = new AbortController();
     this.sseAbort = controller;
     const url = this.base;
+    const timer = setTimeout(() => controller.abort(), 20_000);
+    const res = await fetch(`${url}/event`, {
+      signal: controller.signal,
+      headers: { accept: "text/event-stream" },
+    }).finally(() => clearTimeout(timer));
+    if (!res.ok || !res.body) throw new Error(`OpenCode event stream failed: HTTP ${res.status}`);
+    const reader = res.body.getReader();
     void (async () => {
       try {
-        const res = await fetch(`${url}/event`, {
-          signal: controller.signal,
-          headers: { accept: "text/event-stream" },
-        });
-        if (!res.body) return;
-        const reader = res.body.getReader();
         const decoder = new TextDecoder();
         let buffer = "";
         while (true) {
@@ -116,7 +138,11 @@ export class OpenCodeServer {
           }
         }
       } catch {
-        /* connection closed on shutdown */
+        /* the finally block reports unexpected disconnections to active turns */
+      } finally {
+        if (!controller.signal.aborted) {
+          this.notifyDisconnected();
+        }
       }
     })();
   }
@@ -126,25 +152,25 @@ export class OpenCodeServer {
     return () => this.listeners.delete(listener);
   }
 
-  private async request(method: string, path: string, body?: unknown): Promise<unknown> {
+  private async request(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<unknown> {
     if (!this.base) throw new Error("opencode server is not running");
     const res = await fetch(`${this.base}${path}`, {
       method,
       headers: body !== undefined ? { "content-type": "application/json" } : undefined,
       body: body !== undefined ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.timeout(600_000),
+      signal: AbortSignal.any([this.requestAbort.signal, AbortSignal.timeout(path.endsWith("/abort") ? 10_000 : 600_000), ...(signal ? [signal] : [])]),
     });
     if (!res.ok) throw new Error(`opencode ${method} ${path} failed: HTTP ${res.status}`);
     const text = await res.text();
     return text ? (JSON.parse(text) as unknown) : null;
   }
 
-  async createSession(model: ServerModel, title?: string, directory?: string): Promise<string> {
+  async createSession(model: ServerModel, title?: string, directory?: string, signal?: AbortSignal): Promise<string> {
     const query = directory ? `?directory=${encodeURIComponent(directory)}` : "";
     const result = (await this.request("POST", `/session${query}`, {
       title,
       model: { providerID: model.providerID, id: model.modelID, ...(model.variant ? { variant: model.variant } : {}) },
-    })) as { id?: string };
+    }, signal)) as { id?: string };
     if (!result?.id) throw new Error("opencode did not return a session id");
     return result.id;
   }
@@ -155,6 +181,7 @@ export class OpenCodeServer {
     text: string,
     system?: string,
     attachments?: { name: string; mime: string; data: string }[],
+    signal?: AbortSignal,
   ): Promise<void> {
     const files = (attachments ?? []).map((a) => ({
       type: "file" as const,
@@ -167,11 +194,11 @@ export class OpenCodeServer {
       ...(model.variant ? { variant: model.variant } : {}),
       ...(system ? { system } : {}),
       parts: [{ type: "text", text }, ...files],
-    });
+    }, signal);
   }
 
   async abort(sessionID: string): Promise<void> {
-    await this.request("POST", `/session/${sessionID}/abort`).catch(() => undefined);
+    await this.request("POST", `/session/${sessionID}/abort`);
   }
 
   async summarize(sessionID: string, model: ServerModel): Promise<boolean> {
@@ -204,6 +231,10 @@ export class OpenCodeServer {
   }
 
   async dispose(): Promise<void> {
+    this.disposed = true;
+    this.cancelStart?.();
+    this.requestAbort.abort();
+    this.notifyDisconnected();
     this.sseAbort?.abort();
     this.sseAbort = null;
     this.listeners.clear();

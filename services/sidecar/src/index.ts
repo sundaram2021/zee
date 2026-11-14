@@ -15,7 +15,7 @@ import { RequestHandlers } from "./rpc/RequestHandlers.js";
 import { Zee } from "./Zee.js";
 import { PreflightService } from "./preflight/PreflightService.js";
 import { startServer } from "./server.js";
-import { journalPath, memoryPath, userConfigPath, worktreesDir } from "./config/paths.js";
+import { journalPath, memoryPath, userConfigPath, workspacePath } from "./config/paths.js";
 import { MemoryStore } from "./memory/MemoryStore.js";
 import { UpdateService } from "./updates/UpdateService.js";
 import { appVersion } from "./version.js";
@@ -24,7 +24,7 @@ import { logger } from "./util/logger.js";
 const log = logger("main");
 
 async function main(): Promise<void> {
-  const workspace = process.env.ZEE_WORKSPACE ?? process.cwd();
+  const workspace = workspacePath;
   const envPort = process.env.ZEE_PORT;
   const parsedPort = envPort === undefined || envPort === "" ? 4123 : Number(envPort);
   const preferredPort = Number.isFinite(parsedPort) ? parsedPort : 4123;
@@ -46,11 +46,12 @@ async function main(): Promise<void> {
   if (replayed.length > 0) log.info(`replayed ${replayed.length} events from the journal`);
 
   const adapters = new AdapterManager();
-  const antigravity = new AntigravityHarness();
+  const settings = new SettingsStore(userConfigPath);
+  const mcp = new McpManager(undefined, settings);
+  const antigravity = new AntigravityHarness((profile) => mcp.agentServers(profile));
   adapters.register(new OpenCodeAdapter(), { fallback: true });
   adapters.register(antigravity);
 
-  const settings = new SettingsStore(userConfigPath);
   const updates = new UpdateService({
     currentVersion: appVersion,
     settings: () => ({
@@ -58,7 +59,6 @@ async function main(): Promise<void> {
       developerSettings: settings.developerSettings,
     }),
   });
-  const mcp = new McpManager(undefined, settings);
   const skills = new SkillsLoader(settings);
   const config = new ConfigService(workspace, adapters, mcp, skills, settings);
 
@@ -78,7 +78,6 @@ async function main(): Promise<void> {
     updates,
   });
   const files = new FilesService(workspace);
-  files.allowRoot(worktreesDir);
   const git = new GitService(workspace);
   const handlers = new RequestHandlers({
     zee,
@@ -91,6 +90,8 @@ async function main(): Promise<void> {
   });
 
   await zee.init();
+  for (const thread of zee.listThreadViews()) if (thread.worktree) files.allowRoot(thread.worktree);
+  files.allowRoot(worktrees.rootDirectory);
   const activeWorktrees = zee
     .listThreadViews()
     .filter((thread) => thread.worktree)
@@ -103,6 +104,7 @@ async function main(): Promise<void> {
     type: "remote",
     url: `http://127.0.0.1:${server.port}/mcp`,
     enabled: true,
+    timeout: 650_000,
   });
 
   process.stdout.write(`ZEE_PORT=${server.port}\n`);
@@ -111,8 +113,13 @@ async function main(): Promise<void> {
 
   void updates.maybeCheckAndInstall().catch((err) => log.warn("update check failed", err));
 
+  let shuttingDown = false;
   const shutdown = async (): Promise<void> => {
+    if (shuttingDown) return;
+    shuttingDown = true;
     log.info("shutting down");
+    store.flush();
+    await zee.shutdown();
     await adapters.stopAll();
     await mcp.stopAll();
     store.close();
@@ -122,6 +129,10 @@ async function main(): Promise<void> {
 
   process.on("SIGINT", () => void shutdown());
   process.on("SIGTERM", () => void shutdown());
+  process.stdin.setEncoding("utf8");
+  process.stdin.on("data", (data: string) => {
+    if (data.includes("ZEE_SHUTDOWN")) void shutdown();
+  });
 }
 
 main().catch((err) => {
