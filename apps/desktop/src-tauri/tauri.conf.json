@@ -7,7 +7,7 @@
     "frontendDist": "../../web/dist",
     "devUrl": "http://localhost:5173",
     "beforeDevCommand": "pnpm --filter @zee/web dev",
-    "beforeBuildCommand": "pnpm --filter @zee/web build",
+    "beforeBuildCommand": "pnpm --filter @zee/desktop prepare:bundle && pnpm --filter @zee/web build",
     "removeUnusedCommands": true
   },
   "app": {
@@ -19,6 +19,10 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "resources": ["resources/*"],
+    "windows": {
+      "wix": { "version": "0.5.0.2" }
+    },
     "icon": [
       "icons/32x32.png",
       "icons/64x64.png",

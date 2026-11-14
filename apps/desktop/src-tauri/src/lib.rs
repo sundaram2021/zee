@@ -1,4 +1,4 @@
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
@@ -14,20 +14,29 @@ const WORKSPACE_MARKER: &str = "workspace.json";
 struct Sidecar {
     child: Mutex<Option<Child>>,
     ws_url: Arc<Mutex<Option<String>>>,
+    resources: std::path::PathBuf,
 }
 
 fn workspace_state_path() -> Option<std::path::PathBuf> {
     std::env::var("USERPROFILE")
         .or_else(|_| std::env::var("HOME"))
         .ok()
-        .map(|home| std::path::PathBuf::from(home).join(".zee").join(WORKSPACE_MARKER))
+        .map(|home| {
+            std::path::PathBuf::from(home)
+                .join(".zee")
+                .join(WORKSPACE_MARKER)
+        })
 }
 
 fn legacy_workspace_state_path() -> Option<std::path::PathBuf> {
     std::env::var("USERPROFILE")
         .or_else(|_| std::env::var("HOME"))
         .ok()
-        .map(|home| std::path::PathBuf::from(home).join(".orchestrator").join(WORKSPACE_MARKER))
+        .map(|home| {
+            std::path::PathBuf::from(home)
+                .join(".orchestrator")
+                .join(WORKSPACE_MARKER)
+        })
 }
 
 fn saved_workspace() -> Option<String> {
@@ -47,7 +56,9 @@ fn saved_workspace() -> Option<String> {
 }
 
 fn remember_workspace(workspace: &str) {
-    let Some(path) = workspace_state_path() else { return };
+    let Some(path) = workspace_state_path() else {
+        return;
+    };
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
@@ -63,21 +74,40 @@ fn free_port() -> u16 {
         .unwrap_or(PREFERRED_PORT)
 }
 
-fn sidecar_command() -> Command {
+fn sidecar_command(resources: &Path) -> Command {
     if let Ok(entry) = std::env::var("ZEE_SIDECAR_ENTRY") {
         let mut cmd = Command::new("node");
         cmd.arg(entry);
         return cmd;
     }
-    let manifest = env!("CARGO_MANIFEST_DIR");
-    let entry = format!("{manifest}/../../../services/sidecar/dist/index.js");
-    let mut cmd = Command::new("node");
-    cmd.arg(entry);
-    cmd
+    if cfg!(debug_assertions) {
+        let manifest = env!("CARGO_MANIFEST_DIR");
+        let mut cmd = Command::new("node");
+        cmd.arg(format!(
+            "{manifest}/../../../services/sidecar/dist/index.js"
+        ));
+        cmd
+    } else {
+        let dir = resources.join("resources");
+        let mut cmd = Command::new(dir.join(if cfg!(windows) { "node.exe" } else { "node" }));
+        cmd.arg(dir.join("sidecar.mjs"));
+        cmd
+    }
 }
 
-fn spawn_sidecar(workspace: &str, port: u16, ws_url: Arc<Mutex<Option<String>>>) -> std::io::Result<Child> {
-    let mut command = sidecar_command();
+fn spawn_sidecar(
+    workspace: &str,
+    port: u16,
+    ws_url: Arc<Mutex<Option<String>>>,
+    resources: &Path,
+) -> std::io::Result<Child> {
+    let mut command = sidecar_command(resources);
+    command.current_dir(workspace);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000);
+    }
     command
         .env("ZEE_PORT", port.to_string())
         .env("ZEE_WORKSPACE", workspace)
@@ -86,6 +116,7 @@ fn spawn_sidecar(workspace: &str, port: u16, ws_url: Arc<Mutex<Option<String>>>)
         command.env("ZEE_UPDATER", "1");
     }
     let mut child = command
+        .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
         .spawn()?;
@@ -107,6 +138,15 @@ fn spawn_sidecar(workspace: &str, port: u16, ws_url: Arc<Mutex<Option<String>>>)
 }
 
 fn kill_tree(child: &mut Child) {
+    if let Some(stdin) = child.stdin.as_mut() {
+        let _ = writeln!(stdin, "ZEE_SHUTDOWN");
+        for _ in 0..30 {
+            if matches!(child.try_wait(), Ok(Some(_))) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
     #[cfg(windows)]
     {
         let pid = child.id().to_string();
@@ -120,10 +160,32 @@ fn kill_tree(child: &mut Child) {
     {
         let _ = child.kill();
     }
+    let _ = child.wait();
+}
+
+fn wait_ready(child: &mut Child, ws_url: &Arc<Mutex<Option<String>>>) -> Result<String, String> {
+    for _ in 0..600 {
+        if let Ok(guard) = ws_url.lock() {
+            if let Some(url) = guard.as_ref() {
+                return Ok(url.clone());
+            }
+        }
+        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+            return Err(format!("Zee's local service exited ({status}). Check that the runtime and workspace are available."));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Err("Zee's local service did not become ready within 60 seconds.".into())
 }
 
 #[tauri::command]
-async fn restart_sidecar(workspace: String, state: tauri::State<'_, Sidecar>) -> Result<String, String> {
+async fn restart_sidecar(
+    workspace: String,
+    state: tauri::State<'_, Sidecar>,
+) -> Result<String, String> {
+    if !Path::new(&workspace).is_dir() {
+        return Err("Choose an existing workspace folder.".into());
+    }
     if let Ok(mut guard) = state.child.lock() {
         if let Some(mut child) = guard.take() {
             kill_tree(&mut child);
@@ -132,23 +194,21 @@ async fn restart_sidecar(workspace: String, state: tauri::State<'_, Sidecar>) ->
     if let Ok(mut url) = state.ws_url.lock() {
         *url = None;
     }
-    remember_workspace(&workspace);
-
     let port = free_port();
-    let child = spawn_sidecar(&workspace, port, state.ws_url.clone()).map_err(|e| e.to_string())?;
+    let mut child = spawn_sidecar(&workspace, port, state.ws_url.clone(), &state.resources)
+        .map_err(|e| e.to_string())?;
+    let ready = wait_ready(&mut child, &state.ws_url);
+    if ready.is_err() {
+        kill_tree(&mut child);
+    }
     if let Ok(mut guard) = state.child.lock() {
         *guard = Some(child);
     }
 
-    for _ in 0..150 {
-        if let Ok(guard) = state.ws_url.lock() {
-            if let Some(found) = guard.as_ref() {
-                return Ok(found.clone());
-            }
-        }
-        std::thread::sleep(Duration::from_millis(100));
+    if ready.is_ok() {
+        remember_workspace(&workspace);
     }
-    Ok(format!("ws://127.0.0.1:{port}"))
+    ready
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -156,36 +216,35 @@ pub fn run() {
     let workspace = std::env::var("ZEE_WORKSPACE")
         .ok()
         .or_else(saved_workspace)
-        .unwrap_or_else(|| std::env::current_dir().unwrap_or_default().display().to_string());
-    remember_workspace(&workspace);
-
+        .unwrap_or_else(|| {
+            std::env::current_dir()
+                .unwrap_or_default()
+                .display()
+                .to_string()
+        });
     let port = free_port();
     let ws_url = Arc::new(Mutex::new(None));
-    let child = spawn_sidecar(&workspace, port, ws_url.clone()).ok();
     let setup_url = ws_url.clone();
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .manage(Sidecar {
-            child: Mutex::new(child),
-            ws_url,
-        })
+        .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![restart_sidecar])
         .setup(move |app| {
-            let mut url = format!("ws://127.0.0.1:{port}");
-            for _ in 0..60 {
-                if let Ok(guard) = setup_url.lock() {
-                    if let Some(found) = guard.as_ref() {
-                        url = found.clone();
-                        break;
-                    }
-                }
-                std::thread::sleep(Duration::from_millis(100));
-            }
+            let resources = app.path().resource_dir()?;
+            let mut child = spawn_sidecar(&workspace, port, setup_url.clone(), &resources).ok();
+            let ready = match child.as_mut() {
+                Some(child) => wait_ready(child, &setup_url),
+                None => Err("Could not start Zee's local service. Reinstall Zee or check the development Node.js installation.".into()),
+            };
+            let error = ready.as_ref().err().cloned();
+            let url = ready.unwrap_or_else(|_| format!("ws://127.0.0.1:{port}"));
+            app.manage(Sidecar { child: Mutex::new(child), ws_url, resources });
 
             let script = format!(
-                "window.__ZEE_WS__ = {};",
-                serde_json::to_string(&url).unwrap_or_else(|_| format!("\"{FALLBACK_WS}\""))
+                "window.__ZEE_WS__ = {}; window.__ZEE_STARTUP_ERROR__ = {};",
+                serde_json::to_string(&url).unwrap_or_else(|_| format!("\"{FALLBACK_WS}\"")),
+                serde_json::to_string(&error).unwrap_or_else(|_| "null".into())
             );
 
             WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
