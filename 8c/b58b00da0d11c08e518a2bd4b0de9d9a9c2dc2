@@ -1,0 +1,36 @@
+services/sidecar/src/config/paths.test.ts
+  s_81817d750396bf::t_9352726963618e 11
+  s_81817d750396bf::t_39ecc9b12b0855 1-10,12-20
+services/sidecar/src/config/paths.ts
+  s_81817d750396bf::t_8a42781963dd7d 7-8,42
+  s_81817d750396bf::t_39ecc9b12b0855 61,64,68-74
+  s_81817d750396bf::t_baff16675de454 12
+  s_81817d750396bf::t_a040b6f81e6e24 43-44,58-60
+services/sidecar/src/git/WorktreeService.test.ts
+  s_81817d750396bf::t_a040b6f81e6e24 156,168,171-172
+  s_81817d750396bf::t_39ecc9b12b0855 140-155
+  s_81817d750396bf::t_9d6e8e91adb255 101-139
+services/sidecar/src/git/WorktreeService.ts
+  s_81817d750396bf::t_a040b6f81e6e24 1,6,26,120-123,127,137,140,152-155
+  s_81817d750396bf::t_39ecc9b12b0855 141-144
+  s_81817d750396bf::t_af5735df4a63c4 29-30,100,112,185-190,193
+  s_81817d750396bf::t_92ec1a66228fd4 37-43
+  s_81817d750396bf::t_04a9a8ad6830cc 44-45
+  s_81817d750396bf::t_ed02271106d606 156-157
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "8cb58b00da0d11c08e518a2bd4b0de9d9a9c2dc2",
+  "prompts": {},
+  "sessions": {
+    "s_81817d750396bf": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_e5f251d29ffeufWjsNnPDzJs6M",
+        "model": "unknown"
+      },
+      "human_author": "Sundaram Kumar Jha <jhasundaram@outlook.com>"
+    }
+  }
+}
