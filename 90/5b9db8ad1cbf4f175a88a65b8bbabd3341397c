@@ -1,0 +1,82 @@
+services/sidecar/src/mcp/mcpConfig.ts
+  s_81817d750396bf::t_9b641949322b87 2,12,15-18,42-46,49,54,56,73,77,79,83,85,88,91,93,129-133
+  s_81817d750396bf::t_baff16675de454 10-11,51,64,67,92,94,104
+services/sidecar/src/models/catalog.test.ts
+  s_81817d750396bf::t_af5735df4a63c4 23,28
+services/sidecar/src/mcp/mcpConfig.test.ts
+  s_81817d750396bf::t_a9ec345bab740a 1-30
+services/sidecar/src/mcp/StdioProxy.ts
+  s_81817d750396bf::t_93badea2423e85 1-5,7,12-17,21-22
+  s_81817d750396bf::t_35b675ccadc6ca 6,8-11,18-20
+services/sidecar/src/antigravity/AcpClient.ts
+  s_81817d750396bf::t_93badea2423e85 113,125,143,147-154
+  s_81817d750396bf::t_7165d69dee889f 64,98
+services/sidecar/src/antigravity/McpRouting.ts
+  s_81817d750396bf::t_93badea2423e85 1-24
+services/sidecar/src/adapters/AdapterManager.ts
+  s_81817d750396bf::t_176f62a37f21a8 27
+services/sidecar/src/adapters/AdapterManager.test.ts
+  s_81817d750396bf::t_176f62a37f21a8 68,75-76
+services/sidecar/src/mcp/OpenCodeMcpBridge.ts
+  s_81817d750396bf::t_7165d69dee889f 16,23
+  s_81817d750396bf::t_3dba4f48e57a82 45,66
+  s_81817d750396bf::t_9b641949322b87 58
+services/sidecar/src/mcp/McpManager.ts
+  s_81817d750396bf::t_9b641949322b87 8,14-16,45,54-79,111,135-138,140,145-148,156-157,179
+  s_81817d750396bf::t_9a4b3ff4c49721 13,40
+services/sidecar/src/mcp/OpenCodeMcpBridge.test.ts
+  s_81817d750396bf::t_9b641949322b87 72,78
+services/sidecar/src/antigravity/AcpClient.test.ts
+  s_81817d750396bf::t_2caafe269c05ba 1-33
+services/sidecar/src/mcp/ZeeMcpServer.ts
+  s_81817d750396bf::t_fae292561f8811 4,220-221,356,367
+services/sidecar/src/mcp/StdioProxy.test.ts
+  s_81817d750396bf::t_91c055e3393211 1-67
+services/sidecar/src/models/catalog.ts
+  s_81817d750396bf::t_af5735df4a63c4 27
+services/sidecar/src/adapters/AntigravityHarness.ts
+  s_81817d750396bf::t_92ec1a66228fd4 64,112-117,124,211
+  s_81817d750396bf::t_7165d69dee889f 293-294,296
+  s_81817d750396bf::t_93badea2423e85 26-28,63,66-67,144,198,203,226-228,231,255,287-288,290-291,297-299,302-304,313-318,320-323,330,354,361,409,416
+  s_81817d750396bf::t_74435e81ba7717 93,147
+  s_81817d750396bf::t_3e4e1eaf7dd380 45,168-169,171,178-179,199-202,224,229-230,346,362-363,367-371,442
+  s_81817d750396bf::t_c076bbc713a89d 34,44,65,94,98,118-123,128,140,148,152,209,218-219,225,256-257,408,412,414
+  s_0dc3da93d59c81::t_2e402f5e694979 292
+services/sidecar/src/mcp/McpClient.test.ts
+  s_81817d750396bf::t_91c055e3393211 32
+  s_81817d750396bf::t_35b675ccadc6ca 13-16
+  s_81817d750396bf::t_a9ec345bab740a 1-12,17-31,33-37
+services/sidecar/src/mcp/McpClient.ts
+  s_81817d750396bf::t_35b675ccadc6ca 94,102-110,114,129-135,168
+  s_81817d750396bf::t_d5fd04e2f174b4 119,223
+  s_81817d750396bf::t_9b641949322b87 63-80,82,85-86,141,186,270-276
+  s_81817d750396bf::t_93badea2423e85 92,113
+services/sidecar/src/antigravity/McpRouting.test.ts
+  s_81817d750396bf::t_a9ec345bab740a 1-22
+services/sidecar/src/config/ConfigService.ts
+  s_81817d750396bf::t_176f62a37f21a8 79,83,89-90,93
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "905b9db8ad1cbf4f175a88a65b8bbabd3341397c",
+  "prompts": {},
+  "sessions": {
+    "s_0dc3da93d59c81": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_ebf09c489ffex8ILpp8rueWU8N",
+        "model": "unknown"
+      },
+      "human_author": "Sundaram Kumar Jha <jhasundaram@outlook.com>"
+    },
+    "s_81817d750396bf": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_e5f251d29ffeufWjsNnPDzJs6M",
+        "model": "unknown"
+      },
+      "human_author": "Sundaram Kumar Jha <jhasundaram@outlook.com>"
+    }
+  }
+}
