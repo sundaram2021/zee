@@ -6,4 +6,5 @@ declare module "*.svelte" {
 
 interface Window {
   __ZEE_WS__?: string;
+  __ZEE_STARTUP_ERROR__?: string | null;
 }

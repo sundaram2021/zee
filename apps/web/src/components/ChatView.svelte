@@ -7,12 +7,12 @@
   import ProviderIcon from "./ProviderIcon.svelte";
   import LiveStatus from "./LiveStatus.svelte";
   import Logo from "./Logo.svelte";
-  import { isZeeKind } from "@zee/contracts";
+  import { isZeeKind, isActiveStatus } from "@zee/contracts";
 
   let scrollEl = $state<HTMLDivElement | null>(null);
 
   const thread = $derived(session.activeThread);
-  const running = $derived(thread?.status === "running");
+  const running = $derived(!!thread && isActiveStatus(thread.status));
   const isZee = $derived(!thread || isZeeKind(thread.kind));
   const sig = $derived.by(() => {
     const messages = thread?.messages ?? [];
@@ -72,7 +72,7 @@
     <div class="chat-head">
       <span
         class="sdot"
-        class:run={thread.status === "running"}
+        class:run={isActiveStatus(thread.status)}
         class:stop={thread.status === "stopped"}
         class:err={thread.status === "error"}
       ></span>
@@ -169,6 +169,13 @@
     {/if}
   </div>
 
+  {#if thread?.pendingTurns?.length}
+    <div class="pending-instructions" aria-live="polite">
+      <strong>{thread.pendingTurns.length} queued instruction{thread.pendingTurns.length === 1 ? "" : "s"}</strong>
+      {#each thread.pendingTurns as turn (turn.id)}<div>{turn.text}</div>{/each}
+    </div>
+  {/if}
+
   {#if isZee}
     <Composer />
   {:else}
@@ -180,6 +187,8 @@
 </div>
 
 <style>
+  .pending-instructions { padding: 12px 24px; font-size: 12px; border-top: 1px solid var(--border); color: var(--muted); max-height: 140px; overflow: auto; }
+  .pending-instructions div { padding-top: 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
   .setup-cta {
     margin-top: 6px;
     display: inline-flex;

@@ -9,6 +9,7 @@
     { id: "mcp", label: "MCP Servers", icon: Plug },
     { id: "skills", label: "Skills", icon: Sparkles },
     { id: "updates", label: "Updates", icon: Download },
+    { id: "setup", label: "Setup", icon: Blocks },
   ];
   const onToggle = (target: "harness" | "mcp" | "skill", id: string, enabled: boolean): void => {
     void session.toggle(target, id, enabled);
@@ -96,6 +97,8 @@
                 <div class="name">{h.name}</div>
                 <div class="detail">{h.detail}</div>
               </div>
+              <span class="badge" class:ok={h.status === "connected"}>{h.status}</span>
+              <label class="switch"><input type="checkbox" aria-label={`Enable ${h.name}`} checked={h.enabled} onchange={(e) => onToggle("harness", h.id, e.currentTarget.checked)} /><span class="slider"></span></label>
             </div>
             {#if h.id === "antigravity" && session.antigravity}
               <div class="test-panel">
@@ -106,7 +109,7 @@
                     </button>
                     <span class="detail">Downloads the official Antigravity ACP agent (~120 MB).</span>
                   </div>
-                {:else if !session.antigravity.signedIn}
+                {:else if !session.antigravity.signedIn || session.antigravityAuthUrl}
                   <div class="row">
                     <button class="btn" onclick={() => void session.signInAntigravity()}>Sign in with Google</button>
                   </div>
@@ -129,16 +132,19 @@
                         Complete sign-in
                       </button>
                       <button class="btn" onclick={() => void session.cancelAntigravitySignIn()}>Cancel</button>
+                      <button class="btn" onclick={() => void session.refreshAntigravity()}>Re-check sign-in</button>
                     </div>
                   {/if}
                 {:else}
                   <div class="detail">Signed in. Antigravity models are ready to run.</div>
+                  <button class="btn" onclick={() => void session.signInAntigravity()}>Reconnect Google account</button>
                 {/if}
               </div>
             {/if}
           {/each}
         {:else if session.settingsSection === "mcp"}
           <h3>MCP Servers</h3>
+          <button class="btn" onclick={() => void session.rescanMcp()}>Rescan configurations</button>
           <div class="sub">
             {(session.config?.mcp ?? []).filter((s) => s.enabled).length} of {(session.config?.mcp ?? []).length} enabled.
             Only servers shared with agents add their tool schemas to every request.
@@ -167,7 +173,7 @@
                     disabled={!s.enabled}
                     onchange={(e) => void session.setMcpRoute(s.name, e.currentTarget.checked)}
                   />
-                  Share with agents
+                  Share with Zee and agents
                 </label>
                 {#if s.route && schemaTokens > 20000}
                   <div class="mcp-warn">
@@ -210,6 +216,7 @@
                 <div class="name">{s.name}</div>
                 <div class="detail">{s.description || s.path}</div>
               </div>
+              <label class="switch"><input type="checkbox" aria-label={`Enable skill ${s.name}`} checked={s.enabled} onchange={(e) => onToggle("skill", s.name, e.currentTarget.checked)} /><span class="slider"></span></label>
             </div>
           {/each}
         {:else if session.settingsSection === "setup"}
@@ -225,12 +232,12 @@
                 <div class="detail">{check.detail}</div>
               </div>
               {#if check.fixable && !check.ok}
-                <button class="btn" onclick={() => void session.applySetupFix(check.id)}>Fix</button>
+                <button class="btn" onclick={() => void session.applySetupFix("init-repo")}>Initialize repository</button>
               {/if}
             </div>
           {/each}
           <div class="row" style="margin-top:12px">
-            <button class="btn" onclick={() => void session.refreshPreflight()}>Re-check environment</button>
+            <button class="btn" onclick={() => void session.recheckEnvironment()}>Re-check environment</button>
             <button class="btn primary" onclick={() => void session.startOnboarding()}>Re-run setup</button>
           </div>
         {:else}

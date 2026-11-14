@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { isZeeKind, type ThreadView } from "@zee/contracts";
+  import { isZeeKind, isActiveStatus, type ThreadView } from "@zee/contracts";
   import { Square, Play, RotateCcw, GitFork, GitPullRequest, GitMerge, Trash2 } from "@lucide/svelte";
   import { session } from "../lib/session.svelte";
 
@@ -32,9 +32,9 @@
 </script>
 
 {#if isZeeKind(thread.kind)}
-  <div class="subhead" style="padding:8px 10px">Zee is always available.</div>
+  {#if isActiveStatus(thread.status)}<button class="aitem" onclick={() => void session.stop(thread.id)}><Square size={14} /> Stop Zee</button>{:else}<div class="subhead" style="padding:8px 10px">Zee is always available.</div>{/if}
 {:else}
-  {#if thread.status === "running"}
+  {#if isActiveStatus(thread.status)}
     <button class="aitem" title="Stop this agent" onclick={() => run(() => void session.stop(thread.id))}>
       <Square size={14} /> Stop
     </button>
@@ -51,7 +51,7 @@
 
 {#if thread.branch}
   <div class="asep"></div>
-  {#if thread.status !== "running"}
+  {#if !isActiveStatus(thread.status)}
     <button class="aitem" onclick={() => run(() => void session.landThread(thread.id))}><GitPullRequest size={14} /> Commit &amp; PR</button>
     <button class="aitem" onclick={() => run(() => void session.mergeThread(thread.id))}><GitMerge size={14} /> Merge</button>
   {/if}

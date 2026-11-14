@@ -24,7 +24,7 @@
   );
 
   const activity = $derived(
-    presentation
+    thread.status === "queued" ? "Queued — waiting for an execution slot" : thread.status === "starting" ? "Starting agent session" : thread.status === "cancelling" ? "Stopping agent" : presentation
       ? presentation.action
       : lastAssistant?.text?.trim()
         ? "Composing response"
@@ -58,7 +58,7 @@
     <span class="dots"><i></i><i></i><i></i></span>
     <span class="spacer"></span>
     <span class="stat">{toolCount} tool{toolCount === 1 ? "" : "s"} · {elapsed}</span>
-    <button class="stop" title="Stop agent" onclick={() => void session.stop(thread.id)}>
+    <button class="stop" title="Stop agent" disabled={thread.status === "cancelling"} onclick={() => void session.stop(thread.id)}>
       <Square size={12} fill="currentColor" />
       Stop
     </button>

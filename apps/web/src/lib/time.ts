@@ -12,7 +12,7 @@ export const relTime = (ts: number): string => {
 };
 
 export const statusLabel = (status: string): string =>
-  status === "idle"
+  status === "queued" ? "Queued" : status === "starting" ? "Starting" : status === "cancelling" ? "Stopping" : status === "idle"
     ? "Idle"
     : status === "running"
       ? "Running"

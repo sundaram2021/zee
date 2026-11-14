@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { isZeeKind, type ThreadView } from "@zee/contracts";
+  import { isZeeKind, isActiveStatus, type ThreadView } from "@zee/contracts";
   import { Plus, Search, MoreHorizontal, Trash2, CornerDownRight } from "@lucide/svelte";
   import { session, harnessOf, harnessName } from "../lib/session.svelte";
   import { relTime, statusLabel } from "../lib/time";
@@ -30,7 +30,7 @@
   });
   const roots = $derived(filtered.filter((t) => !t.parentId || !known.has(t.parentId)));
   const subtreeRunning = (t: ThreadView): boolean =>
-    t.status === "running" || (childrenOf.get(t.id) ?? []).some(subtreeRunning);
+    isActiveStatus(t.status) || (childrenOf.get(t.id) ?? []).some(subtreeRunning);
   const groups = $derived.by(() => {
     const running: ThreadView[] = [];
     const done: ThreadView[] = [];
@@ -38,7 +38,7 @@
     return { running, done };
   });
   const dotClass = (s: string): string =>
-    s === "running" ? "run" : s === "stopped" ? "stop" : s === "error" ? "err" : "";
+    isActiveStatus(s) ? "run" : s === "stopped" ? "stop" : s === "error" ? "err" : "";
 
   const snippet = (t: ThreadView): string => {
     const last = t.messages[t.messages.length - 1];

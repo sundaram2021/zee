@@ -1,5 +1,6 @@
 import {
   isZeeKind,
+  isActiveStatus,
   type AntigravityStatus,
   type AppConfig,
   type Attachment,
@@ -15,10 +16,11 @@ import {
 } from "@zee/contracts";
 import { RpcClient, type ConnState } from "./rpc";
 import { explainError, firstLine } from "./errorHints";
+import { workspaceIdentity } from "./paths";
 
 type EditorView = "code" | "diff";
 export type SettingsSection = "harnesses" | "mcp" | "skills" | "updates" | "setup";
-export const requiredCheckIds = ["git", "repo", "opencode"] as const;
+export const requiredCheckIds = ["git", "repo"] as const;
 
 const RECENTS_KEY = "zee.workspaces";
 const readRecents = (): string[] => {
@@ -67,6 +69,7 @@ class Session {
   config = $state<AppConfig | null>(null);
   threads = $state<ThreadView[]>([]);
   connection = $state<ConnState>("connecting");
+  serviceAddress = $state(resolveUrl());
   view = $state<"chat" | "editor">("chat");
   showRight = $state(true);
   favorites = $state<string[]>([]);
@@ -76,6 +79,11 @@ class Session {
   settingsOpen = $state(false);
   settingsSection = $state<SettingsSection>("harnesses");
   onboardingOpen = $state(false);
+  onboardingStep = $state<"workspace" | "setup">("workspace");
+  startupError = $state<string | null>(typeof window === "undefined" ? null : window.__ZEE_STARTUP_ERROR__ ?? null);
+  setupError = $state<string | null>(null);
+  switchingWorkspace = $state(false);
+  readonly desktop = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
   preflight = $state<Preflight | null>(null);
   recentWorkspaces = $state<string[]>(readRecents());
 
@@ -101,70 +109,99 @@ class Session {
 
   private lastSeq = -1;
   private setupChecked = false;
-  private client = new RpcClient(resolveUrl());
+  private client = new RpcClient(this.serviceAddress);
+  private bootstrapVersion = 0;
+  private bootstrapTimer: ReturnType<typeof setTimeout> | undefined;
+  private workspaceVerified = false;
+  private verifiedAddress: string | null = null;
 
   async init(): Promise<void> {
+    this.client.onError((error) => { this.startupError = error.message; });
     this.client.onState((state) => {
       this.connection = state;
       if (state === "open") void this.onOpen();
-      else this.client.pause();
+      else {
+        this.workspaceVerified = false;
+        this.bootstrapVersion++;
+        clearTimeout(this.bootstrapTimer);
+        this.client.pause();
+      }
     });
     this.client.onEvent((event) => this.applyEvent(event));
-    await this.bootstrap();
     this.client.connect();
   }
 
   private async onOpen(): Promise<void> {
-    if (this.lastSeq < 0) {
-      await this.bootstrap();
-      return;
-    }
-    try {
-      const missed = await this.client.request("replayEvents", { fromSeq: this.lastSeq + 1 });
-      for (const event of missed) this.applyEvent(event);
-    } catch {
-      /* next reconnect retries */
-    }
-    this.client.resume();
+    await this.bootstrap();
   }
 
   private async bootstrap(): Promise<void> {
+    clearTimeout(this.bootstrapTimer);
+    const version = this.bootstrapVersion;
     try {
       const snapshot = await this.client.request("getSnapshot");
+      if (version !== this.bootstrapVersion) return;
+      const changed = !!this.config && workspaceIdentity(this.config.workspace) !== workspaceIdentity(snapshot.config.workspace);
+      if (changed && Object.values(this.dirty).some(Boolean) && !confirm(`The service is now connected to ${snapshot.config.workspace}. Switch workspace and discard unsaved editor changes?`)) {
+        this.client.dispose();
+        if (this.verifiedAddress) this.serviceAddress = this.verifiedAddress;
+        this.startupError = "Workspace change cancelled. Your unsaved edits are preserved. Reconnect to the original workspace to save them.";
+        this.switchingWorkspace = false;
+        return;
+      }
+      const missed = await this.client.request("replayEvents", { fromSeq: snapshot.lastSeq + 1 });
+      if (version !== this.bootstrapVersion) return;
+      if (changed) this.resetWorkspaceState();
       this.threads = snapshot.threads;
       this.config = snapshot.config;
       this.lastSeq = snapshot.lastSeq;
+      this.startupError = null;
+      this.switchingWorkspace = false;
+      this.workspaceVerified = true;
+      this.verifiedAddress = this.client.address;
       if (snapshot.config.workspace) this.rememberWorkspace(snapshot.config.workspace);
-      if (!this.activeThreadId) {
-        this.activeThreadId = this.zee?.id ?? this.threads[0]?.id ?? null;
-      }
+      this.ensureActive();
       const zee = this.zee;
       if (zee && !this.chatTabs.includes(zee.id)) {
         this.chatTabs = [zee.id, ...this.chatTabs];
       }
+      for (const event of missed) this.applyEvent(event);
       this.client.resume();
       void this.refreshTree();
       void this.refreshGit();
       void this.refreshAntigravity();
       void this.checkSetup();
-    } catch {
-      setTimeout(() => void this.bootstrap(), 1000);
+    } catch (error) {
+      if (version !== this.bootstrapVersion) return;
+      this.startupError = error instanceof Error ? error.message : String(error);
+      clearTimeout(this.bootstrapTimer);
+      this.bootstrapTimer = setTimeout(() => { if (this.connection === "open") void this.bootstrap(); }, 1000);
     }
   }
 
   private async checkSetup(): Promise<void> {
     if (this.setupChecked) return;
-    this.setupChecked = true;
+    const version = this.bootstrapVersion;
     try {
       const preflight = await this.refreshPreflight();
-      if (preflight) this.maybeOpenOnboarding(preflight);
+      if (version !== this.bootstrapVersion) return;
+      if (preflight) { this.setupChecked = true; this.maybeOpenOnboarding(preflight); }
     } catch {
       /* setup check is best-effort */
     }
   }
 
   private maybeOpenOnboarding(preflight: Preflight): void {
-    if (!preflight.onboardingDone) this.onboardingOpen = true;
+    if (!preflight.onboardingDone || !this.setupReady) {
+      this.onboardingOpen = true;
+      if (preflight.onboardingDone) this.onboardingStep = "setup";
+    }
+  }
+
+  get setupReady(): boolean {
+    const model = this.config?.model;
+    return !!this.preflight && requiredCheckIds.every((id) => this.preflight?.checks.some((check) => check.id === id && check.ok)) &&
+      !!model?.id && !!this.config?.harnesses.some((h) => h.id === model.harness && h.enabled && h.status === "connected" && h.models.some((m) => m.id === model.id));
   }
 
   private rememberWorkspace(path: string): void {
@@ -178,17 +215,59 @@ class Session {
     }
   }
 
+  private resetWorkspaceState(): void {
+    this.setupChecked = false;
+    this.threads = [];
+    this.config = null;
+    this.preflight = null;
+    this.tree = [];
+    this.chatTabs = [];
+    this.openTabs = [];
+    this.activeFile = null;
+    this.fileContents = {};
+    this.dirty = {};
+    this.collapsed = {};
+    this.branches = null;
+    this.diff = "";
+    this.diffPath = null;
+    this.diffStaged = false;
+    this.commitMessage = "";
+    this.prTitle = "";
+    this.prBody = "";
+    this.antigravity = null;
+    this.antigravityAuthUrl = null;
+    this.activeThreadId = null;
+    this.git = null;
+    this.checkpoints = {};
+    this.lastSeq = -1;
+    this.view = "chat";
+    this.editorView = "code";
+    this.mdPreview = false;
+    this.settingsOpen = false;
+    this.onboardingOpen = false;
+    this.onboardingStep = "setup";
+    this.setupError = null;
+    this.toast = null;
+  }
+
   async startOnboarding(): Promise<void> {
     this.settingsOpen = false;
-    await this.refreshPreflight();
+    this.onboardingStep = "workspace";
     this.onboardingOpen = true;
+    await this.refreshPreflight();
   }
 
   async refreshPreflight(): Promise<Preflight | null> {
+    const version = this.bootstrapVersion;
     try {
-      this.preflight = await this.client.request("preflight", undefined);
-    } catch {
+      const preflight = await this.client.request("preflight", undefined);
+      if (version !== this.bootstrapVersion) return null;
+      this.preflight = preflight;
+      this.setupError = null;
+    } catch (error) {
+      if (version !== this.bootstrapVersion) return null;
       this.preflight = null;
+      this.setupError = error instanceof Error ? error.message : String(error);
     }
     return this.preflight;
   }
@@ -202,12 +281,11 @@ class Session {
   }
 
   async completeOnboarding(): Promise<void> {
+    await this.refreshPreflight();
+    if (!this.setupReady) throw new Error("Finish repository and harness setup before continuing.");
+    await this.client.request("dispatchCommand", { kind: "SetOnboardingDone", done: true });
+    if (this.preflight) this.preflight.onboardingDone = true;
     this.onboardingOpen = false;
-    try {
-      await this.client.request("dispatchCommand", { kind: "SetOnboardingDone", done: true });
-    } catch {
-      /* best effort — the welcome screen is already dismissed */
-    }
   }
 
   private ensureActive(): void {
@@ -230,6 +308,10 @@ class Session {
     if (event.seq <= this.lastSeq) return;
     this.lastSeq = event.seq;
     const e = event.event;
+    if ("threadId" in e) {
+      const thread = this.findThread(e.threadId);
+      if (thread) thread.updatedAt = event.ts;
+    }
 
     switch (e.type) {
       case "thread.started": {
@@ -259,6 +341,21 @@ class Session {
       case "agent.status": {
         const t = this.findThread(e.threadId);
         if (t) t.status = e.status;
+        break;
+      }
+      case "thread.model.changed": {
+        const t = this.findThread(e.threadId);
+        if (t) { t.harness = e.harness; t.model = e.model; }
+        break;
+      }
+      case "turn.queued": {
+        const t = this.findThread(e.threadId);
+        if (t) (t.pendingTurns ??= []).push({ id: e.turnId, text: e.text });
+        break;
+      }
+      case "turn.dequeued": {
+        const t = this.findThread(e.threadId);
+        if (t) t.pendingTurns = t.pendingTurns?.filter((turn) => turn.id !== e.turnId);
         break;
       }
       case "thread.unread": {
@@ -302,7 +399,7 @@ class Session {
       case "tool.called": {
         const t = this.findThread(e.threadId);
         if (!t) break;
-        const last = t.messages[t.messages.length - 1];
+        const last = e.messageId ? t.messages.find((m) => m.id === e.messageId) : t.messages[t.messages.length - 1];
         const target: MessageView =
           last && last.role === "assistant"
             ? last
@@ -361,8 +458,9 @@ class Session {
         const server = this.config?.mcp.find((m) => m.name === e.name);
         if (server) {
           server.status = e.status;
-          if (e.tools.length) server.tools = e.tools;
-          if (e.schemaChars !== undefined) server.schemaChars = e.schemaChars;
+          server.tools = e.tools;
+          server.schemaChars = e.schemaChars;
+          server.error = e.error;
         }
         break;
       }
@@ -448,7 +546,6 @@ class Session {
   }
 
   async selectModel(model: ModelRef): Promise<void> {
-    if (this.config) this.config.model = model;
     await this.client.request("dispatchCommand", { kind: "SetModel", model });
   }
 
@@ -612,8 +709,10 @@ class Session {
   }
 
   async refreshTree(): Promise<void> {
+    const version = this.bootstrapVersion;
     try {
-      this.tree = await this.client.request("listTree", {});
+      const tree = await this.client.request("listTree", {});
+      if (version === this.bootstrapVersion) this.tree = tree;
     } catch {
       /* ignore */
     }
@@ -622,9 +721,11 @@ class Session {
   async openFile(path: string): Promise<void> {
     const target = normalizeFileRef(path);
     if (!target) return;
+    const version = this.bootstrapVersion;
     try {
       if (this.fileContents[target] === undefined) {
         const file = await this.client.request("readFile", { path: target });
+        if (version !== this.bootstrapVersion) return;
         this.fileContents = { ...this.fileContents, [target]: file.content };
       }
       if (!this.openTabs.includes(target)) this.openTabs = [...this.openTabs, target];
@@ -655,10 +756,17 @@ class Session {
   async saveActive(): Promise<void> {
     const path = this.activeFile;
     if (!path) return;
+    if (!this.workspaceVerified || this.connection !== "open" || this.switchingWorkspace) {
+      this.notify("Reconnect to the original workspace before saving editor changes.");
+      return;
+    }
+    const version = this.bootstrapVersion;
+    const content = this.fileContents[path] ?? "";
     try {
-      await this.client.request("writeFile", { path, content: this.fileContents[path] ?? "" });
+      await this.client.request("writeFile", { path, content });
+      if (version !== this.bootstrapVersion) return;
       const dirty = { ...this.dirty };
-      delete dirty[path];
+      if (this.fileContents[path] === content) delete dirty[path];
       this.dirty = dirty;
       this.notify(`Saved ${path}`);
       await this.refreshGit();
@@ -668,30 +776,37 @@ class Session {
   }
 
   async refreshGit(): Promise<void> {
+    const version = this.bootstrapVersion;
     try {
-      this.git = await this.client.request("gitStatus");
+      const status = await this.client.request("gitStatus");
+      if (version !== this.bootstrapVersion) return;
+      this.git = status;
     } catch {
+      if (version !== this.bootstrapVersion) return;
       this.git = null;
     }
     await this.refreshBranches();
   }
 
   async refreshBranches(): Promise<void> {
+    const version = this.bootstrapVersion;
     try {
-      this.branches = await this.client.request("gitBranches");
+      const branches = await this.client.request("gitBranches");
+      if (version === this.bootstrapVersion) this.branches = branches;
     } catch {
-      this.branches = null;
+      if (version === this.bootstrapVersion) this.branches = null;
     }
   }
 
   async loadDiff(path?: string, staged = this.diffStaged): Promise<void> {
+    const version = this.bootstrapVersion;
     this.diffPath = path ?? null;
     try {
       const params: { path?: string; staged?: boolean } = {};
       if (path) params.path = path;
       if (staged) params.staged = true;
       const result = await this.client.request("gitDiff", params);
-      this.diff = result.diff;
+      if (version === this.bootstrapVersion) this.diff = result.diff;
     } catch (err) {
       this.notifyError(err);
     }
@@ -815,6 +930,7 @@ class Session {
   async refreshAntigravity(): Promise<void> {
     try {
       this.antigravity = await this.client.request("antigravityStatus");
+      if (this.antigravity.signedIn) this.antigravityAuthUrl = null;
     } catch (err) {
       this.notifyError(err);
     }
@@ -824,6 +940,7 @@ class Session {
     this.notify("Installing Antigravity agent…");
     try {
       this.antigravity = await this.client.request("installAntigravity");
+      await this.refreshPreflight();
       this.notify("Antigravity agent installed");
     } catch (err) {
       this.notifyError(err);
@@ -835,6 +952,7 @@ class Session {
     try {
       const result = await this.client.request("antigravitySignIn");
       this.antigravityAuthUrl = result.url;
+      if (!result.url) await this.refreshAntigravity();
       this.notify("Open the sign-in link to authenticate with Google.");
     } catch (err) {
       this.notifyError(err);
@@ -845,7 +963,9 @@ class Session {
     try {
       const result = await this.client.request("antigravitySignInComplete", { callbackUrl });
       this.notify(result.ok ? "Antigravity signed in" : "Sign-in callback failed");
+      if (result.ok) this.antigravityAuthUrl = null;
       await this.refreshAntigravity();
+      await this.refreshPreflight();
     } catch (err) {
       this.notifyError(err);
     }
@@ -879,30 +999,75 @@ class Session {
     const target = path.trim();
     if (!target) return;
     if (!this.isDesktop()) {
-      this.rememberWorkspace(target);
-      await this.completeOnboarding();
-      this.notify(`Workspace: ${target}`);
+      if (target !== this.config?.workspace) throw new Error("Browser development uses the sidecar workspace. Restart it with ZEE_WORKSPACE set to the folder you want to open.");
+      this.onboardingStep = "setup";
       return;
     }
     if (target === this.config?.workspace) {
-      await this.completeOnboarding();
+      this.onboardingStep = "setup";
+      await this.refreshPreflight();
       return;
     }
-    await this.completeOnboarding();
+    if (Object.keys(this.dirty).length && !confirm("Switch workspace and discard unsaved editor changes?")) return;
+    this.switchingWorkspace = true;
     try {
       const { invoke } = await import("@tauri-apps/api/core");
       const url = await invoke<string>("restart_sidecar", { workspace: target });
-      this.threads = [];
-      this.activeThreadId = null;
-      this.git = null;
-      this.checkpoints = {};
-      this.lastSeq = -1;
+      this.bootstrapVersion++;
+      clearTimeout(this.bootstrapTimer);
+      this.resetWorkspaceState();
       this.rememberWorkspace(target);
+      this.onboardingStep = "setup";
+      this.onboardingOpen = true;
+      this.serviceAddress = url;
       this.client.setUrl(url);
       this.notify(`Workspace: ${target}`);
     } catch (err) {
-      this.notifyError(err);
+      this.switchingWorkspace = false;
+      this.startupError = err instanceof Error ? err.message : String(err);
+      throw err;
     }
+  }
+
+  async retryStartup(): Promise<void> {
+    if (this.desktop) {
+      const target = this.config?.workspace ?? this.recentWorkspaces[0];
+      if (!target) { this.onboardingOpen = true; return; }
+      const { invoke } = await import("@tauri-apps/api/core");
+      const url = await invoke<string>("restart_sidecar", { workspace: target });
+      this.bootstrapVersion++;
+      this.lastSeq = -1;
+      this.serviceAddress = url;
+      this.client.setUrl(url);
+    } else {
+      const address = new URL(this.serviceAddress.trim());
+      if (address.protocol !== "ws:" && address.protocol !== "wss:") throw new Error("Enter a ws:// or wss:// local service address.");
+      this.serviceAddress = address.href;
+      const page = new URL(window.location.href);
+      page.searchParams.set("ws", address.href);
+      window.history.replaceState(null, "", page);
+      this.bootstrapVersion++;
+      clearTimeout(this.bootstrapTimer);
+      this.lastSeq = -1;
+      this.client.setUrl(address.href);
+    }
+  }
+
+  async rescanMcp(): Promise<void> {
+    await this.client.request("mcpRescan");
+  }
+
+  async recheckEnvironment(): Promise<void> {
+    await this.client.request("refreshEnvironment");
+    await this.refreshAntigravity();
+    await this.refreshPreflight();
+  }
+
+  async openExternal(url: string): Promise<void> {
+    try {
+      const { openUrl } = await import("@tauri-apps/plugin-opener");
+      await openUrl(url);
+    } catch (error) { this.notifyError(error); }
   }
 
   async openWorkspace(): Promise<void> {
@@ -934,7 +1099,7 @@ export const session = new Session();
 
 export const harnessOf = (id: string) => session.config?.harnesses.find((h) => h.id === id);
 export const harnessName = (id: string) => harnessOf(id)?.name ?? id;
-export const runningCount = () => session.threads.filter((t) => t.status === "running").length;
+export const runningCount = () => session.threads.filter((t) => isActiveStatus(t.status)).length;
 export const allModels = (): Array<{ id: string; name: string; harness: string }> =>
   (session.config?.harnesses ?? [])
     .filter((h) => h.enabled)

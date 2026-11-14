@@ -29,6 +29,8 @@
   let dismissed = $state(false);
   let dragging = $state(false);
   let attachments = $state<FileAttachment[]>([]);
+  let sending = $state(false);
+  let sendError = $state("");
 
   const files = $derived.by(() => {
     const out: { name: string; path: string }[] = [];
@@ -117,7 +119,7 @@
   });
 
   const open = $derived(items.length > 0 && token !== null);
-  const canSend = $derived(session.connection === "open" && (!!text.trim() || attachments.length > 0));
+  const canSend = $derived(!sending && session.connection === "open" && !!session.config?.model.id && (!!text.trim() || attachments.length > 0));
 
   const humanSize = (n: number): string =>
     n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(0)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`;
@@ -206,13 +208,19 @@
   };
 
   const send = async (): Promise<void> => {
+    if (!canSend) return;
     const value = text.trim() || (attachments.length ? "Please review the attached file(s)." : "");
     if (!value) return;
     const payload = attachments.map((a) => ({ name: a.name, mime: a.mime, data: a.data }));
-    text = "";
-    attachments = [];
-    dismissed = true;
-    await session.send(value, payload);
+    sending = true;
+    sendError = "";
+    try {
+      await session.send(value, payload);
+      text = "";
+      attachments = [];
+      dismissed = true;
+    } catch (error) { sendError = error instanceof Error ? error.message : String(error); }
+    finally { sending = false; }
   };
 
   const onKeydown = (e: KeyboardEvent): void => {
@@ -281,6 +289,7 @@
   ondrop={onDrop}
 >
   <div class="compose-box">
+    {#if sendError}<p class="send-error" role="alert">{sendError}</p>{/if}
     {#if open}
       <div class="tmenu">
         {#each items as item, i (item.id)}
@@ -359,6 +368,7 @@
 </div>
 
 <style>
+  .send-error { color: var(--red); font-size: 12px; margin: 0 0 8px; }
   .file-input {
     display: none;
   }
