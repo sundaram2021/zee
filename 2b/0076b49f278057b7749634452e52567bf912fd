@@ -1,0 +1,35 @@
+services/sidecar/src/adapters/HarnessAdapter.ts
+  s_81817d750396bf::t_cd5a631e323893 31,47
+services/sidecar/src/event/ReadModel.ts
+  s_81817d750396bf::t_2caafe269c05ba 22,175
+  s_81817d750396bf::t_f270c5f392ebc9 25-26,59,100,109,118,132,149,158,170
+  s_81817d750396bf::t_a9b4f71f1f7472 68-77
+  s_81817d750396bf::t_176f62a37f21a8 3,30,36,63-67,125,176-188,205
+packages/contracts/src/events.ts
+  s_81817d750396bf::t_176f62a37f21a8 30-31,94,145-151,176
+  s_81817d750396bf::t_a9b4f71f1f7472 152-156,177-178
+services/sidecar/src/adapters/OpenCodeServerPool.ts
+  s_81817d750396bf::t_cd5a631e323893 6,13
+packages/contracts/src/rpc.ts
+  s_81817d750396bf::t_4044a05690ad9d 90-91,115-116
+packages/contracts/src/readmodel.ts
+  s_81817d750396bf::t_a9b4f71f1f7472 54
+services/sidecar/src/util/abort.ts
+  s_81817d750396bf::t_cd5a631e323893 1-16
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "2b0076b49f278057b7749634452e52567bf912fd",
+  "prompts": {},
+  "sessions": {
+    "s_81817d750396bf": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_e5f251d29ffeufWjsNnPDzJs6M",
+        "model": "unknown"
+      },
+      "human_author": "Sundaram Kumar Jha <jhasundaram@outlook.com>"
+    }
+  }
+}
