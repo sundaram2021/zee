@@ -1,0 +1,74 @@
+apps/web/src/components/Composer.svelte
+  s_81817d750396bf::t_fae292561f8811 32-33,122,211,215-223,292,371
+apps/web/src/lib/paths.ts
+  s_81817d750396bf::t_6dc7bb1b9ce622 3-7
+apps/web/src/lib/time.ts
+  s_81817d750396bf::t_fae292561f8811 15
+apps/web/src/lib/rpc.test.ts
+  s_81817d750396bf::t_e139a25bc316ea 1-68
+apps/web/src/components/ChatView.svelte
+  s_81817d750396bf::t_a9b4f71f1f7472 172-178,190-191
+  s_81817d750396bf::t_fae292561f8811 10,15,75
+apps/web/src/App.svelte
+  s_81817d750396bf::t_782339fe33a237 65-70,91-92
+  s_81817d750396bf::t_fae292561f8811 27-33,60-64,71-76,85-90,93
+  s_81817d750396bf::t_7165d69dee889f 15-23
+apps/web/src/components/SettingsModal.svelte
+  s_81817d750396bf::t_74435e81ba7717 112,135
+  s_81817d750396bf::t_c076bbc713a89d 140
+  s_81817d750396bf::t_4044a05690ad9d 12,100-101,147,176,219,235,240
+apps/web/src/components/Sidebar.svelte
+  s_81817d750396bf::t_fae292561f8811 2,33,41
+apps/web/src/components/CenterTabs.svelte
+  s_81817d750396bf::t_fae292561f8811 6,26
+apps/web/src/components/ThreadActions.svelte
+  s_81817d750396bf::t_fae292561f8811 2,35,37,54
+apps/web/src/components/LiveStatus.svelte
+  s_81817d750396bf::t_fae292561f8811 27,61
+apps/web/src/lib/rpc.ts
+  s_81817d750396bf::t_38d2f8cd973564 44-48,78,104,111,203-212
+  s_81817d750396bf::t_782339fe33a237 22,28,32,37,63-70,82-91,93-101,105,131,134,139-155,202
+  s_81817d750396bf::t_6dc7bb1b9ce622 34,81
+  s_81817d750396bf::t_d348d11bf694ac 33
+  s_81817d750396bf::t_290eb1fc9554a7 71
+apps/web/src/app.d.ts
+  s_81817d750396bf::t_38d2f8cd973564 9
+apps/web/e2e/onboarding.spec.ts
+  s_81817d750396bf::t_a205fa095a3535 1,4,14,17-18,28,37-40,48-51
+  s_81817d750396bf::t_4aff9cb10ed2f0 2-3,5-13,15-16,19-27,29-36,41-47,52-89,170
+  s_81817d750396bf::t_80a172043c09b5 106-169
+  s_81817d750396bf::t_e139a25bc316ea 90-105
+apps/web/src/lib/session.svelte.ts
+  s_81817d750396bf::t_7165d69dee889f 1065-1070
+  s_81817d750396bf::t_782339fe33a237 72,112,119
+  s_81817d750396bf::t_f270c5f392ebc9 311-314
+  s_81817d750396bf::t_a205fa095a3535 184,187,261,263-265,268,779,781-783,785,792,794-795,797,802,809
+  s_81817d750396bf::t_a9b4f71f1f7472 349-360
+  s_81817d750396bf::t_38d2f8cd973564 3,23,82-86,113-114,140,143,158-159,174-178,188,195-204,255,257,266-267,270,284-287,346-348,402,461-463,943,955,966,968,1002-1003,1007-1008,1011-1012,1016-1017,1020-1021,1026-1028,1032-1039,1041,1054-1058,1102
+  s_81817d750396bf::t_57dec311b063fb 139,1022,1040,1042-1053
+  s_81817d750396bf::t_75a4c29c491cf7 218-250,712,714-715,724,728,759-764,766-767,769,1018
+  s_81817d750396bf::t_6dc7bb1b9ce622 19,115-116,123-128,135,144-154,160-161,163,168
+  s_81817d750396bf::t_74435e81ba7717 933
+  s_81817d750396bf::t_4044a05690ad9d 251,1059-1064,1071
+  s_81817d750396bf::t_cdf09e36acb0b9 252
+  s_81817d750396bf::t_cd0412b32b3395 1072
+apps/web/src/components/Onboarding.svelte
+  s_81817d750396bf::t_4044a05690ad9d 5,12-20,42-43,53-54,76-77,91-128,130-157,192,194,196,200,209,227-242
+  s_81817d750396bf::t_74435e81ba7717 129
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "48c154125b1de54c4608ed3ce4333cc0ae4b9930",
+  "prompts": {},
+  "sessions": {
+    "s_81817d750396bf": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_e5f251d29ffeufWjsNnPDzJs6M",
+        "model": "unknown"
+      },
+      "human_author": "Sundaram Kumar Jha <jhasundaram@outlook.com>"
+    }
+  }
+}
