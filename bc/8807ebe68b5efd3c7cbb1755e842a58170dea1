@@ -1,0 +1,31 @@
+apps/desktop/src-tauri/capabilities/default.json
+  s_81817d750396bf::t_7165d69dee889f 12-13
+apps/desktop/src-tauri/src/lib.rs
+  s_81817d750396bf::t_2171692e6fe940 1,17,77,83-84,89-94,104-110,119,141-143,147-148,163-168,172-178,200,211,234-242,245-247
+  s_81817d750396bf::t_0ec114c3750260 24-28,35-39,59-61,86-88,95,98-103,144-146,149,169-171,182-188,198-199,201-203,208-209,219-224
+  s_81817d750396bf::t_7165d69dee889f 231
+  s_81817d750396bf::t_0ee00c6b404a42 85
+apps/desktop/src-tauri/Cargo.toml
+  s_81817d750396bf::t_7165d69dee889f 17
+apps/desktop/src-tauri/tauri.conf.json
+  s_81817d750396bf::t_651d023911b85a 23-25
+  s_81817d750396bf::t_a040b6f81e6e24 10,22
+apps/desktop/src-tauri/Cargo.lock
+  s_81817d750396bf::t_9343aa5f91b901 50-180,282-294,485-493,870-896,914-943,1066-1078,1422-1427,1708-1726,1955-1960,2342-2352,2359-2368,2394-2399,2488-2498,2544-2557,2833-2845,3123-3132,3563-3584,3685-3697,3968,3972-3982,4032-4042,4786-4855,4865,4933-4973
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "bc8807ebe68b5efd3c7cbb1755e842a58170dea1",
+  "prompts": {},
+  "sessions": {
+    "s_81817d750396bf": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_e5f251d29ffeufWjsNnPDzJs6M",
+        "model": "unknown"
+      },
+      "human_author": "Sundaram Kumar Jha <jhasundaram@outlook.com>"
+    }
+  }
+}
