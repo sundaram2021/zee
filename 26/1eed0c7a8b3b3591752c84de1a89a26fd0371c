@@ -1,0 +1,31 @@
+zee.svg
+  s_81817d750396bf::t_97630164d48cb5 2-4
+apps/web/src/components/Logo.svelte
+  s_81817d750396bf::t_97630164d48cb5 2,6-7,12-15
+apps/web/public/zee.svg
+  s_e813d62b7487e9::t_b2b1fc8483a145 2-4
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "261eed0c7a8b3b3591752c84de1a89a26fd0371c",
+  "prompts": {},
+  "sessions": {
+    "s_81817d750396bf": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_e5f251d29ffeufWjsNnPDzJs6M",
+        "model": "unknown"
+      },
+      "human_author": "Sundaram Kumar Jha <jhasundaram@outlook.com>"
+    },
+    "s_e813d62b7487e9": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_e74c9cf17ffejhpitc1nk84Qq9",
+        "model": "unknown"
+      },
+      "human_author": "Sundaram Kumar Jha <jhasundaram@outlook.com>"
+    }
+  }
+}
