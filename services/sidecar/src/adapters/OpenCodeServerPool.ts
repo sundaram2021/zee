@@ -3,13 +3,14 @@ import type { McpProfile } from "../mcp/profile.js";
 
 export interface ServerHandle {
   url(cwd: string): Promise<string>;
-  createSession(model: ServerModel, title?: string, directory?: string): Promise<string>;
+  createSession(model: ServerModel, title?: string, directory?: string, signal?: AbortSignal): Promise<string>;
   sendMessage(
     sessionID: string,
     model: ServerModel,
     text: string,
     system?: string,
     attachments?: { name: string; mime: string; data: string }[],
+    signal?: AbortSignal,
   ): Promise<void>;
   abort(sessionID: string): Promise<void>;
   summarize(sessionID: string, model: ServerModel): Promise<boolean>;

@@ -28,6 +28,7 @@ export interface TurnAttachment {
 export interface TurnOptions {
   system?: string;
   attachments?: TurnAttachment[];
+  signal?: AbortSignal;
 }
 
 export interface HarnessAdapter {
@@ -43,7 +44,7 @@ export interface HarnessAdapter {
   models(): Promise<ModelDescriptor[]>;
   /** Optional: human-readable status detail for the settings UI. */
   describe?(): string;
-  startSession(cwd: string, profile?: McpProfile): Promise<SessionHandle>;
+  startSession(cwd: string, profile?: McpProfile, signal?: AbortSignal): Promise<SessionHandle>;
   sendTurn(
     session: SessionHandle,
     prompt: string,

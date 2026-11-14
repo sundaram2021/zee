@@ -51,6 +51,7 @@ export const ThreadViewSchema = z.object({
   parentId: z.string().optional(),
   attachments: z.array(AttachmentMetaSchema).optional(),
   usage: UsageSchema.optional(),
+  pendingTurns: z.array(z.object({ id: z.string(), text: z.string() })).optional(),
 });
 export type ThreadView = z.infer<typeof ThreadViewSchema>;
 

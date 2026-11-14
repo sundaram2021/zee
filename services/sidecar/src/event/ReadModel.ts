@@ -1,5 +1,6 @@
 import {
   isZeeKind,
+  isActiveStatus,
   type AppConfig,
   type DomainEvent,
   type MessageView,
@@ -18,20 +19,21 @@ export class ReadModel {
   }
 
   setConfig(config: AppConfig): void {
-    this.config = config;
+    this.config = structuredClone(config);
   }
 
-  private touch(thread: ThreadView): void {
-    thread.updatedAt = Date.now();
+  private touch(thread: ThreadView, ts: number): void {
+    thread.updatedAt = ts;
   }
 
   apply(event: DomainEvent): void {
+    if (event.seq <= this.lastSeq) return;
     this.lastSeq = event.seq;
     const e = event.event;
 
     switch (e.type) {
       case "thread.started": {
-        const now = Date.now();
+        const now = event.ts;
         this.threads.set(e.threadId, {
           id: e.threadId,
           title: e.title,
@@ -54,8 +56,23 @@ export class ReadModel {
         const t = this.threads.get(e.threadId);
         if (t) {
           t.status = e.status;
-          this.touch(t);
+          this.touch(t, event.ts);
         }
+        break;
+      }
+      case "thread.model.changed": {
+        const t = this.threads.get(e.threadId);
+        if (t) { t.harness = e.harness; t.model = e.model; }
+        break;
+      }
+      case "turn.queued": {
+        const t = this.threads.get(e.threadId);
+        if (t) (t.pendingTurns ??= []).push({ id: e.turnId, text: e.text });
+        break;
+      }
+      case "turn.dequeued": {
+        const t = this.threads.get(e.threadId);
+        if (t) t.pendingTurns = t.pendingTurns?.filter((turn) => turn.id !== e.turnId);
         break;
       }
       case "thread.unread": {
@@ -80,7 +97,7 @@ export class ReadModel {
             ...(e.level ? { level: e.level } : {}),
             ...(e.details ? { details: e.details } : {}),
           });
-          this.touch(t);
+          this.touch(t, event.ts);
         }
         break;
       }
@@ -89,7 +106,7 @@ export class ReadModel {
         const msg = t?.messages.find((m) => m.id === e.messageId);
         if (t && msg) {
           msg.text += e.delta;
-          this.touch(t);
+          this.touch(t, event.ts);
         }
         break;
       }
@@ -98,21 +115,21 @@ export class ReadModel {
         const msg = t?.messages.find((m) => m.id === e.messageId);
         if (t && msg) {
           msg.reasoning = (msg.reasoning ?? "") + e.delta;
-          this.touch(t);
+          this.touch(t, event.ts);
         }
         break;
       }
       case "tool.called": {
         const t = this.threads.get(e.threadId);
         if (t) {
-          const last = t.messages[t.messages.length - 1];
+          const last = e.messageId ? t.messages.find((m) => m.id === e.messageId) : t.messages[t.messages.length - 1];
           const target: MessageView | undefined =
             last && last.role === "assistant"
               ? last
               : { id: uid("m"), role: "assistant", text: "", tools: [] };
           if (target !== last) t.messages.push(target);
           target.tools.push({ callId: e.callId, tool: e.tool, args: e.args, startedAt: event.ts });
-          this.touch(t);
+          this.touch(t, event.ts);
         }
         break;
       }
@@ -129,7 +146,7 @@ export class ReadModel {
               break;
             }
           }
-          this.touch(t);
+          this.touch(t, event.ts);
         }
         break;
       }
@@ -138,7 +155,7 @@ export class ReadModel {
         if (t) {
           t.status = "error";
           t.messages.push({ id: uid("m"), role: "system", text: e.message, level: "error", tools: [] });
-          this.touch(t);
+          this.touch(t, event.ts);
         }
         break;
       }
@@ -150,16 +167,27 @@ export class ReadModel {
         const t = this.threads.get(e.threadId);
         if (t) {
           t.usage = e.usage;
-          this.touch(t);
+          this.touch(t, event.ts);
         }
         break;
       }
       case "config.changed": {
-        this.config = e.config;
+        this.config = structuredClone(e.config);
         break;
       }
-      case "harness.status":
-      case "mcp.status":
+      case "harness.status": {
+        const harness = this.config.harnesses.find((h) => h.id === e.harnessId);
+        if (harness) harness.status = e.status;
+        break;
+      }
+      case "mcp.status": {
+        const server = this.config.mcp.find((s) => s.name === e.name);
+        if (server) {
+          server.status = e.status; server.tools = e.tools; server.schemaChars = e.schemaChars;
+          server.error = e.error;
+        }
+        break;
+      }
       case "turn.completed":
         break;
     }
@@ -174,7 +202,7 @@ export class ReadModel {
     return {
       threads: threads.map((t) => ({ ...t, messages: [...t.messages] })),
       status: {
-        agentsRunning: threads.filter((t) => t.status === "running").length,
+        agentsRunning: threads.filter((t) => isActiveStatus(t.status)).length,
         totalThreads: threads.length,
       },
       config: this.config,

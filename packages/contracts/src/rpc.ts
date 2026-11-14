@@ -87,6 +87,8 @@ export const METHOD_NAMES = [
   "preflight",
   "preflightFix",
   "mcpCallTool",
+  "mcpRescan",
+  "refreshEnvironment",
 ] as const;
 
 export const ClientRequestSchema = z.object({
@@ -110,6 +112,8 @@ export const ServerPushSchema = z.object({
 export type ServerPush = z.infer<typeof ServerPushSchema>;
 
 export interface MethodMap {
+  mcpRescan: { params: undefined; result: { ok: true } };
+  refreshEnvironment: { params: undefined; result: { ok: true } };
   ping: { params: undefined; result: { pong: true; ts: number } };
   getConfig: { params: undefined; result: z.infer<typeof AppConfigSchema> };
   getSnapshot: { params: undefined; result: z.infer<typeof ReadModelSchema> };

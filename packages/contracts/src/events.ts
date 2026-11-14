@@ -27,7 +27,8 @@ export const UsageSchema = z.object({
 });
 export type Usage = z.infer<typeof UsageSchema>;
 
-export const AgentStatusSchema = z.enum(["idle", "running", "stopped", "done", "error"]);
+export const AgentStatusSchema = z.enum(["idle", "queued", "starting", "running", "cancelling", "stopped", "done", "error"]);
+export const isActiveStatus = (status: string): boolean => ["queued", "starting", "running", "cancelling"].includes(status);
 
 export const ThreadStartedSchema = z.object({
   type: z.literal("thread.started"),
@@ -90,6 +91,7 @@ export const ToolCalledSchema = z.object({
   callId: z.string(),
   tool: z.string(),
   args: z.string(),
+  messageId: z.string().optional(),
 });
 
 export const ToolResultSchema = z.object({
@@ -140,6 +142,18 @@ export const McpStatusChangedSchema = z.object({
   status: McpStatusSchema,
   tools: z.array(z.string()),
   schemaChars: z.number().optional(),
+  error: z.string().optional(),
+});
+
+export const ThreadModelChangedSchema = z.object({
+  type: z.literal("thread.model.changed"),
+  threadId: z.string(), harness: z.string(), model: z.string(),
+});
+export const TurnQueuedSchema = z.object({
+  type: z.literal("turn.queued"), threadId: z.string(), turnId: z.string(), text: z.string(),
+});
+export const TurnDequeuedSchema = z.object({
+  type: z.literal("turn.dequeued"), threadId: z.string(), turnId: z.string(),
 });
 
 export const EventBodySchema = z.discriminatedUnion("type", [
@@ -159,6 +173,9 @@ export const EventBodySchema = z.discriminatedUnion("type", [
   ConfigChangedSchema,
   HarnessStatusChangedSchema,
   McpStatusChangedSchema,
+  ThreadModelChangedSchema,
+  TurnQueuedSchema,
+  TurnDequeuedSchema,
 ]);
 export type EventBody = z.infer<typeof EventBodySchema>;
 
