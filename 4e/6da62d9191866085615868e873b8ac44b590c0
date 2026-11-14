@@ -1,0 +1,58 @@
+package.json
+  s_81817d750396bf::t_97630164d48cb5 19-20
+apps/desktop/runtime.test.mjs
+  s_81817d750396bf::t_8f70167249c65b 1-39
+apps/desktop/runtime.mjs
+  s_81817d750396bf::t_8f70167249c65b 1-19
+services/sidecar/package.json
+  s_81817d750396bf::t_3dba4f48e57a82 12-13
+  s_81817d750396bf::t_8a42781963dd7d 8
+  s_81817d750396bf::t_be2dc64a65ed4b 18
+apps/web/playwright.config.ts
+  s_81817d750396bf::t_4aff9cb10ed2f0 1-5,8,10
+  s_81817d750396bf::t_70bfebeee370a1 6-7
+  s_81817d750396bf::t_e50532bd10706a 9
+.gitignore
+  s_81817d750396bf::t_a040b6f81e6e24 15
+  s_81817d750396bf::t_4aff9cb10ed2f0 24-25
+apps/desktop/smoke.mjs
+  s_81817d750396bf::t_09e591f02109ec 1-63
+services/sidecar/src/version.ts
+  s_81817d750396bf::t_9628324f7290c2 3-7,9
+apps/desktop/branding.mjs
+  s_81817d750396bf::t_97630164d48cb5 1-7
+apps/web/package.json
+  s_81817d750396bf::t_4aff9cb10ed2f0 10
+  s_81817d750396bf::t_253cbfe59f7646 19,23
+  s_81817d750396bf::t_0149620207f5c6 18
+apps/desktop/package.json
+  s_81817d750396bf::t_8f70167249c65b 11
+  s_81817d750396bf::t_09e591f02109ec 12-13
+  s_81817d750396bf::t_a040b6f81e6e24 10
+  s_81817d750396bf::t_c8c080de0f33f7 19-20
+apps/desktop/prepare.mjs
+  s_81817d750396bf::t_c6d0dfbb246ad4 17
+  s_81817d750396bf::t_93badea2423e85 25-28,30
+  s_81817d750396bf::t_8f70167249c65b 2,5,23-24
+  s_81817d750396bf::t_e50532bd10706a 8
+  s_81817d750396bf::t_a040b6f81e6e24 1,3-4,6-7,9,11-16,18-19,22
+  s_81817d750396bf::t_9628324f7290c2 10,20-21,29
+pnpm-lock.yaml
+  s_81817d750396bf::t_f305ecfe661be7 27-29,42-44,52-54,98-100,463-467,712-714,859-861,898-907,1271-1274,1431-1434,1596-1597,1620-1625
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "4e6da62d9191866085615868e873b8ac44b590c0",
+  "prompts": {},
+  "sessions": {
+    "s_81817d750396bf": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_e5f251d29ffeufWjsNnPDzJs6M",
+        "model": "unknown"
+      },
+      "human_author": "Sundaram Kumar Jha <jhasundaram@outlook.com>"
+    }
+  }
+}
