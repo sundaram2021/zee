@@ -24,11 +24,7 @@ export class AdapterManager {
   executorFor(harnessId: string): HarnessAdapter | undefined {
     const direct = this.adapters.get(harnessId);
     if (direct?.canExecute && direct.status === "connected") return direct;
-    if (this.fallbackId) {
-      const fallback = this.adapters.get(this.fallbackId);
-      if (fallback?.canExecute) return fallback;
-    }
-    return direct;
+    return undefined;
   }
 
   async startAll(): Promise<void> {

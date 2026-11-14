@@ -2,9 +2,6 @@ import type { ChildProcess } from "node:child_process";
 import { spawn } from "cross-spawn";
 import { killTree } from "../util/process.js";
 import { asRecord, errMessage } from "../util/coerce.js";
-import { logger } from "../util/logger.js";
-
-const log = logger("antigravity:acp");
 
 interface Pending {
   resolve: (value: unknown) => void;
@@ -64,6 +61,7 @@ export class AcpClient {
     });
     this.child.stdout?.on("data", (chunk: Buffer) => this.onStdout(chunk.toString()));
     this.child.stderr?.on("data", (chunk: Buffer) => this.onStderr(chunk.toString()));
+    this.child.stdin?.on("error", (error) => this.failAll(error));
     this.child.on("error", (err) => this.failAll(err instanceof Error ? err : new Error(String(err))));
     this.child.on("close", (code) => {
       this.closed = true;
@@ -97,7 +95,7 @@ export class AcpClient {
     try {
       message = JSON.parse(line) as Record<string, unknown>;
     } catch {
-      log.debug(`non-json stdout: ${line.slice(0, 200)}`);
+      this.onStderrLine?.(line);
       return;
     }
     const id = message.id;
@@ -112,7 +110,7 @@ export class AcpClient {
       }
       return;
     }
-    if (typeof id === "number" && typeof message.method === "string") {
+    if ((typeof id === "number" || typeof id === "string") && typeof message.method === "string") {
       void this.handleAgentRequest(id, message.method, asRecord(message.params));
       return;
     }
@@ -124,7 +122,7 @@ export class AcpClient {
     }
   }
 
-  private async handleAgentRequest(id: number, method: string, params: Record<string, unknown>): Promise<void> {
+  private async handleAgentRequest(id: number | string, method: string, params: Record<string, unknown>): Promise<void> {
     try {
       const result = this.onRequest ? await this.onRequest({ method, params }) : undefined;
       this.write({ jsonrpc: "2.0", id, result: result ?? null });
@@ -142,11 +140,18 @@ export class AcpClient {
     this.child.stdin?.write(`${JSON.stringify(message)}\n`);
   }
 
-  request<T = Record<string, unknown>>(method: string, params: Record<string, unknown>): Promise<T> {
+  request<T = Record<string, unknown>>(method: string, params: Record<string, unknown>, timeoutMs = method === "session/prompt" ? 3_600_000 : 60_000): Promise<T> {
     if (this.closed) return Promise.reject(new Error("Antigravity agent connection is closed"));
     const id = this.nextId++;
     return new Promise<T>((resolve, reject) => {
-      this.pending.set(id, { resolve: resolve as (value: unknown) => void, reject });
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error(`Antigravity timed out: ${method}`));
+      }, timeoutMs);
+      this.pending.set(id, {
+        resolve: (value) => { clearTimeout(timer); resolve(value as T); },
+        reject: (error) => { clearTimeout(timer); reject(error); },
+      });
       this.write({ jsonrpc: "2.0", id, method, params });
     });
   }

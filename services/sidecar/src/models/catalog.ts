@@ -24,6 +24,5 @@ export function parseOpenCodeModels(stdout: string): CatalogModel[] {
 
 export function buildOpenCodeModels(catalog: CatalogModel[]): ModelDescriptor[] {
   return catalog
-    .filter((m) => m.provider === "opencode")
-    .map((m) => ({ id: m.id, name: m.short }));
+    .map((m) => ({ id: m.id, name: m.provider === "opencode" ? m.short : `${m.short} · ${m.provider}` }));
 }

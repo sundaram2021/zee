@@ -23,17 +23,15 @@ import {
   type AntigravityRuntime,
 } from "../antigravity/Installation.js";
 import type { HarnessAdapter, ProviderEvent, SessionHandle, TurnOptions } from "./HarnessAdapter.js";
+import type { McpProfile } from "../mcp/profile.js";
+import { acpMcpServers, type RoutedMcpServer } from "../antigravity/McpRouting.js";
+import { parseAuthorizationUrl } from "../antigravity/Profile.js";
 
 const log = logger("adapter:antigravity");
 
-const DEFAULT_MODELS: ModelDescriptor[] = [
-  { id: "gemini-3.8-flash-high", name: "Gemini 3.8 Flash (High)" },
-  { id: "gemini-3.8-flash-medium", name: "Gemini 3.8 Flash (Medium)" },
-  { id: "gemini-3.8-flash-low", name: "Gemini 3.8 Flash (Low)" },
-];
-
 interface ConfigOption {
   id?: string;
+  category?: string;
   currentValue?: unknown;
   options?: Array<{ value?: string; name?: string; options?: Array<{ value?: string; name?: string }> }>;
 }
@@ -43,6 +41,8 @@ interface LiveSession {
   sessionId: string;
   cwd: string;
   options: ConfigOption[];
+  legacyModels?: boolean;
+  pendingPrompt?: Promise<unknown>;
 }
 
 export class AntigravityHarness implements HarnessAdapter {
@@ -60,6 +60,11 @@ export class AntigravityHarness implements HarnessAdapter {
     | { client: AcpClient; dir: string; url: string | null; resolve: (url: string) => void }
     | null = null;
   private onAuthUrl: ((url: string) => void) | null = null;
+  private authFinished: Promise<void> | null = null;
+  private modelDiscovery: Promise<ModelDescriptor[]> | null = null;
+  private discoveryError: string | null = null;
+
+  constructor(private readonly mcpServers: (profile: McpProfile) => RoutedMcpServer[] = () => []) {}
 
   get status(): HarnessStatus {
     return this.state;
@@ -85,11 +90,12 @@ export class AntigravityHarness implements HarnessAdapter {
 
   private refreshState(): void {
     const installed = installState().installed;
-    const signedIn = hasCredentials(this.getProfileDir());
-    this.state = installed && signedIn ? "connected" : "disabled";
+    const signedIn = hasCredentials(this.getProfileDir()) && !this.pendingSignIn;
+    this.state = installed && signedIn ? this.discoveryError ? "error" : "connected" : "disabled";
   }
 
   async start(): Promise<void> {
+    this.discoveryError = null;
     this.refreshState();
     log.info(`antigravity ${this.state}`);
   }
@@ -103,12 +109,23 @@ export class AntigravityHarness implements HarnessAdapter {
 
   async models(): Promise<ModelDescriptor[]> {
     if (this.modelCache.length) return this.modelCache;
-    if (installState().installed && hasCredentials(this.getProfileDir())) return DEFAULT_MODELS;
-    return [];
+    if (!installState().installed || !hasCredentials(this.getProfileDir())) return [];
+    this.modelDiscovery ??= (async () => {
+      const dir = path.join(runtimeDir, "antigravity", "discovery");
+      const session = await this.spawnSession(this.runtime(), dir, "zee", true);
+      session.client.close();
+      return this.modelCache;
+    })().catch((error: unknown) => {
+      this.discoveryError = error instanceof Error ? error.message : String(error);
+      this.refreshState();
+      log.warn("Antigravity model discovery failed", this.discoveryError);
+      return [];
+    }).finally(() => { this.modelDiscovery = null; });
+    return this.modelDiscovery;
   }
 
   private captureModels(options: ConfigOption[]): void {
-    const model = options.find((option) => option.id === "model");
+    const model = options.find((option) => option.id === "model" || option.category === "model");
     if (!model || !Array.isArray(model.options)) return;
     const models: ModelDescriptor[] = [];
     for (const entry of model.options) {
@@ -120,17 +137,19 @@ export class AntigravityHarness implements HarnessAdapter {
       }
     }
     if (models.length) this.modelCache = models;
+    this.discoveryError = models.length ? null : "Antigravity did not advertise any selectable models. Reconnect your account and re-check setup.";
   }
 
   statusInfo(): AntigravityStatus {
+    this.refreshState();
     const state = installState();
     const runtime = resolveRuntime();
-    const signedIn = hasCredentials(this.getProfileDir());
-    const detail = !state.installed
+    const signedIn = hasCredentials(this.getProfileDir()) && !this.pendingSignIn;
+    const detail = this.discoveryError ?? (!state.installed
       ? "Not installed. Download the Antigravity agent to run its models."
       : !signedIn
         ? `Installed${state.version ? ` (${state.version})` : ""} · sign in with Google to run.`
-        : `Ready${state.version ? ` (${state.version})` : ""} · signed in.`;
+         : `Ready${state.version ? ` (${state.version})` : ""} · signed in.`);
     return {
       installed: state.installed,
       signedIn,
@@ -146,16 +165,18 @@ export class AntigravityHarness implements HarnessAdapter {
     return this.statusInfo();
   }
 
-  async startSession(cwd: string): Promise<SessionHandle> {
+  async startSession(cwd: string, profile: McpProfile = "agents", signal?: AbortSignal): Promise<SessionHandle> {
+    signal?.throwIfAborted();
     const runtime = this.runtime();
-    const session = await this.spawnSession(runtime, cwd);
+    const session = await this.spawnSession(runtime, cwd, profile, false, signal);
     const handle: SessionHandle = { id: uid("ag_"), cwd, externalId: session.sessionId };
     this.sessions.set(handle.id, session);
     return handle;
   }
 
 
-  private async spawnSession(runtime: AntigravityRuntime, cwd: string): Promise<LiveSession> {
+  private async spawnSession(runtime: AntigravityRuntime, cwd: string, profile: McpProfile, discovery = false, signal?: AbortSignal): Promise<LiveSession> {
+    signal?.throwIfAborted();
     const profileDir = this.getProfileDir();
     mkdirSync(cwd, { recursive: true });
     const { env } = prepareProfile({
@@ -174,26 +195,40 @@ export class AntigravityHarness implements HarnessAdapter {
         onStderrLine: (line) => this.handleAuthLine(line),
       },
     );
-    await client.request("initialize", {
+    client.onRequest = (request) => this.handleAgentRequest(request.method, request.params);
+    const cancel = (): void => client.close();
+    signal?.addEventListener("abort", cancel, { once: true });
+    try {
+    signal?.throwIfAborted();
+    const initialized = await client.request<{ agentCapabilities?: { mcpCapabilities?: { http?: boolean } } }>("initialize", {
       protocolVersion: 1,
       clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
       clientInfo: { name: "zee", version: "0.1.0" },
     });
     await this.authenticate(client);
-    const result = await client.request<{ sessionId?: string; configOptions?: ConfigOption[] }>(
+    const result = await client.request<{ sessionId?: string; configOptions?: ConfigOption[]; models?: { currentModelId?: string; availableModels?: { modelId: string; name: string }[] } }>(
       "session/new",
-      { cwd, mcpServers: [] },
+      { cwd, mcpServers: discovery ? [] : acpMcpServers(this.mcpServers(profile), initialized.agentCapabilities?.mcpCapabilities?.http === true) },
     );
     if (!result.sessionId) {
       client.close();
       throw new Error("Antigravity did not return a session id.");
     }
     const options = result.configOptions ?? [];
+    const legacyModels = !options.some((option) => option.id === "model" || option.category === "model") && !!result.models?.availableModels?.length;
+    if (legacyModels) options.push({ id: "model", currentValue: result.models?.currentModelId, options: result.models!.availableModels!.map((model) => ({ value: model.modelId, name: model.name })) });
     this.captureModels(options);
     await client
       .request("session/set_mode", { sessionId: result.sessionId, modeId: this.mode })
       .catch((err) => log.warn(`antigravity set_mode failed: ${err instanceof Error ? err.message : err}`));
-    return { client, sessionId: result.sessionId, cwd, options };
+    signal?.throwIfAborted();
+    return { client, sessionId: result.sessionId, cwd, options, legacyModels };
+    } catch (error) {
+      client.close();
+      throw error;
+    } finally {
+      signal?.removeEventListener("abort", cancel);
+    }
   }
 
   private async authenticate(client: AcpClient): Promise<void> {
@@ -217,6 +252,9 @@ export class AntigravityHarness implements HarnessAdapter {
   }
 
   async signIn(onAuthorizationUrl: (url: string) => void): Promise<{ url: string }> {
+    this.cancelSignIn();
+    this.discoveryError = null;
+    this.modelCache = [];
     const runtime = this.runtime();
     const dir = path.join(runtimeDir, "antigravity", "signin");
     mkdirSync(dir, { recursive: true });
@@ -246,19 +284,24 @@ export class AntigravityHarness implements HarnessAdapter {
         clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
         clientInfo: { name: "zee", version: "0.1.0" },
       });
-      void client
-        .request("authenticate", { methodId: this.authConfig.authMethod })
+      this.authFinished = client
+        .request("authenticate", { methodId: this.authConfig.authMethod }, 600_000)
         .then(() => {
-          this.pendingSignIn = null;
+          if (this.pendingSignIn?.client === client) this.pendingSignIn = null;
+          this.refreshState();
           client.close();
-        })
-        .catch((err) => log.warn(`antigravity sign-in error: ${err instanceof Error ? err.message : err}`));
+        }).catch((error: unknown) => {
+          if (this.pendingSignIn?.client === client) this.pendingSignIn = null;
+          client.close();
+          throw error;
+        });
+      void this.authFinished.catch((err) => log.warn(`antigravity sign-in error: ${String(err)}`));
+      let timer: ReturnType<typeof setTimeout> | undefined;
       const url = await Promise.race([
         urlPromise,
-        new Promise<string>((_, reject) =>
-          setTimeout(() => reject(new Error("Antigravity did not return a sign-in URL.")), 30_000),
-        ),
-      ]);
+        this.authFinished.then(() => ""),
+        new Promise<string>((_, reject) => { timer = setTimeout(() => reject(new Error("Antigravity did not return a sign-in URL.")), 30_000); }),
+      ]).finally(() => clearTimeout(timer));
       return { url };
     } catch (err) {
       this.cancelSignIn();
@@ -267,16 +310,24 @@ export class AntigravityHarness implements HarnessAdapter {
   }
 
   async completeSignIn(callbackUrl: string): Promise<boolean> {
-    if (!this.pendingSignIn) throw new Error("No Antigravity sign-in is in progress.");
+    if (!this.pendingSignIn) return this.statusInfo().signedIn;
+    const expected = this.pendingSignIn.url ? parseAuthorizationUrl(this.pendingSignIn.url) : null;
+    const callback = new URL(callbackUrl);
+    if (!expected || `${callback.origin}${callback.pathname}` !== expected.redirectUri || callback.searchParams.get("state") !== expected.state) {
+      throw new Error("Use the callback URL from the current Google sign-in attempt.");
+    }
     const ok = await forwardCallback(callbackUrl);
-    if (ok) this.refreshState();
-    return ok;
+    if (!ok) return false;
+    await this.authFinished;
+    this.refreshState();
+    return this.statusInfo().signedIn;
   }
 
   cancelSignIn(): void {
     this.pendingSignIn?.client.close();
     this.pendingSignIn = null;
     this.onAuthUrl = null;
+    this.authFinished = null;
   }
 
   sendTurn(
@@ -292,6 +343,7 @@ export class AntigravityHarness implements HarnessAdapter {
     const self = this;
     const blocks = buildPromptBlocks(prompt, options);
     async function* run(): AsyncGenerator<ProviderEvent> {
+      options?.signal?.throwIfAborted();
       const queue: AcpNotification[] = [];
       let notify: (() => void) | null = null;
       let finished = false;
@@ -299,21 +351,24 @@ export class AntigravityHarness implements HarnessAdapter {
       const previous = live!.client.onNotification;
       live!.client.onNotification = (notification) => {
         previous?.(notification);
-        if (notification.method === "session/update") {
+        if (notification.method === "session/update" && notification.params.sessionId === live!.sessionId) {
           queue.push(notification);
           notify?.();
         }
       };
       live!.client.onRequest = (request) => self.handleAgentRequest(request.method, request.params);
       try {
-        if (model) await self.setModel(live!, model).catch((err) => log.warn(String(err)));
-        const promptDone = live!.client
+        if (model) await self.setModel(live!, model);
+        options?.signal?.throwIfAborted();
+        const pendingPrompt = live!.client
           .request<{ stopReason?: string; usage?: unknown }>("session/prompt", {
             sessionId: live!.sessionId,
             prompt: blocks,
-          })
-          .then((result) => ({ result }))
-          .catch((err: unknown) => ({ error: err }));
+          });
+        live!.pendingPrompt = pendingPrompt;
+        const promptDone = pendingPrompt.then((result) => ({ result }))
+          .catch((err: unknown) => ({ error: err }))
+          .finally(() => { if (live!.pendingPrompt === pendingPrompt) live!.pendingPrompt = undefined; });
         let promptResult: { stopReason?: string; usage?: unknown } | undefined;
         while (!finished || queue.length > 0) {
           if (queue.length === 0) {
@@ -350,15 +405,15 @@ export class AntigravityHarness implements HarnessAdapter {
   }
 
   private async setModel(live: LiveSession, model: string): Promise<void> {
-    const config = live.options.find((option) => option.id === "model");
-    if (!config) return;
+    const config = live.options.find((option) => option.id === "model" || option.category === "model");
+    if (!config) throw new Error("Antigravity did not expose model selection for this session.");
     const current = typeof config.currentValue === "string" ? config.currentValue : undefined;
     if (current === model) return;
-    await live.client.request("session/set_config_option", {
+    await live.client.request(live.legacyModels ? "session/set_model" : "session/set_config_option", {
       sessionId: live.sessionId,
-      configId: "model",
-      value: model,
+      ...(live.legacyModels ? { modelId: model } : { configId: config.id, value: model }),
     });
+    config.currentValue = model;
   }
 
   private async handleAgentRequest(
@@ -384,6 +439,7 @@ export class AntigravityHarness implements HarnessAdapter {
     const live = this.sessions.get(session.id);
     if (!live) return;
     live.client.notify("session/cancel", { sessionId: live.sessionId });
+    await live.pendingPrompt;
   }
 
   async disposeSession(session: SessionHandle): Promise<void> {

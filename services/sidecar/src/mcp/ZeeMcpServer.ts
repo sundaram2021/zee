@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { PROTOCOL_VERSION } from "./protocol.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { ThreadView } from "@zee/contracts";
+import { isActiveStatus, type ThreadView } from "@zee/contracts";
 import { asRecord, errMessage } from "../util/coerce.js";
 
 const SERVER_NAME = "zee";
@@ -217,7 +217,8 @@ const summarize = (thread: ThreadView): string => {
     .reverse()
     .flatMap((m) => [...m.tools].reverse())
     .find((tool) => tool.ok === undefined);
-  if (thread.status === "running") {
+  if (isActiveStatus(thread.status)) {
+    if (thread.status !== "running") return `"${thread.title}" is ${thread.status}.`;
     if (pending) return `"${thread.title}" is running and currently using ${humanTool(pending.tool)}.`;
     return `"${thread.title}" is running and working on its task.`;
   }
@@ -352,7 +353,7 @@ export async function callZeeTool(
       if (!view) return `Thread ${threadId} not found.`;
       return (
         summarize(view) +
-        (view.status === "running" ? "\n\n(wait timed out — the task is still running; call task_status later)" : "")
+        (isActiveStatus(view.status) ? "\n\n(wait timed out — the task is still active; call task_status later)" : "")
       );
     }
 
@@ -363,7 +364,7 @@ export async function callZeeTool(
         const timeout = numArg(args, "timeout_ms") ?? 600_000;
         const view = await api.awaitThread(threadId, timeout);
         if (!view) throw new Error(`thread ${threadId} not found`);
-        return summarize(view) + (view.status === "running" ? "\n\n(wait timed out — still running)" : "");
+        return summarize(view) + (isActiveStatus(view.status) ? "\n\n(wait timed out — still active)" : "");
       }
       const view = api.threadView(threadId);
       if (!view) throw new Error(`thread ${threadId} not found`);

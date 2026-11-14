@@ -65,12 +65,13 @@ test("prewarmWorkspace swallows adapter errors", async () => {
   await assert.doesNotReject(() => manager.prewarmWorkspace("/wt/1"));
 });
 
-test("executorFor prefers a connected adapter and falls back", () => {
+test("executorFor never substitutes another harness or executes an unavailable adapter", () => {
   const manager = new AdapterManager();
   const primary = base("opencode");
   const fallback = { ...base("fallback"), status: "error" as const };
   manager.register(fallback, { fallback: true });
   manager.register(primary);
   assert.equal(manager.executorFor("opencode")?.id, "opencode");
-  assert.equal(manager.executorFor("missing")?.id, "fallback");
+  assert.equal(manager.executorFor("missing"), undefined);
+  assert.equal(manager.executorFor("fallback"), undefined);
 });

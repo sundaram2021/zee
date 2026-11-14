@@ -69,13 +69,13 @@ test("keeps enabled servers disabled in the bridge until they are routed", () =>
   });
 });
 
-test("zee profile disables every discovered server", () => {
+test("zee profile exposes explicitly routed servers and the builtin", () => {
   const bridge = buildBridgeConfig(
     [server("resend", true, { kind: "http", url: "https://mcp.resend.com/mcp", headers: {} })],
     { zee: { type: "remote", url: "http://127.0.0.1:4123/mcp", enabled: true } },
     "zee",
   );
-  assert.equal(bridge.mcp.resend?.enabled, false);
+  assert.equal(bridge.mcp.resend?.enabled, true);
   assert.equal(bridge.mcp.zee?.enabled, true);
 });
 

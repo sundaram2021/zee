@@ -13,12 +13,14 @@ export type OpenCodeMcpEntry =
       command: string[];
       environment?: Record<string, string>;
       enabled: boolean;
+      timeout?: number;
     }
   | {
       type: "remote";
       url: string;
       headers?: Record<string, string>;
       enabled: boolean;
+      timeout?: number;
     };
 
 const toEntry = (transport: McpTransportSpec, enabled: boolean): OpenCodeMcpEntry => {
@@ -40,7 +42,7 @@ const toEntry = (transport: McpTransportSpec, enabled: boolean): OpenCodeMcpEntr
 
 export interface OpenCodeBridgeConfig {
   $schema: string;
-  snapshots?: boolean;
+  snapshot?: boolean;
   watcher?: { ignore?: string[] };
   mcp: Record<string, OpenCodeMcpEntry>;
 }
@@ -53,8 +55,7 @@ export function buildBridgeConfig(
   const mcp: Record<string, OpenCodeMcpEntry> = {};
   for (const server of servers) {
     if (!server.transport) continue;
-    const enabled =
-      profile === "agents" ? server.config.enabled && server.config.route : false;
+    const enabled = server.config.enabled && server.config.route;
     mcp[server.config.name] = toEntry(server.transport, enabled);
   }
   for (const [name, entry] of Object.entries(builtins)) {
@@ -62,7 +63,7 @@ export function buildBridgeConfig(
   }
   return {
     $schema: "https://opencode.ai/config.json",
-    snapshots: false,
+    snapshot: false,
     watcher: { ignore: ["**/*"] },
     mcp,
   };

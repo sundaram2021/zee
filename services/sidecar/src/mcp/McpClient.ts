@@ -58,27 +58,40 @@ const parseSse = (text: string): JsonRpcMessage[] => {
 };
 
 const readMessage = async (res: Response, id: number | string): Promise<JsonRpcMessage | null> => {
-  const text = await res.text();
   const contentType = res.headers.get("content-type") ?? "";
   if (contentType.includes("text/event-stream")) {
-    const events = parseSse(text);
-    return (
-      events.find((e) => e.id === id) ??
-      events.find((e) => e.result !== undefined || e.error !== undefined) ??
-      events[events.length - 1] ??
-      null
-    );
+    const reader = res.body?.getReader();
+    if (!reader) return null;
+    const decoder = new TextDecoder();
+    let buffer = "";
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        buffer += decoder.decode(value, { stream: !done });
+        let match: RegExpExecArray | null;
+        while ((match = /\r?\n\r?\n/.exec(buffer))) {
+          const block = buffer.slice(0, match.index);
+          buffer = buffer.slice(match.index + match[0].length);
+          const reply = parseSse(block).find((event) => event.id === id);
+          if (reply) return reply;
+        }
+        if (done) return parseSse(buffer).find((event) => event.id === id) ?? null;
+      }
+    } finally { await reader.cancel().catch(() => undefined); }
   }
+  const text = await res.text();
   if (!text.trim()) return null;
   try {
-    return JSON.parse(text) as JsonRpcMessage;
+    const message = JSON.parse(text) as JsonRpcMessage;
+    return message.id === id ? message : null;
   } catch {
     return null;
   }
 };
 
-class HttpConnection implements McpConnection {
+export class HttpConnection implements McpConnection {
   private sessionId: string | null = null;
+  private protocolVersion: string | null = null;
   private nextId = 1;
 
   constructor(
@@ -86,21 +99,24 @@ class HttpConnection implements McpConnection {
     private readonly headers: Record<string, string> = {},
   ) {}
 
-  private baseHeaders(): Record<string, string> {
-    return {
-      "content-type": "application/json",
-      accept: "application/json, text/event-stream",
-      ...this.headers,
-      ...(this.sessionId ? { "mcp-session-id": this.sessionId } : {}),
-    };
+  private baseHeaders(): Headers {
+    const headers = new Headers(this.headers);
+    headers.set("content-type", "application/json");
+    headers.set("accept", "application/json, text/event-stream");
+    if (this.sessionId) headers.set("mcp-session-id", this.sessionId);
+    else headers.delete("mcp-session-id");
+    if (this.protocolVersion) headers.set("mcp-protocol-version", this.protocolVersion);
+    else headers.delete("mcp-protocol-version");
+    return headers;
   }
 
-  private async post(message: JsonRpcMessage, expectReply: boolean): Promise<JsonRpcMessage | null> {
+  async post(message: JsonRpcMessage, expectReply: boolean): Promise<JsonRpcMessage | null> {
+    if (message.method === "initialize") this.close();
     const res = await fetch(this.url, {
       method: "POST",
       headers: this.baseHeaders(),
       body: JSON.stringify(message),
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      signal: AbortSignal.timeout(message.method === "tools/call" ? 650_000 : REQUEST_TIMEOUT_MS),
     });
     const session = res.headers.get("mcp-session-id");
     if (session) this.sessionId = session;
@@ -110,12 +126,19 @@ class HttpConnection implements McpConnection {
       return null;
     }
     if (!res.ok) throw new Error(`HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
-    return readMessage(res, message.id ?? "");
+    const reply = await readMessage(res, message.id ?? "");
+    if (message.method === "initialize" && reply && !reply.error) {
+      const result = reply.result as { protocolVersion?: unknown } | undefined;
+      if (typeof result?.protocolVersion !== "string" || !result.protocolVersion) throw new Error("MCP initialize response did not negotiate a protocol version");
+      this.protocolVersion = result.protocolVersion;
+    }
+    return reply;
   }
 
   private async request(method: string, params: unknown): Promise<unknown> {
     const id = this.nextId++;
     const reply = await this.post({ jsonrpc: "2.0", id, method, params }, true);
+    if (!reply) throw new Error(`MCP did not return a matching reply for ${method}`);
     if (reply?.error) throw new Error(reply.error.message ?? "mcp error");
     return reply?.result;
   }
@@ -142,6 +165,7 @@ class HttpConnection implements McpConnection {
 
   close(): void {
     this.sessionId = null;
+    this.protocolVersion = null;
   }
 }
 
@@ -159,6 +183,7 @@ class StdioConnection implements McpConnection {
     }) as StdioChild;
 
     this.child.stdout.on("data", (chunk: Buffer) => this.onData(chunk.toString()));
+    this.child.stderr.resume();
     this.child.on("error", (err) => this.failAll(err instanceof Error ? err : new Error(String(err))));
     this.child.on("close", () => this.failAll(new Error("mcp stdio process closed")));
   }
@@ -195,7 +220,7 @@ class StdioConnection implements McpConnection {
     return new Promise<unknown>((resolve, reject) => {
       const timer = setTimeout(() => {
         if (this.pending.delete(id)) reject(new Error(`mcp stdio timeout: ${method}`));
-      }, REQUEST_TIMEOUT_MS);
+      }, method === "tools/call" ? 650_000 : REQUEST_TIMEOUT_MS);
       this.pending.set(id, {
         resolve: (v) => {
           clearTimeout(timer);
@@ -242,8 +267,13 @@ class StdioConnection implements McpConnection {
 }
 
 const withInit = async (connection: McpConnection): Promise<McpConnection> => {
-  await connection.initialize();
-  return connection;
+  try {
+    await connection.initialize();
+    return connection;
+  } catch (error) {
+    connection.close();
+    throw error;
+  }
 };
 
 export const connectHttp = (url: string, headers: Record<string, string> = {}): Promise<McpConnection> =>

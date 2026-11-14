@@ -76,18 +76,21 @@ export class ConfigService {
 
   private defaultModel(harnesses: HarnessConfig[]): ModelRef {
     for (const h of harnesses) {
+      if (!h.enabled || h.status !== "connected") continue;
       const model = h.models[0];
       if (model) return { harness: h.id, id: model.id, name: model.name };
     }
-    return { harness: "opencode", id: "opencode/deepseek-v4.1-flash-free", name: "deepseek-v4.1-flash-free" };
+    return { harness: "opencode", id: "", name: "Select a model" };
   }
 
   async assemble(): Promise<AppConfig> {
     await this.loadCatalog();
     const harnesses = await this.harnessConfigs();
+    const selected = this.config?.model ?? this.settings.model;
+    const valid = selected && harnesses.some((h) => h.enabled && h.status === "connected" && h.id === selected.harness && h.models.some((m) => m.id === selected.id));
     const config: AppConfig = {
       workspace: this.workspace,
-      model: this.config?.model ?? this.settings.model ?? this.defaultModel(harnesses),
+      model: valid ? selected : this.defaultModel(harnesses),
       harnesses,
       mcp: this.mcp.list(),
       skills: this.skills.list(),

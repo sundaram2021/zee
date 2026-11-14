@@ -20,11 +20,11 @@ test("parses provider/model lines and de-duplicates", () => {
   assert.equal(models[0]?.short, "deepseek-v4.1-flash-free");
 });
 
-test("keeps only opencode-provider models for the OpenCode harness", () => {
+test("includes configured providers in the OpenCode harness", () => {
   const catalog = parseOpenCodeModels(
     ["opencode/a", "google/antigravity-gemini-3-pro", "anthropic/claude-x"].join("\n"),
   );
   const models = buildOpenCodeModels(catalog);
-  assert.deepEqual(models.map((m) => m.id), ["opencode/a"]);
+  assert.deepEqual(models.map((m) => m.id), ["opencode/a", "google/antigravity-gemini-3-pro", "anthropic/claude-x"]);
   assert.equal(models[0]?.name, "a");
 });

@@ -5,11 +5,15 @@ import { OpenCodeMcpBridge, type OpenCodeMcpEntry } from "./OpenCodeMcpBridge.js
 import { SettingsStore } from "../config/SettingsStore.js";
 import { logger } from "../util/logger.js";
 import { errMessage } from "../util/coerce.js";
+import type { McpProfile } from "./profile.js";
 
 const log = logger("mcp");
 
 export class McpManager {
-  private readonly servers: LoadedMcpServer[];
+  revision = 0;
+  private servers: LoadedMcpServer[];
+  private readonly generations = new Map<string, number>();
+  private readonly builtins = new Map<string, OpenCodeMcpEntry>();
   private readonly connections = new Map<string, McpConnection>();
   private readonly listeners = new Set<(server: McpServerConfig) => void>();
   private readonly bridge: OpenCodeMcpBridge;
@@ -33,16 +37,44 @@ export class McpManager {
   }
 
   private syncBridge(): void {
+    this.revision++;
     this.bridge.sync(this.servers);
   }
 
   setBuiltin(name: string, entry: OpenCodeMcpEntry): void {
+    this.builtins.set(name, entry);
     this.bridge.setBuiltin(name, entry);
     this.syncBridge();
   }
 
   list(): McpServerConfig[] {
     return this.servers.map((s) => s.config);
+  }
+
+  agentServers(_profile: McpProfile): { name: string; transport: NonNullable<LoadedMcpServer["transport"]> }[] {
+    const servers = this.servers.flatMap((server) => server.config.enabled && server.config.route && server.transport
+      ? [{ name: server.config.name, transport: server.transport }] : []);
+    for (const [name, entry] of this.builtins) {
+      if (!entry.enabled) continue;
+      const transport = entry.type === "remote"
+        ? { kind: "http" as const, url: entry.url, headers: entry.headers ?? {} }
+        : { kind: "stdio" as const, command: entry.command[0]!, args: entry.command.slice(1), env: entry.environment ?? {} };
+      const index = servers.findIndex((server) => server.name === name);
+      if (index >= 0) servers.splice(index, 1);
+      servers.push({ name, transport });
+    }
+    return servers;
+  }
+
+  async rescan(): Promise<void> {
+    await this.stopAll();
+    this.servers = loadMcpServers();
+    for (const server of this.servers) {
+      server.config.enabled = this.settings.mcpEnabled(server.config.name, server.config.enabled);
+      server.config.route = this.settings.mcpRouted(server.config.name, false);
+    }
+    this.syncBridge();
+    void this.connectEnabled();
   }
 
   private find(name: string): LoadedMcpServer | undefined {
@@ -76,6 +108,7 @@ export class McpManager {
       this.update(server.config, "connecting");
       void this.connect(name);
     } else {
+      this.generations.set(name, (this.generations.get(name) ?? 0) + 1);
       this.connections.get(name)?.close();
       this.connections.delete(name);
       this.update(server.config, "disabled", []);
@@ -99,12 +132,20 @@ export class McpManager {
       this.update(server.config, "error", []);
       return server.config;
     }
+    const generation = (this.generations.get(name) ?? 0) + 1;
+    this.generations.set(name, generation);
+    this.update(server.config, "connecting");
+    let connection: McpConnection | undefined;
     try {
-      const connection =
+      connection =
         server.transport.kind === "http"
           ? await connectHttp(server.transport.url, server.transport.headers)
           : await connectStdio(server.transport.command, server.transport.args, server.transport.env);
       const infos = await connection.listTools();
+      if (this.generations.get(name) !== generation || !server.config.enabled) {
+        connection.close();
+        return server.config;
+      }
       const tools = infos.map((info) => info.name);
       const schemaChars = infos.reduce((sum, info) => sum + info.schemaChars, 0);
       this.connections.get(name)?.close();
@@ -112,6 +153,8 @@ export class McpManager {
       this.update(server.config, "connected", tools, undefined, schemaChars);
       log.info(`${name} connected (${tools.length} tools, ${schemaChars} schema chars)`);
     } catch (err) {
+      connection?.close();
+      if (this.generations.get(name) !== generation) return server.config;
       this.connections.get(name)?.close();
       this.connections.delete(name);
       this.update(server.config, "error", [], errMessage(err));
@@ -133,6 +176,7 @@ export class McpManager {
   }
 
   async stopAll(): Promise<void> {
+    for (const server of this.servers) this.generations.set(server.config.name, (this.generations.get(server.config.name) ?? 0) + 1);
     for (const connection of this.connections.values()) connection.close();
     this.connections.clear();
     for (const server of this.servers) {
