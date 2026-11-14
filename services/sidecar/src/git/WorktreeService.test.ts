@@ -98,7 +98,62 @@ test("remove deletes the worktree directory and its branch", async () => {
   }
 });
 
-test("sweep removes orphan worktrees and unregistered directories", async () => {
+test("cleanup cannot remove another repository's worktree in a shared legacy root", async () => {
+  const first = makeRepo();
+  const second = makeRepo();
+  const root = mkdtempSync(path.join(os.tmpdir(), "zee-shared-trees-"));
+  try {
+    const a = new WorktreeService(first, root);
+    const b = new WorktreeService(second, root);
+    const owned = await a.create("th_owned-0001");
+    const other = await b.create("th_other-0002");
+    assert.ok(owned && other);
+    assert.deepEqual(await a.sweep(["th_owned-0001"]), []);
+    assert.equal(existsSync(other.dir), true);
+    await assert.rejects(a.remove(other), /does not belong/);
+    assert.equal(existsSync(other.dir), true);
+    await a.remove(owned);
+    await b.remove(other);
+  } finally { cleanup(root); cleanup(first); cleanup(second); }
+});
+
+test("fork base contains the source checkpoint and clean checkpoints do not create empty commits", async () => {
+  const repo = makeRepo();
+  const root = mkdtempSync(path.join(os.tmpdir(), "zee-fork-trees-"));
+  try {
+    const worktrees = new WorktreeService(repo, root);
+    const source = await worktrees.create("th_source-0001");
+    assert.ok(source);
+    writeFileSync(path.join(source.dir, "a.txt"), "source changes\n");
+    const checkpoint = await worktrees.checkpoint(source.dir, "Source checkpoint");
+    assert.equal(checkpoint.ok, true);
+    const clean = await worktrees.checkpoint(source.dir, "No changes");
+    assert.equal(clean.sha, checkpoint.sha);
+    const fork = await worktrees.create("th_fork-0002", checkpoint.sha);
+    assert.ok(fork);
+    assert.equal(readFileSync(path.join(fork.dir, "a.txt"), "utf8"), "source changes\n");
+    await worktrees.remove(fork);
+    await worktrees.remove(source);
+  } finally { cleanup(root); cleanup(repo); }
+});
+
+test("automatic cleanup preserves orphan worktrees containing unlanded work", async () => {
+  const repo = makeRepo();
+  const root = mkdtempSync(path.join(os.tmpdir(), "zee-preserve-trees-"));
+  try {
+    const worktrees = new WorktreeService(repo, root);
+    const handle = await worktrees.create("th_work-0001");
+    assert.ok(handle);
+    writeFileSync(path.join(handle.dir, "a.txt"), "agent changes\n");
+    assert.deepEqual(await worktrees.sweep([]), []);
+    await worktrees.checkpoint(handle.dir, "Unlanded changes");
+    assert.deepEqual(await worktrees.sweep([]), []);
+    assert.equal(existsSync(handle.dir), true);
+    await worktrees.remove(handle);
+  } finally { cleanup(root); cleanup(repo); }
+});
+
+test("sweep removes owned orphan worktrees and preserves unregistered directories", async () => {
   const repo = makeRepo();
   const root = mkdtempSync(path.join(os.tmpdir(), "orch-wt-root-"));
   try {
@@ -110,11 +165,11 @@ test("sweep removes orphan worktrees and unregistered directories", async () => 
     mkdirSync(stale);
 
     const removed = await wt.sweep(["th_keep-0001"]);
-    assert.deepEqual(removed.sort(), ["th_drop-0002", "th_stale-0003"]);
+    assert.deepEqual(removed.sort(), ["th_drop-0002"]);
     assert.equal(existsSync(keep.dir), true);
     assert.equal(existsSync(drop.dir), false);
-    assert.equal(existsSync(stale), false);
-    assert.deepEqual(wt.list(), ["th_keep-0001"]);
+    assert.equal(existsSync(stale), true);
+    assert.deepEqual(wt.list().sort(), ["th_keep-0001", "th_stale-0003"]);
 
     await wt.remove(keep);
   } finally {

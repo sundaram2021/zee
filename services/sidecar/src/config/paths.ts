@@ -4,9 +4,12 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, renameSync } from "node:fs";
 
 export const homeDir = os.homedir();
+const workspaceArg = process.argv.indexOf("--workspace");
+export const workspacePath = path.resolve(process.env.ZEE_WORKSPACE ?? (workspaceArg >= 0 ? process.argv[workspaceArg + 1] : undefined) ?? process.cwd());
 
 export const configPaths = {
   opencode: path.join(homeDir, ".config", "opencode", "opencode.json"),
+  opencodeJsonc: path.join(homeDir, ".config", "opencode", "opencode.jsonc"),
   antigravityMcp: path.join(homeDir, ".gemini", "antigravity", "mcp_config.json"),
   antigravityIdeMcp: path.join(homeDir, ".gemini", "antigravity-ide", "mcp_config.json"),
 };
@@ -36,8 +39,9 @@ const ensureRuntimeDir = (): void => {
 ensureRuntimeDir();
 
 export const openCodeBridgeConfig = path.join(runtimeDir, "opencode.merged.json");
-export const openCodeAgentConfig = path.join(runtimeDir, "opencode.agents.json");
-export const openCodeZeeConfig = path.join(runtimeDir, "opencode.zee.json");
+const profileDir = path.join(runtimeDir, "profiles", workspaceKey(workspacePath));
+export const openCodeAgentConfig = path.join(profileDir, "opencode.agents.json");
+export const openCodeZeeConfig = path.join(profileDir, "opencode.zee.json");
 export const openCodeBridgeConfigs = {
   agents: openCodeAgentConfig,
   zee: openCodeZeeConfig,
@@ -51,13 +55,21 @@ export const worktreesDir = path.join(runtimeDir, "worktrees");
 
 export const memoryDir = path.join(runtimeDir, "memory");
 
-const workspaceKey = (workspace: string): string =>
-  createHash("sha1").update(workspace).digest("hex").slice(0, 16);
+export function workspaceKey(workspace: string): string {
+  const normalized = path.resolve(workspace).replace(/\\/g, "/");
+  return createHash("sha1").update(process.platform === "win32" ? normalized.toLowerCase() : normalized).digest("hex").slice(0, 16);
+}
 
 export function journalPath(workspace: string): string {
-  return path.join(eventsDir, `${workspaceKey(workspace)}.jsonl`);
+  return workspaceDataPath(eventsDir, workspace, ".jsonl");
 }
 
 export function memoryPath(workspace: string): string {
-  return path.join(memoryDir, `${workspaceKey(workspace)}.json`);
+  return workspaceDataPath(memoryDir, workspace, ".json");
+}
+
+export function workspaceDataPath(dir: string, workspace: string, extension: string): string {
+  const canonical = path.join(dir, `${workspaceKey(workspace)}${extension}`);
+  const legacy = path.join(dir, `${createHash("sha1").update(workspace).digest("hex").slice(0, 16)}${extension}`);
+  return !existsSync(canonical) && existsSync(legacy) ? legacy : canonical;
 }

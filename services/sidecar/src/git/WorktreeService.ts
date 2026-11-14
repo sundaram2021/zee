@@ -1,9 +1,9 @@
-import { mkdirSync, readdirSync, rmSync } from "node:fs";
+import { mkdirSync, readdirSync } from "node:fs";
 import path from "node:path";
 import type { Checkpoint } from "@zee/contracts";
 import { runCapture } from "../util/process.js";
 import { createPullRequest, type PullRequestOptions } from "./gh.js";
-import { worktreesDir } from "../config/paths.js";
+import { worktreesDir, workspaceKey } from "../config/paths.js";
 
 export interface WorktreeHandle {
   dir: string;
@@ -23,13 +23,24 @@ export class WorktreeService {
 
   constructor(
     private readonly workspace: string,
-    private readonly root = worktreesDir,
+    private readonly root = path.join(worktreesDir, workspaceKey(workspace)),
   ) {}
+
+  get rootDirectory(): string { return this.root; }
 
   startWarm(onReady?: (handle: WorktreeHandle, threadId: string) => void): void {
     this.warmStarted = true;
     if (onReady) this.onWarmReady = onReady;
     this.replenishWarm();
+  }
+
+  async stopWarm(): Promise<void> {
+    this.warmStarted = false;
+    this.onWarmReady = undefined;
+    const slot = this.warmSlot;
+    this.warmSlot = null;
+    const handle = await slot?.handle.catch(() => null);
+    if (handle) await this.remove(handle);
   }
 
   replenishWarm(): void {
@@ -86,7 +97,7 @@ export class WorktreeService {
     }
   }
 
-  async create(threadId: string): Promise<WorktreeHandle | null> {
+  async create(threadId: string, base = "HEAD"): Promise<WorktreeHandle | null> {
     const inside = await runCapture("git", ["rev-parse", "--is-inside-work-tree"], { cwd: this.workspace });
     if (inside.failed || inside.stdout.trim() !== "true") return null;
     const head = await runCapture("git", ["rev-parse", "--verify", "HEAD"], { cwd: this.workspace });
@@ -98,7 +109,7 @@ export class WorktreeService {
     } catch {
       /* directory may already exist */
     }
-    const res = await runCapture("git", ["worktree", "add", "-b", branch, dir, "HEAD"], {
+    const res = await runCapture("git", ["worktree", "add", "-b", branch, dir, base], {
       cwd: this.workspace,
       timeoutMs: 30_000,
     });
@@ -106,16 +117,14 @@ export class WorktreeService {
   }
 
   async remove(handle: WorktreeHandle): Promise<void> {
+    const owned = await this.registered();
+    if (!owned.some((dir) => path.resolve(dir) === path.resolve(handle.dir))) {
+      throw new Error("Worktree does not belong to this repository; nothing was removed.");
+    }
     const res = await runCapture("git", ["worktree", "remove", "--force", handle.dir], {
       cwd: this.workspace,
     });
-    if (res.failed) {
-      try {
-        rmSync(handle.dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
-      } catch {
-        /* best effort */
-      }
-    }
+    if (res.failed) throw new Error(res.stderr || "Could not remove worktree");
     await runCapture("git", ["branch", "-D", handle.branch], { cwd: this.workspace });
   }
 
@@ -125,13 +134,25 @@ export class WorktreeService {
       alive.add(this.warmSlot.threadId.replace(/[^A-Za-z0-9_-]/g, ""));
     }
     const removed: string[] = [];
+    const owned = new Set((await this.registered()).map((dir) => path.resolve(dir)));
     for (const name of this.list()) {
       if (alive.has(name)) continue;
+      if (!owned.has(path.resolve(this.dir(name)))) continue;
+      const status = await runCapture("git", ["status", "--porcelain"], { cwd: this.dir(name) });
+      if (status.failed || status.stdout.trim()) continue;
+      const landed = await runCapture("git", ["merge-base", "--is-ancestor", this.handle(name).branch, "HEAD"], { cwd: this.workspace });
+      if (landed.failed) continue;
       await this.remove(this.handle(name));
       removed.push(name);
     }
     await this.prune();
     return removed;
+  }
+
+  private async registered(): Promise<string[]> {
+    const result = await runCapture("git", ["worktree", "list", "--porcelain", "-z"], { cwd: this.workspace });
+    if (result.failed) return [];
+    return result.stdout.split("\0").filter((line) => line.startsWith("worktree ")).map((line) => line.slice(9));
   }
 
   async prune(): Promise<void> {
@@ -161,9 +182,15 @@ export class WorktreeService {
   }
 
   async checkpoint(dir: string, message: string): Promise<{ ok: boolean; sha: string; output: string }> {
+    const status = await runCapture("git", ["status", "--porcelain"], { cwd: dir });
+    if (status.failed) return { ok: false, sha: "", output: status.stderr };
+    if (!status.stdout.trim()) {
+      const head = await runCapture("git", ["rev-parse", "--short", "HEAD"], { cwd: dir });
+      return { ok: !head.failed, sha: head.stdout.trim(), output: "No uncommitted changes." };
+    }
     const add = await runCapture("git", ["add", "-A"], { cwd: dir });
     if (add.failed) return { ok: false, sha: "", output: add.stderr.trim() };
-    const commit = await runCapture("git", ["commit", "-m", message, "--allow-empty"], { cwd: dir });
+    const commit = await runCapture("git", ["commit", "-m", message], { cwd: dir });
     if (commit.failed) return { ok: false, sha: "", output: `${commit.stdout}${commit.stderr}`.trim() };
     const sha = await runCapture("git", ["rev-parse", "--short", "HEAD"], { cwd: dir });
     return { ok: true, sha: sha.stdout.trim(), output: commit.stdout.trim() };
