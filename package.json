@@ -16,6 +16,8 @@
     "tauri": "pnpm build:contracts && pnpm --filter @zee/sidecar build && pnpm --filter @zee/desktop dev",
     "test": "pnpm build:contracts && pnpm -r --if-present test",
     "lint": "pnpm -r --if-present lint",
+    "icons": "node apps/desktop/branding.mjs && pnpm --filter @zee/desktop exec tauri icon ../../zee.svg --output src-tauri/icons",
+    "test:e2e": "pnpm build:contracts && pnpm --filter @zee/web test:e2e",
     "typecheck": "pnpm build:contracts && pnpm -r --if-present typecheck"
   },
   "devDependencies": {

@@ -5,15 +5,17 @@
   "type": "module",
   "main": "./dist/index.js",
   "scripts": {
-    "dev": "tsx watch src/index.ts",
+    "dev": "tsx watch src/index.ts --workspace ../..",
     "start": "node dist/index.js",
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "node --import tsx --test \"src/**/*.test.ts\""
+    "test": "node --import tsx --test \"src/**/*.test.ts\"",
+    "test:opencode": "tsx src/adapters/OpenCodeRuntime.smoke.ts"
   },
   "dependencies": {
     "@zee/contracts": "workspace:*",
     "cross-spawn": "^7.0.6",
+    "jsonc-parser": "^3.3.1",
     "ws": "^8.18.0"
   },
   "devDependencies": {
