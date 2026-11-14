@@ -1,0 +1,27 @@
+AGENTS.md
+  s_81817d750396bf::t_f77089ec6b2ed3 201-202
+  s_81817d750396bf::t_c8743a8cb5457b 205-219
+  s_81817d750396bf::t_351b16bc2ef0b5 7,62-64,66,137,140,169-200
+  s_81817d750396bf::t_adaa70335f4ad5 203-204
+README.md
+  s_81817d750396bf::t_e50532bd10706a 24,52,56-57,61,64-65,73-74,116-117,120,124,126-135,137,149-150,152-153,213,215-216,222,257
+  s_81817d750396bf::t_f77089ec6b2ed3 151
+.github/workflows/ci.yml
+  s_81817d750396bf::t_351b16bc2ef0b5 1-41
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "156bc2e2f97a2095e472f6c290bb591a04b54a7d",
+  "prompts": {},
+  "sessions": {
+    "s_81817d750396bf": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_e5f251d29ffeufWjsNnPDzJs6M",
+        "model": "unknown"
+      },
+      "human_author": "Sundaram Kumar Jha <jhasundaram@outlook.com>"
+    }
+  }
+}
