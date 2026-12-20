@@ -2,6 +2,7 @@
 //! terminates the server if the desktop process exits unexpectedly.
 use super::*;
 use std::{
+    ffi::OsString,
     io::{BufRead, BufReader},
     sync::mpsc::{Receiver, RecvTimeoutError, Sender},
     thread::JoinHandle,
@@ -22,10 +23,16 @@ pub struct Lease {
 // Leave all JIT tiers available for hot code. Lower the heap growth target,
 // without a hard ceiling that could terminate a large session. Never change
 // the parent environment, a user's runtime settings or a long-lived server.
-fn tune_eco(cmd: &mut Command) {
-    if std::env::var_os("ZEE_OPENCODE_STOCK").is_some()
-        || std::env::vars_os().any(|(k, _)| k.as_encoded_bytes().starts_with(b"BUN_JSC_"))
-    {
+fn tune_eco(cmd: &mut Command, mut keys: impl Iterator<Item = OsString>) {
+    // Environment keys on Windows are case-insensitive. Prefer the
+    // user's runtime policy even if the launcher normalized its casing.
+    if keys.any(|key| {
+        let name = key.as_encoded_bytes();
+        name.eq_ignore_ascii_case(b"ZEE_OPENCODE_STOCK")
+            || name
+                .get(..b"BUN_JSC_".len())
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"BUN_JSC_"))
+    }) {
         return;
     }
     // During a single turn, additional parallel GC workers cost more
@@ -48,7 +55,7 @@ impl Lease {
         ensure!(!stop.load(Ordering::Acquire), "Stopped");
         let mut cmd = Command::new(executable("opencode")?);
         if eco {
-            tune_eco(&mut cmd);
+            tune_eco(&mut cmd, std::env::vars_os().map(|(key, _)| key));
         }
         scope_credentials(&mut cmd, "opencode");
         isolate(&mut cmd);
@@ -151,4 +158,44 @@ fn supervise(mut child: Child, rx: Receiver<State>, mut state: State) {
         delay = (delay * 2).min(40);
     }
     terminate(&mut child);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::OsStr;
+
+    #[test]
+    fn runtime_overrides_skip_all_eco_tuning() {
+        for key in [
+            "ZEE_OPENCODE_STOCK",
+            "BUN_JSC_useJIT",
+            "bun_jsc_smallHeapGrowthFactor",
+        ] {
+            let mut cmd = Command::new("opencode");
+            tune_eco(&mut cmd, ["PATH", key].map(OsString::from).into_iter());
+            assert_eq!(cmd.get_envs().count(), 0);
+        }
+    }
+
+    #[test]
+    fn eco_keeps_jit_enabled_and_bounds_gc_parallelism() {
+        let mut cmd = Command::new("opencode");
+        tune_eco(
+            &mut cmd,
+            ["PATH", "BUN_INSTALL"].map(OsString::from).into_iter(),
+        );
+        let hints: std::collections::HashMap<_, _> =
+            cmd.get_envs().map(|(k, v)| (k, v.unwrap())).collect();
+        let markers: usize = hints[OsStr::new("BUN_JSC_numberOfGCMarkers")]
+            .to_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert!((1..=3).contains(&markers));
+        assert_eq!(hints[OsStr::new("BUN_JSC_smallHeapGrowthFactor")], "1.5");
+        assert!(hints.contains_key(OsStr::new("BUN_JSC_thresholdForJITAfterWarmUp")));
+        assert!(hints.contains_key(OsStr::new("BUN_JSC_thresholdForOptimizeAfterWarmUp")));
+        assert_eq!(hints.len(), 4);
+    }
 }

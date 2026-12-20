@@ -2,7 +2,6 @@
 //! Only fixed labels reach the UI. No reasoning text, tool arguments or results.
 use super::{Provider, Value};
 use std::{
-    collections::VecDeque,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -41,28 +40,49 @@ pub struct Entry {
 }
 
 pub const CAPACITY: usize = 7;
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 pub struct Trail {
     pub start: Instant,
-    pub entries: VecDeque<Entry>,
+    recent: [Entry; CAPACITY],
+    len: usize,
     pub tools: u32,
     pub end: Option<Duration>,
     agy_index: Option<u64>,
 }
+
+impl Trail {
+    pub fn entries(&self) -> &[Entry] {
+        &self.recent[..self.len]
+    }
+    pub fn current(&self) -> &Entry {
+        &self.recent[self.len - 1]
+    }
+    // Keep snapshots inline so painting never allocates a history buffer
+    // or holds the event lock while calling the window toolkit.
+    fn push(&mut self, entry: Entry) {
+        if self.len == CAPACITY {
+            self.recent.copy_within(1.., 0);
+        } else {
+            self.len += 1;
+        }
+        self.recent[self.len - 1] = entry;
+    }
+}
+
 #[derive(Clone)]
 pub struct Activity(Arc<Mutex<Trail>>);
 
 impl Default for Activity {
     fn default() -> Self {
-        let mut entries = VecDeque::with_capacity(CAPACITY);
-        entries.push_back(Entry {
+        let first = Entry {
             step: Step::Preparing,
             at: Duration::ZERO,
             repeats: 1,
-        });
+        };
         Self(Arc::new(Mutex::new(Trail {
             start: Instant::now(),
-            entries,
+            recent: [first; CAPACITY],
+            len: 1,
             tools: 0,
             end: None,
             agy_index: None,
@@ -72,17 +92,17 @@ impl Default for Activity {
 
 impl Activity {
     pub fn depth(&self) -> usize {
-        self.0.lock().unwrap().entries.len()
+        self.0.lock().unwrap().len
     }
     pub fn snapshot(&self) -> Trail {
-        self.0.lock().unwrap().clone()
+        *self.0.lock().unwrap()
     }
     pub fn mark(&self, step: Step) {
         self.record(step, false, None);
     }
     fn record(&self, step: Step, tool: bool, index: Option<u64>) {
         let mut t = self.0.lock().unwrap();
-        let current = t.entries.back().unwrap().step;
+        let current = t.current().step;
         if t.end.is_some() || (current == Step::Stopping && step != Step::Stopped) {
             return;
         }
@@ -95,7 +115,8 @@ impl Activity {
         }
         if step == current {
             if tool {
-                let last = t.entries.back_mut().unwrap();
+                let i = t.len - 1;
+                let last = &mut t.recent[i];
                 last.repeats = last.repeats.saturating_add(1);
             }
             return;
@@ -104,10 +125,7 @@ impl Activity {
         if matches!(step, Step::Complete | Step::Stopped | Step::Failed) {
             t.end = Some(at);
         }
-        if t.entries.len() == CAPACITY {
-            t.entries.pop_front();
-        }
-        t.entries.push_back(Entry {
+        t.push(Entry {
             step,
             at,
             repeats: 1,
@@ -273,7 +291,7 @@ mod tests {
     use super::{Provider::*, Step::*, *};
     use serde_json::json;
     fn last(a: &Activity) -> Step {
-        a.snapshot().entries.back().unwrap().step
+        a.snapshot().current().step
     }
 
     #[test]
@@ -311,9 +329,9 @@ mod tests {
         let a = Activity::default();
         a.cli(Claude,"assistant",&json!({"message":{"content":[{"type":"redacted_thinking","data":"secret"},{"type":"tool_use","name":"Read"},{"type":"tool_use","name":"Read"}]}}));
         let trail = a.snapshot();
-        assert_eq!(trail.entries[1].step, Thinking);
+        assert_eq!(trail.entries()[1].step, Thinking);
         assert_eq!(trail.tools, 2);
-        assert_eq!(trail.entries.back().unwrap().repeats, 2);
+        assert_eq!(trail.current().repeats, 2);
         a.cli(
             Claude,
             "user",
@@ -337,6 +355,25 @@ mod tests {
         assert_eq!(last(&a), Writing);
     }
     #[test]
+    fn snapshots_keep_the_latest_steps_in_order_and_do_not_change_after_repaint() {
+        let a = Activity::default();
+        let before = a.snapshot();
+        let steps = [
+            Thinking, Reading, Writing, Searching, Testing, Waiting, Editing,
+        ];
+        for step in steps {
+            a.mark(step);
+        }
+        a.tool("write");
+        let after = a.snapshot();
+        assert_eq!(before.entries().len(), 1);
+        assert_eq!(before.current().step, Preparing);
+        assert!(after.entries().iter().map(|e| e.step).eq(steps));
+        assert_eq!(after.current().repeats, 2);
+        assert_eq!(after.tools, 1);
+    }
+
+    #[test]
     fn burst_is_bounded_and_late_events_cannot_revive_a_stopped_turn() {
         let a = Activity::default();
         for _ in 0..10_000 {
@@ -356,7 +393,7 @@ mod tests {
         assert_eq!(trail.tools, 20_000);
         assert_eq!(last(&a), Stopped);
         assert!(trail.end.is_some());
-        assert!(trail.entries.iter().map(|e| e.at).is_sorted());
+        assert!(trail.entries().iter().map(|e| e.at).is_sorted());
         assert_eq!(last(&Activity::default()), Preparing);
     }
 }

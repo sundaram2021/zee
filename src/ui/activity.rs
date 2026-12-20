@@ -60,7 +60,7 @@ fn draw_trail(b: &Button, t: &Trail, expanded: bool) {
     let (x, y, w, h) = (b.x(), b.y(), b.w(), b.h());
     let mid = y + h - BAR / 2;
     let now = t.end.unwrap_or_else(|| t.start.elapsed());
-    let current = t.entries.back().unwrap();
+    let current = t.current();
     let live = t.end.is_none();
     let color = match current.step {
         Step::Complete => MINT,
@@ -73,14 +73,14 @@ fn draw_trail(b: &Button, t: &Trail, expanded: bool) {
     if expanded {
         draw::draw_rbox(x, y, w, h, 10, true, SIDE);
         let n = ((h - BAR - GAP) / ROW) as usize;
-        let prev = t.entries.len() - 1;
+        let prev = t.entries().len() - 1;
         let take = prev.min(n);
         let top = mid - BAR / 2 - ROW * take as i32 + ROW / 2;
         if take > 0 {
             draw::set_draw_color(LINE);
             draw::draw_line(x + 21, top, x + 21, mid);
         }
-        for (i, e) in t.entries.iter().skip(prev - take).take(take).enumerate() {
+        for (i, e) in t.entries().iter().skip(prev - take).take(take).enumerate() {
             let cy = top + ROW * i as i32;
             let (icon, label) = label_for(e.step);
             let col = if e.step == Step::ToolFailed {
@@ -189,12 +189,17 @@ impl View {
         if !self.expanded {
             return BAR;
         }
+        // Keep room for the transcript on very short windows.
+        let room = (available - 148) / ROW;
+        if room < 1 {
+            return BAR;
+        }
         let rows = self
             .turn
             .as_ref()
             .map_or(1, |a| a.depth() as i32 - 1)
             .clamp(1, 6)
-            .min((available - 148) / ROW);
+            .min(room);
         BAR + GAP + rows * ROW
     }
     pub fn tick(&mut self, viewer: &mut Option<TextDisplay>) {
@@ -246,5 +251,41 @@ impl View {
         });
         self.widget = Some(b);
         height + GAP
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn elapsed_time_includes_hours_only_when_needed() {
+        for (seconds, expected) in [
+            (0, "0:00"),
+            (59, "0:59"),
+            (60, "1:00"),
+            (3599, "59:59"),
+            (3601, "1:00:01"),
+        ] {
+            assert_eq!(clock(Duration::from_secs(seconds)), expected);
+        }
+    }
+
+    #[test]
+    fn expansion_is_bounded_by_transcript_space_and_recent_history() {
+        let mut view = View::default();
+        let turn = view.begin();
+        assert_eq!(view.height(500), BAR);
+        view.expanded = true;
+        assert_eq!(view.height(120), BAR);
+        assert_eq!(view.height(500), BAR + GAP + ROW);
+        for _ in 0..8 {
+            turn.mark(Step::Reading);
+            turn.mark(Step::Thinking);
+        }
+        assert_eq!(view.height(200), BAR + GAP + 2 * ROW);
+        assert_eq!(view.height(500), BAR + GAP + 6 * ROW);
+        view.begin();
+        assert_eq!(view.height(500), BAR);
     }
 }

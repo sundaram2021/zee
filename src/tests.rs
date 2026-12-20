@@ -901,7 +901,7 @@ fn native_opencode_loopback() -> Result<()> {
         if i == 0 {
             assert!(
                 trail
-                    .entries
+                    .entries()
                     .iter()
                     .any(|e| e.step == harness::activity::Step::Editing)
             );
@@ -1027,7 +1027,7 @@ fn opencode_native_failures_stop_and_context_integrity() -> Result<()> {
     use harness::activity::Step;
     assert_eq!(trail.tools, 2);
     assert_eq!(
-        trail.entries.iter().map(|e| e.step).collect::<Vec<_>>(),
+        trail.entries().iter().map(|e| e.step).collect::<Vec<_>>(),
         [
             Step::Preparing,
             Step::Connecting,
