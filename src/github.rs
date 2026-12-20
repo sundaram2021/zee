@@ -181,13 +181,45 @@ pub fn open_pr(repo: &Repo, c: &mut Chat, title: String, body: String) -> Result
         "Commit your edits before opening a PR"
     );
     ensure!(repo.head(c)? != c.start, "No commits in this chat yet");
-    repo.push(c)?;
-    let v = api(
+    let pushed = repo.push(c)?;
+    let created = api(
         repo,
         "POST",
         "pulls",
         Some(json!({"head":c.branch(),"base":c.base,"title":title,"body":body})),
-    )?;
+    );
+    // A timeout can occur after GitHub accepts the request. A user may also
+    // have created the PR separately after a token permission error.
+    let v = match created {
+        Ok(v) => v,
+        Err(err) => {
+            let owner = repo
+                .github
+                .as_deref()
+                .and_then(|s| s.split_once('/'))
+                .context("Missing GitHub owner")?
+                .0;
+            let query = format!("pulls?state=open&head={owner}%3Azee%2F{}", c.id);
+            let found = api(repo, "GET", &query, None).ok();
+            found
+                .as_ref()
+                .and_then(Value::as_array)
+                .and_then(|items| {
+                    items.iter().find(|v| {
+                        v["state"] == "open"
+                            && v["head"]["sha"] == pushed
+                            && matches_chat(repo, c, v)
+                    })
+                })
+                .cloned()
+                .ok_or_else(|| {
+                    err.context(format!(
+                        "Pushed {}. If you open the PR on GitHub, retry here to link it.",
+                        c.branch()
+                    ))
+                })?
+        }
+    };
     let n = v["number"]
         .as_u64()
         .context("GitHub did not return a PR number")?;
@@ -196,16 +228,20 @@ pub fn open_pr(repo: &Repo, c: &mut Chat, title: String, body: String) -> Result
     Ok(n)
 }
 
+fn matches_chat(repo: &Repo, c: &Chat, v: &Value) -> bool {
+    v["head"]["ref"] == c.branch()
+        && v["head"]["repo"]["full_name"].as_str().is_some_and(|s| {
+            repo.github
+                .as_deref()
+                .is_some_and(|slug| s.eq_ignore_ascii_case(slug))
+        })
+        && v["base"]["ref"] == c.base
+}
+
 pub fn landed(repo: &Repo, c: &Chat) -> Result<Option<String>> {
     let id = c.pr.context("Missing PR")?;
     let v = api(repo, "GET", &format!("pulls/{id}"), None)?;
-    if v["merged"] == true
-        && v["head"]["ref"] == c.branch()
-        && v["head"]["repo"]["full_name"].as_str().is_some_and(|s| {
-            Some(s.to_lowercase()) == repo.github.as_ref().map(|s| s.to_lowercase())
-        })
-        && v["base"]["ref"] == c.base
-    {
+    if v["merged"] == true && matches_chat(repo, c, &v) {
         Ok(v["head"]["sha"].as_str().map(String::from))
     } else {
         Ok(None)

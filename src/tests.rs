@@ -231,9 +231,17 @@ fn concurrent_creation_and_bulk_cleanup() -> Result<()> {
         chats.push(t.join().unwrap()?);
     }
     assert_eq!(r.chats()?.len(), 8);
-    for c in &mut chats {
-        r.finish(c, None)?;
+    let removals: Vec<_> = chats
+        .into_iter()
+        .map(|mut c| {
+            let repo = r.clone();
+            thread::spawn(move || repo.finish(&mut c, None))
+        })
+        .collect();
+    for task in removals {
+        task.join().unwrap()?;
     }
+    assert!(r.chats()?.iter().all(|chat| chat.done));
     assert_eq!(
         call(&r.root, "git", &["worktree", "list", "--porcelain"])?
             .lines()
@@ -451,12 +459,60 @@ esac"#
         assert!(github::open_pr(&repo, &mut c, "duplicate".into(), String::new()).is_err());
         let confirmed = github::landed(&repo, &c)?.unwrap();
         assert_eq!(confirmed, sha);
+        // Simulate an already-open PR after a 403 or a lost POST response.
+        c.pr = None;
+        repo.write(&c)?;
+        let mut existing = response.clone();
+        existing["state"] = "open".into();
+        existing["merged"] = false.into();
+        let mut wrong = existing.clone();
+        wrong["head"]["sha"] = "wrong".into();
+        let id = c.id.clone();
+        let rejected = |values: serde_json::Value| {
+            stub(
+                d.path(),
+                "gh",
+                &format!(
+                    r#"
+case "$5" in
+    POST) cat >/dev/null; exit 1;;
+    GET) test "$6" = 'repos/org/project/pulls?state=open&head=org%3Azee%2F{}'; echo '{values}';;
+    *) exit 5;;
+esac"#,
+                    id
+                ),
+            )
+        };
+        rejected(serde_json::json!([wrong]))?;
+        assert!(github::open_pr(&repo, &mut c, "retry".into(), String::new()).is_err());
+        assert_eq!(repo.chats()?[0].pr, None);
+        rejected(serde_json::json!([wrong, existing]))?;
+        assert_eq!(
+            github::open_pr(&repo, &mut c, "retry".into(), String::new())?,
+            17
+        );
+        assert_eq!(repo.chats()?[0].pr, Some(17));
         let mut foreign = response;
         foreign["head"]["repo"]["full_name"] = "fork/project".into();
         stub(d.path(), "gh", &format!("echo '{foreign}'"))?;
         assert!(github::landed(&repo, &c)?.is_none());
         repo.finish(&mut c, Some(&confirmed))?;
         assert!(!repo.tree(&c).exists());
+        Ok(())
+    }
+    #[test]
+    fn merge_control_only_for_open_non_draft_heads() -> Result<()> {
+        let (d, mut repo) = fixture()?;
+        repo.github = Some("org/project".into());
+        for (state, draft, available) in [
+            ("closed", false, false),
+            ("open", true, false),
+            ("open", false, true),
+        ] {
+            let answer = serde_json::json!({"state":state,"draft":draft,"head":{"sha":"abc"}});
+            stub(d.path(), "gh", &format!("echo '{answer}'"))?;
+            assert_eq!(github::detail(&repo, 42, true)?.head.is_some(), available);
+        }
         Ok(())
     }
     #[test]

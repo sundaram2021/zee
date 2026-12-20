@@ -783,7 +783,7 @@ fn changes(u: &Ui, x: i32, w: i32, h: i32) {
         {
             u.job("Opening pull request", move |r| {
                 let n = github::open_pr(&r, &mut c, title, body)?;
-                Ok(format!("Opened PR #{n}"))
+                Ok(format!("Linked PR #{n}"))
             })?;
         }
         Ok(())

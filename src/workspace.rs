@@ -136,8 +136,26 @@ impl Repo {
         ensure!(valid_id(&c.id), "Invalid chat id");
         save(&self.meta(c), c)
     }
+    // A concurrent worktree add may observe another add before Git writes
+    // its commondir file. Lock only the shared administrative mutations,
+    // including when separate Zee processes open linked checkouts.
+    fn lock_worktrees(&self) -> Result<fs::File> {
+        let common = PathBuf::from(git(
+            &self.root,
+            &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+        )?);
+        let lock = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(common.join("zee-worktrees.lock"))?;
+        lock.lock().context("Cannot lock Git worktree metadata")?;
+        Ok(lock)
+    }
     pub fn create(&self, title: &str, provider: Provider) -> Result<Chat> {
         use std::time::{SystemTime, UNIX_EPOCH};
+        let _guard = self.lock_worktrees()?;
         let c = Chat {
             id: format!(
                 "{:032x}",
@@ -272,6 +290,7 @@ impl Repo {
     // Git ignores ignored files when removing worktrees. Check them explicitly.
     // Keep the branch as a recovery point even after the checkout is gone.
     pub fn finish(&self, c: &mut Chat, merged_head: Option<&str>) -> Result<()> {
+        let _guard = self.lock_worktrees()?;
         let dir = self.checked(c)?;
         let before = git(&dir, &["rev-parse", "HEAD"])?;
         if let Some(sha) = merged_head {
