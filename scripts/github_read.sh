@@ -58,7 +58,7 @@ xdotool windowfocus "$win"
 click_zee() { xdotool mousemove --window "$win" "$1" "$2" click 1; sleep .6; }
 sleep 1
 echo "github-open" > "$base/phase"
-click_zee 830 615
+click_zee 830 637
 await_event inbox 1
 click_zee 570 31
 await_event inbox 2

@@ -92,7 +92,20 @@ pub fn run(
     mut on_bytes: impl FnMut(&[u8]) -> Result<()>,
 ) -> Result<Vec<u8>> {
     ensure!(!stop.load(Ordering::Acquire), "Stopped");
-    let mut cmd = Command::new(executable(name)?);
+    let program = executable(name)?;
+    let mut cmd = if name == "codex" {
+        crate::codex_bin::command(&program)
+    } else {
+        Command::new(program)
+    };
+    if name == "codex"
+        && let Some(profile) = crate::profile::codex()?
+    {
+        crate::profile::configure(&mut cmd, profile);
+    }
+    if name == "claude" && std::env::var_os("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC").is_none() {
+        cmd.env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1");
+    }
     cmd.args(args)
         .current_dir(dir)
         .stdin(if input.is_some() {
@@ -176,6 +189,9 @@ pub fn run(
     let mut stdout = Vec::new();
     let mut errors = Vec::new();
     let mut bytes = 0usize;
+    // A short-lived command often closes the last pipe just before exiting.
+    // Keep hot-path Git operations fast without spinning on a slow child.
+    let mut exit_delay = 1;
     let result = (|| -> Result<_> {
         loop {
             ensure!(!stop.load(Ordering::Acquire), "Stopped");
@@ -204,7 +220,8 @@ pub fn run(
                     if let Some(code) = child.try_wait()? {
                         return Ok(code);
                     }
-                    thread::sleep(Duration::from_millis(25));
+                    thread::sleep(Duration::from_millis(exit_delay));
+                    exit_delay = (exit_delay * 2).min(25);
                 }
             }
         }

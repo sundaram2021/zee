@@ -4,10 +4,12 @@ A native desktop IDE for **OpenAI Codex**, **Claude Code** and **Google Antigrav
 
 Zee is written in Rust. The previous Tauri, Svelte and Node application remains in [Git history](https://github.com/sundaram2021/zee/tree/156bc2e2f97a2095e472f6c290bb591a04b54a7d). Zee uses FLTK and a sleeping event loop. There is no embedded web browser, server, continuous indexer or telemetry. The provider CLIs are separate programs and can use significantly more memory while running.
 
+![Zee in light mode with a project open and all three agents in the composer](docs/workspace.png)
+
 ## Start here
 
 1. Install [Git](https://git-scm.com/downloads) and at least one CLI below. Open Zee and choose a **trusted local Git repository** with a checked-out branch and an initial commit.
-2. Click **Connect** for your agent, finish its official sign-in in the terminal or browser and click **Check again**. Existing CLI logins are detected. When reopening a saved chat, Zee checks its selected agent and relevant GitHub account first. Other agents are checked when you choose them. **Install** opens the provider’s setup page. Connect GitHub if you want remote features.
+2. Click **Check** beside your agent to use an existing CLI login. If prompted, click **Connect**, finish the provider’s sign-in, then click **Check** again. **Install** opens the provider’s setup page. You can open the editor before signing in. GitHub is optional.
 3. Open the workspace and send a message. **New chat** also creates an empty isolated checkout so you can edit manually. Use **Code** for the editor and **Changes** for the diff, commits, push, PRs and local merge.
 
 | Account | CLI | Sign in manually if necessary |
@@ -18,6 +20,38 @@ Zee is written in Rust. The previous Tauri, Svelte and Node application remains 
 | [GitHub](https://cli.github.com/) | gh | gh auth login --hostname github.com --web |
 
 Use current CLI releases with JSON streaming support. Zee starts Codex in ephemeral mode and disables Claude session persistence. Antigravity runs with --no-server to avoid starting a shared server. The selected agent executes in the worktree with its own credentials, settings, billing and permissions. Codex uses workspace-write, Claude uses acceptEdits, and Antigravity follows its configured headless policy. Some tools can be denied in noninteractive mode. Worktrees isolate files, **they are not security sandboxes**. Only open projects and run agents you trust. Git push needs working Git credentials for origin.
+
+### Read-only Codex home
+
+If the configured `CODEX_HOME` or the default `~/.codex` is read-only, Zee gives the CLI its own writable profile under the Zee data directory. Choose **Settings → OpenAI Codex → Check → Connect**, finish the new sign-in and click **Check** again. Login, status, logs and chat use the same profile. If no terminal is available, use the path shown in Settings as `CODEX_HOME` when running `codex login`.
+
+Zee keeps the original profile intact. Credentials, custom configuration and project trust settings are never copied. Review your settings before using the new profile. The CLI manages its own login data. This fixes a read-only home directory, while sandbox and worktree permissions still apply.
+
+## Appearance and shortcuts
+
+**System** follows the desktop at launch and when Zee regains focus. Pick **Light** or **Dark** in **Settings** for a fixed appearance. The editor font size ranges from 12 to 22. Changes apply immediately and persist in `settings.json`. Linux reads GTK, the desktop portal, KDE or GNOME preferences when available and falls back to Light.
+
+![Dark appearance and account settings in the Linux desktop test project](docs/settings.png)
+
+Use Command in place of Ctrl on macOS.
+
+| Shortcut | Action |
+| --- | --- |
+| Ctrl+K | Search commands, including agent switches |
+| Ctrl+P | Open a file from this chat’s worktree |
+| Ctrl+1 / 2 / 3 / 4 | Chat, Code, Changes or GitHub |
+| Ctrl+, | Open or close Settings |
+| Ctrl+N | New chat |
+| Ctrl+Enter | Send |
+| Ctrl+F / Ctrl+S | Find in file or save |
+
+The file picker lists tracked and non-ignored untracked paths on demand. Type parts of a path in any order, move with the arrow keys and press Enter. It shows up to 80 matches and drops its file list when closed. Use the directory browser for projects above 50,000 paths or 8 MiB of path data.
+
+## Resource use
+
+Zee starts **zero AI CLIs on launch**. It checks the agent you choose or send to, then reuses the account status in that window. Open Settings to recheck after an external login change. GitHub can sync separately for repositories with a GitHub origin. A supported npm installation of Codex uses the matching bundled native executable for account checks and turns. Unrecognized layouts keep the normal launcher. Claude runs with nonessential network traffic disabled unless you override `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`.
+
+A selected CLI can still consume substantial memory, even during a sign-in check. Zee runs one foreground turn at a time, streams its output and does not retain an idle model process. Runtime memory for each agent, its tools and any configured extensions depends on the installation and workload.
 
 ## Work on a change
 
@@ -67,7 +101,7 @@ cargo build --release --locked
 xvfb-run -a -s "-screen 0 1600x1050x24" bash scripts/smoke.sh
 ~~~
 
-The Linux interaction test needs Xvfb, xauth, xdotool, xwininfo and Python 3. It uses disposable projects and controlled provider and GitHub commands. It exercises two agent handoffs with unsent drafts, edits, commits, 40 tab round trips, a real local fast-forward and worktree removal. The Linux sampler reports Zee and its process tree separately. CPU is measured against one core, with child CPU accounted for when each process exits. The 20 ms samples can miss short-lived processes, and summed resident memory can count shared pages twice.
+The Linux interaction test needs Xvfb, xauth, xdotool, xwininfo and Python 3. It uses disposable projects and controlled provider and GitHub commands. It verifies lazy startup, Codex profile selection and sign-in, theme and font changes, the command and file pickers, two agent handoffs with unsent drafts, edits, commits, 40 tab round trips, a real local fast-forward and worktree removal. The screenshots above use a test repository and simulated account responses. The Linux sampler reports Zee and its process tree separately. CPU is measured against one core, with child CPU accounted for when each process exits. The 20 ms samples can miss short-lived processes, and summed resident memory can count shared pages twice.
 
 Two live tests require explicit opt-in. Run them from the repository root.
 

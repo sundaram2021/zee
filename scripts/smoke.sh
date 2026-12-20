@@ -2,11 +2,15 @@
 # Run on an isolated 1600x1050 X display at 1x scale.
 set -euo pipefail
 base=$(mktemp -d)
-export ZEE_DATA="$base/state"
+export ZEE_DATA="$base/state with spaces"
+export CODEX_HOME="$base/original"
+mkdir -m 500 "$CODEX_HOME"
+export GTK_THEME=Adwaita:dark
 root="$base/river"
 cleanup() {
     if [[ -n "${meter:-}" ]]; then kill "$meter" 2>/dev/null || true; fi
     if [[ -n "$pid" ]]; then kill "$pid" 2>/dev/null || true; fi
+    chmod 700 "$CODEX_HOME"
     rm -rf "$base"
 }
 pid=""
@@ -22,9 +26,26 @@ git -C "$root" add .
 git -C "$root" commit -qm init
 export PATH="$base/bin:$PATH"
 export ZEE_FIXTURE="$base"
+cat >"$base/bin/x-terminal-emulator" <<'SH'
+#!/bin/sh
+test "$1" = "-e" || exit 1
+shift
+exec "$@"
+SH
 cat >"$base/bin/codex" <<'SH'
 #!/bin/sh
-if [ "$1" = login ]; then exit 0; fi
+set -eu
+printf '%s\n' "$CODEX_HOME" >> "$ZEE_FIXTURE/homes"
+if [ "$CODEX_HOME" != "$ZEE_FIXTURE/original" ]; then
+    test "$CODEX_HOME" = "$CODEX_SQLITE_HOME"
+    test "$CODEX_HOME" = "$CODEX_LOG_DIR"
+fi
+case "$*" in
+  "login status") test -f "$CODEX_HOME/fixture-login"; exit;;
+  login) touch "$CODEX_HOME/fixture-login"; exit;;
+  "exec --ephemeral --json --sandbox workspace-write -") ;;
+  *) exit 2;;
+esac
 cat > "$ZEE_FIXTURE/received"
 echo '{"type":"item.completed","item":{"type":"agent_message","text":"I found the entry point in src/main.rs. The program currently prints a greeting."}}'
 echo '{"type":"turn.completed"}'
@@ -40,14 +61,14 @@ SH
 cat > "$base/bin/claude" <<'C'
 #!/bin/sh
 set -eu
-if test "$1" = auth; then exit 0;fi
+if test "$1" = auth; then touch "$ZEE_FIXTURE/checked-claude"; exit 0;fi
 grep -q 'found the entry point'
 echo '{"type":"result","is_error":false,"subtype":"success","result":"handoff received by Claude"}'
 C
 cat > "$base/bin/agy" <<'C'
 #!/bin/sh
 set -eu
-if test "$1" = login; then exit 0;fi
+if test "$1" = login; then touch "$ZEE_FIXTURE/checked-agy"; exit 0;fi
 cat > "$ZEE_FIXTURE/google"
 grep -q 'handoff received by Claude' "$ZEE_FIXTURE/google"
 grep -q 'found the entry point' "$ZEE_FIXTURE/google"
@@ -64,13 +85,65 @@ xdotool windowfocus "$win"
 click_zee() { xdotool mousemove --window "$win" "$1" "$2" click 1; sleep .35; }
 sleep .7
 echo "interactive" > "$base/phase"
-click_zee 830 615
-click_zee 70 133
+test ! -e "$base/homes"
+test ! -e "$base/checked-claude"
+test ! -e "$base/checked-agy"
+click_zee 1010 372 # Check
+click_zee 1010 372 # Connect
+home=$(head -1 "$base/homes")
+test -f "$home/fixture-login"
+# Root can write through mode 0500. All ordinary users exercise fallback.
+if [[ ! -w "$CODEX_HOME" ]]; then
+    [[ "$home" == "$ZEE_DATA"/codex-* ]]
+    test "$(stat -c %a "$home")" = 700
+    test ! -e "$CODEX_HOME/fixture-login"
+fi
+click_zee 1010 372 # Check again
+click_zee 830 637
 click_zee 342 650
 xdotool type --delay 8 'Walk me through this project.'
+# Create the first checkout from an unsent draft, open a file and change
+# appearance while editing. Neither input should be lost.
+xdotool key ctrl+p
+popup=$(timeout 8 xdotool search --sync --onlyvisible --name '^Open file$' | tail -1)
+xdotool windowfocus "$popup"
+xdotool type --delay 15 'main'
+sleep .3
+xdotool key Return
+sleep .5
+xdotool windowfocus "$win"
+xdotool key ctrl+End
+xdotool type --delay 8 '// from quick open'
+xdotool key ctrl+comma
+sleep .4
+click_zee 730 230 # Light
+click_zee 973 317 # larger editor font
+python3 - "$ZEE_DATA/settings.json" <<'PYSET'
+import json, sys
+with open(sys.argv[1]) as f:
+    s = json.load(f)
+assert s['theme'] == 'Light' and s['editor_size'] == 16, s
+PYSET
+click_zee 285 133
+xdotool key ctrl+s
+sleep .4
+grep -q 'from quick open' "$ZEE_DATA"/repo-*/*/src/main.rs
+xdotool key ctrl+k
+popup=$(timeout 8 xdotool search --sync --onlyvisible --name '^Zee commands$' | tail -1)
+xdotool windowfocus "$popup"
+xdotool type --delay 15 'go to chat'
+sleep .3
+xdotool key Return
+sleep .45
+xdotool windowfocus "$win"
 click_zee 1160 725
 sleep .8
 grep -q 'Walk me through' "$base/received"
+test "$(sort -u "$base/homes")" = "$home"
+test "$(wc -l < "$base/homes")" -eq 4
+test ! -e "$base/checked-claude"
+test ! -e "$base/checked-agy"
+echo "Verified lazy startup, one Codex profile for sign-in and chat, commands, settings, edits and drafts"
 grep -q 'I found the entry point' "$ZEE_DATA"/repo-*/*.jsonl
 accept_dialog() {
     dialog_id=$(xwininfo -root -tree | awk '/\(has no name\)/ && /[0-9]+x[0-9]+[+]/ { print $1; exit }')
@@ -94,7 +167,8 @@ test "$(grep -c 'Please continue' "$ZEE_DATA"/repo-*/*.jsonl)" -eq 2
 test "$(git -C "$root" worktree list | wc -l)" -eq 2
 echo "Verified two handoffs and one shared worktree with CLI fixtures"
 click_zee 387 32
-click_zee 279 139
+click_zee 279 139 # parent
+click_zee 279 139 # src/
 click_zee 297 155
 xdotool key ctrl+End
 xdotool type --delay 8 '// modified'

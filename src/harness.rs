@@ -137,20 +137,33 @@ pub fn check(p: Option<Provider>) -> Account {
 pub fn login(p: Option<Provider>) -> Result<()> {
     let (_, _, cmd, _) = account(p);
     let cwd = dirs::home_dir().context("Home directory missing")?;
+    let profile = if p == Some(Provider::Codex) {
+        crate::profile::codex()?
+    } else {
+        None
+    };
     #[cfg(target_os = "macos")]
-    Command::new("osascript")
-        .current_dir(cwd)
-        .args([
-            "-e",
-            &format!("tell application \"Terminal\" to do script \"{cmd}\""),
-            "-e",
-            "tell application \"Terminal\" to activate",
-        ])
-        .spawn()?;
+    {
+        // Pass paths as AppleScript arguments, never executable source.
+        Command::new("osascript").current_dir(cwd)
+            .args(["-e",r#"on run argv
+                set commandText to item 1 of argv
+                if item 2 of argv is not "" then
+                    set h to quoted form of (item 2 of argv)
+                    set commandText to "env CODEX_HOME=" & h & " CODEX_SQLITE_HOME=" & h & " CODEX_LOG_DIR=" & h & " " & commandText
+                end if
+                tell application "Terminal" to do script commandText
+                tell application "Terminal" to activate
+            end run"#,cmd]).arg(profile.unwrap_or(Path::new(""))).spawn()?;
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        Command::new("cmd.exe")
+        let mut shell = Command::new("cmd.exe");
+        if let Some(dir) = profile {
+            crate::profile::configure(&mut shell, dir);
+        }
+        shell
             .current_dir(cwd)
             .creation_flags(0x10)
             .args(["/d", "/k", cmd])
@@ -167,9 +180,17 @@ pub fn login(p: Option<Provider>) -> Result<()> {
             ("xfce4-terminal", "-x"),
             ("xterm", "-e"),
         ] {
-            if Command::new(term)
-                .current_dir(&cwd)
-                .arg(arg)
+            let mut shell = Command::new(term);
+            shell.current_dir(&cwd).arg(arg);
+            if let Some(dir) = profile {
+                shell.arg("/usr/bin/env");
+                for key in ["CODEX_HOME=", "CODEX_SQLITE_HOME=", "CODEX_LOG_DIR="] {
+                    let mut pair = std::ffi::OsString::from(key);
+                    pair.push(dir);
+                    shell.arg(pair);
+                }
+            }
+            if shell
                 .arg(&program)
                 .args(flags.split_whitespace())
                 .spawn()

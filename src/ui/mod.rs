@@ -1,6 +1,9 @@
 mod design;
 mod editor;
 use editor::{Editor, read_range, readonly};
+mod icons;
+mod picker;
+mod theme;
 mod views;
 use crate::{
     github::{self, Detail, Item},
@@ -24,6 +27,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use theme::{Settings, Theme};
 use views::paint;
 
 type Task = Box<dyn FnOnce(&mut Ui) -> Result<()> + Send + Sync>;
@@ -57,6 +61,7 @@ struct Ui {
     transcript_style: TextBuffer,
     viewer: Option<fltk::text::TextDisplay>,
     editor: Editor,
+    editor_cursor: i32,
     diff: String,
     preview: TextBuffer,
     preview_style: TextBuffer,
@@ -67,7 +72,11 @@ struct Ui {
     request: Option<(u64, bool)>,
     sync: bool,
     refresh_pending: bool,
-    probing: bool,
+    settings: Settings,
+    preferences: bool,
+    system_dark: bool,
+    checking_theme: bool,
+    theme_checked: Option<Instant>,
     epoch: u64,
     last: Option<Instant>,
     sync_error: String,
@@ -77,18 +86,13 @@ struct Ui {
 }
 pub fn run() -> Result<()> {
     let app = app::App::default().with_scheme(app::Scheme::Gtk);
-    app::background(30, 33, 39);
-    app::background2(23, 26, 31);
-    app::foreground(232, 234, 239);
     app::set_scrollbar_size(10);
     app::set_visible_focus(true);
     let (_, rx) = app::channel::<Task>();
-    let home = std::env::var_os("ZEE_DATA").map(PathBuf::from).unwrap_or(
-        dirs::data_local_dir()
-            .context("Local data folder unavailable")?
-            .join("zee-native"),
-    );
+    let home = crate::profile::data_home()?;
     workspace::private(&home)?;
+    let settings = Settings::load(&home);
+    theme::apply(settings.theme.dark(false));
     let lock = fs::OpenOptions::new()
         .write(true)
         .create(true)
@@ -129,8 +133,46 @@ pub fn run() -> Result<()> {
         }
     });
     win.handle(|_, ev| {
+        if matches!(ev, Event::Focus | Event::Show) {
+            post(|u| {
+                u.detect_theme(false);
+                Ok(())
+            });
+        }
+        if ev == Event::Shortcut && app::event_key() == Key::Escape {
+            post(|u| {
+                if u.preferences {
+                    u.toggle_settings()?;
+                }
+                Ok(())
+            });
+            return true;
+        }
         if matches!(ev, Event::Shortcut | Event::KeyDown) && app::is_event_command() {
             let k = app::event_key();
+            if k == Key::from_char('p') {
+                post(picker::files);
+                return true;
+            }
+            if k == Key::from_char('k') {
+                post(picker::commands);
+                return true;
+            }
+            if k == Key::from_char(',') {
+                post(Ui::toggle_settings);
+                return true;
+            }
+            for (key, page) in [
+                ('1', Page::Chat),
+                ('2', Page::Code),
+                ('3', Page::Changes),
+                ('4', Page::GitHub),
+            ] {
+                if k == Key::from_char(key) {
+                    post(move |u| views::navigate(u, page));
+                    return true;
+                }
+            }
             if k == Key::from_char('s') {
                 post(Ui::save_editor);
                 return true;
@@ -169,6 +211,7 @@ pub fn run() -> Result<()> {
         transcript_style: readonly(),
         viewer: None,
         editor: Editor::new(),
+        editor_cursor: 0,
         diff: String::new(),
         preview: readonly(),
         preview_style: readonly(),
@@ -179,7 +222,11 @@ pub fn run() -> Result<()> {
         request: None,
         sync: false,
         refresh_pending: false,
-        probing: false,
+        settings,
+        preferences: false,
+        system_dark: false,
+        checking_theme: false,
+        theme_checked: None,
         epoch: 0,
         last: None,
         sync_error: String::new(),
@@ -199,7 +246,10 @@ pub fn run() -> Result<()> {
             Err(err) => u.notice = format!("{err:#}"),
         }
     }
-    u.probe();
+    u.detect_theme(true);
+    if u.page != Page::Setup {
+        u.start_github();
+    }
     paint(&mut u);
     u.win.show();
     app::add_timeout3(4., |h| {
@@ -255,57 +305,87 @@ impl Ui {
         Ok((!self.editor.dirty() && self.draft.length() == 0)
             || confirm("Discard unsaved changes and the unsent prompt?", "Discard"))
     }
-    // Run one CLI at a time. Returning to an existing chat should never
-    // launch the other two runtimes just to populate the accounts screen.
-    fn probe(&mut self) {
-        if self.page == Page::Setup || self.selected.is_none() {
-            self.accounts = [Account::Checking; 4];
-        } else {
-            self.accounts[self.provider as usize + 1] = Account::Checking;
-            if self.repo.as_ref().is_some_and(|r| r.github.is_some()) {
-                self.accounts[0] = Account::Checking;
-            }
+    fn detect_theme(&mut self, force: bool) {
+        if self.settings.theme != Theme::System
+            || self.checking_theme
+            || (!force
+                && self
+                    .theme_checked
+                    .is_some_and(|last| last.elapsed() < Duration::from_secs(2)))
+        {
+            return;
         }
-        self.redraw = true;
-        self.next_probe();
+        self.checking_theme = true;
+        thread::spawn(|| {
+            let dark = theme::system_dark();
+            post(move |u| {
+                u.checking_theme = false;
+                u.theme_checked = Some(Instant::now());
+                if dark != u.system_dark {
+                    u.system_dark = dark;
+                    if u.settings.theme == Theme::System {
+                        theme::apply(dark);
+                        u.redraw = true;
+                    }
+                }
+                Ok(())
+            });
+        });
     }
-    fn next_probe(&mut self) {
-        if self.probing {
+    fn toggle_settings(&mut self) -> Result<()> {
+        self.idle()?;
+        self.preferences = !self.preferences;
+        self.redraw = true;
+        if self.preferences {
+            self.detect_theme(true);
+        }
+        Ok(())
+    }
+    fn save_settings(&mut self, next: Settings) -> Result<()> {
+        workspace::save(&self.home.join("settings.json"), &next)?;
+        self.settings = next;
+        theme::apply(next.theme.dark(self.system_dark));
+        self.detect_theme(true);
+        self.redraw = true;
+        Ok(())
+    }
+    fn start_github(&mut self) {
+        if self.repo.as_ref().is_some_and(|r| r.github.is_some())
+            && self.accounts[0] == Account::Unchecked
+        {
+            self.check_account(0);
+        }
+    }
+    fn check_account(&mut self, index: usize) {
+        if self.accounts[index] == Account::Checking {
             return;
         }
-        let active = self.provider as usize + 1;
-        let Some(i) = [active, 0, 1, 2, 3]
-            .into_iter()
-            .find(|&i| self.accounts[i] == Account::Checking)
-        else {
-            return;
-        };
-        self.probing = true;
-        let provider = i.checked_sub(1).map(|k| ALL[k]);
+        let provider = index.checked_sub(1).map(|k| ALL[k]);
+        self.accounts[index] = Account::Checking;
+        self.redraw = true;
         thread::spawn(move || {
             let state = harness::check(provider);
             post(move |u| {
-                u.probing = false;
-                u.accounts[i] = state;
-                if let Some(p) = provider
+                u.accounts[index] = state;
+                u.redraw = true;
+                if index == 0 {
+                    if state == Account::Connected {
+                        u.poll(true);
+                    } else {
+                        u.last = None;
+                        u.items.clear();
+                        u.detail = None;
+                    }
+                } else if let Some(p) = provider
                     && state == Account::Connected
-                    && u.selected.is_none()
-                    && u.draft.length() == 0
                     && !u.busy
-                    && u.accounts[u.provider as usize + 1] != Account::Connected
+                    && (u.preferences || u.page == Page::Setup)
+                    && !u.chat().is_ok_and(|c| c.done)
                 {
-                    u.provider = p;
-                    u.redraw = true;
+                    u.switch(p)?;
                 }
-                if u.page == Page::Setup || (i == 0 && u.page == Page::GitHub) {
-                    u.redraw = true;
-                }
-                if i == 0 {
-                    u.poll(true);
-                }
-                u.next_probe();
                 Ok(())
-            });
+            })
         });
     }
     fn check_on_demand(
@@ -313,10 +393,16 @@ impl Ui {
         p: Provider,
         resume: impl FnOnce(&mut Ui) -> Result<()> + Send + Sync + 'static,
     ) {
+        if self.accounts[1..].contains(&Account::Checking) {
+            self.notice = "Please finish the current account check first".into();
+            self.redraw = true;
+            return;
+        }
         self.busy = true;
         self.notice = format!("Checking {}", p.name());
         self.redraw = true;
         let slot = p as usize + 1;
+        self.accounts[slot] = Account::Checking;
         thread::spawn(move || {
             let state = harness::check(Some(p));
             post(move |u| {
@@ -324,6 +410,14 @@ impl Ui {
                 u.accounts[slot] = state;
                 u.notice.clear();
                 u.redraw = true;
+                if state != Account::Connected {
+                    u.preferences = true;
+                    u.notice = format!(
+                        "{} needs setup. Your draft is saved in this window.",
+                        p.name()
+                    );
+                    return Ok(());
+                }
                 resume(u)
             });
         });
@@ -354,14 +448,19 @@ impl Ui {
         workspace::save(&self.home.join("last.json"), &r.root)?;
         self.page = Page::Chat;
         self.redraw = true;
+        self.start_github();
         self.poll(true);
         Ok(())
     }
     fn select(&mut self, i: Option<usize>) -> Result<()> {
+        self.draft.set_text("");
+        self.select_preserving_draft(i)
+    }
+    fn select_preserving_draft(&mut self, i: Option<usize>) -> Result<()> {
         self.selected = i;
         self.editor.reset();
+        self.editor_cursor = 0;
         self.diff.clear();
-        self.draft.set_text("");
         self.reload_transcript()?;
         self.page = Page::Chat;
         self.redraw = true;
@@ -388,7 +487,7 @@ impl Ui {
         Ok(())
     }
     fn line(&mut self, role: &str, text: &str) {
-        let title = format!("{}\n", role.to_uppercase());
+        let title = format!("{}\n", role);
         self.transcript_style
             .append(&(if role == "You" { "B" } else { "C" }).repeat(title.len()));
         self.transcript.append(&title);
@@ -406,15 +505,16 @@ impl Ui {
         }
     }
     fn new_chat(&mut self) -> Result<()> {
-        if self.page == Page::Setup {
+        if self.preferences || self.page == Page::Setup {
             return Ok(());
         }
         if !self.ready_to_leave()? {
             return Ok(());
         }
-        self.prepare_chat(None)
+        self.prepare_chat(None, Page::Chat, false)
     }
-    fn prepare_chat(&mut self, input: Option<String>) -> Result<()> {
+    fn prepare_chat(&mut self, input: Option<String>, page: Page, find_file: bool) -> Result<()> {
+        self.idle()?;
         let r = self.repo()?;
         let p = self.provider;
         self.busy = true;
@@ -429,10 +529,21 @@ impl Ui {
                 let chat = created?;
                 u.archive = false;
                 u.chats.insert(0, chat);
-                u.select(Some(0))?;
+                if u.selected.is_none() && page != Page::Chat {
+                    // Opening Code or Changes for the first time materializes
+                    // the draft's checkout. It is still the same conversation.
+                    u.select_preserving_draft(Some(0))?;
+                } else {
+                    u.select(Some(0))?;
+                }
                 if let Some(input) = input {
                     u.draft.set_text(&input);
                     u.send()?;
+                } else if find_file {
+                    u.page = Page::Code;
+                    picker::files(u)?;
+                } else if page != Page::Chat {
+                    views::navigate(u, page)?;
                 }
                 Ok(())
             });
@@ -446,18 +557,21 @@ impl Ui {
                 anyhow::bail!("Checking {}. Try again in a moment.", p.name())
             }
             Account::SignIn => anyhow::bail!(
-                "Connect {} in Project & accounts, then click Check again. Your chat and draft are unchanged.",
+                "Connect {} in Settings, then click Check. Your chat and draft are unchanged.",
                 p.name()
             ),
             Account::Missing => anyhow::bail!(
-                "Install {} in Project & accounts, then click Check again. Your chat and draft are unchanged.",
+                "Install {} in Settings, then click Check. Your chat and draft are unchanged.",
                 p.name()
             ),
         }
     }
     fn switch(&mut self, p: Provider) -> Result<()> {
         self.idle()?;
-        if self.accounts[p as usize + 1] == Account::Unchecked {
+        if matches!(
+            self.accounts[p as usize + 1],
+            Account::Unchecked | Account::SignIn | Account::Missing
+        ) {
             self.check_on_demand(p, move |u| u.switch(p));
             return Ok(());
         }
@@ -483,13 +597,14 @@ impl Ui {
             self.chats[i] = c;
         }
         self.provider = p;
+        self.notice.clear();
         self.redraw = true;
         Ok(())
     }
     fn send(&mut self) -> Result<()> {
         self.idle()?;
         self.saved()?;
-        if self.page != Page::Chat {
+        if self.preferences || self.page != Page::Chat {
             return Ok(());
         }
         let input = read_range(&self.draft, 0, self.draft.length().min(32769));
@@ -497,14 +612,17 @@ impl Ui {
             !input.trim().is_empty() && input.len() <= 32768,
             "Enter a message up to 32 KiB"
         );
-        if self.accounts[self.provider as usize + 1] == Account::Unchecked {
+        if matches!(
+            self.accounts[self.provider as usize + 1],
+            Account::Unchecked | Account::SignIn | Account::Missing
+        ) {
             self.check_on_demand(self.provider, Ui::send);
             return Ok(());
         }
         self.require_account(self.provider)?;
         let repo = self.repo()?;
         if self.selected.is_none() {
-            return self.prepare_chat(Some(input));
+            return self.prepare_chat(Some(input), Page::Chat, false);
         }
         let mut c = self.active()?;
         if c.title == "New chat" {
@@ -614,6 +732,9 @@ impl Ui {
     }
     fn save_editor(&mut self) -> Result<()> {
         self.idle()?;
+        if self.preferences {
+            return Ok(());
+        }
         if !self.editor.dirty() {
             return Ok(());
         }

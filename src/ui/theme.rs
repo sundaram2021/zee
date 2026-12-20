@@ -1,0 +1,225 @@
+use super::*;
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub(super) enum Theme {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+impl Theme {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::System => "System",
+            Self::Light => "Light",
+            Self::Dark => "Dark",
+        }
+    }
+    pub fn dark(self, system: bool) -> bool {
+        match self {
+            Self::System => system,
+            Self::Dark => true,
+            Self::Light => false,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub(super) struct Settings {
+    pub theme: Theme,
+    pub editor_size: i32,
+}
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            theme: Theme::System,
+            editor_size: 15,
+        }
+    }
+}
+impl Settings {
+    pub fn load(home: &Path) -> Self {
+        let mut value: Self = fs::read(home.join("settings.json"))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
+        value.editor_size = value.editor_size.clamp(12, 22);
+        value
+    }
+}
+const LIGHT: [u32; 14] = [
+    0xfefefd, 0xf5f5f3, 0xffffff, 0xe9e9e6, 0xdededa, 0x222323, 0x666865, 0xb94b16, 0x267359,
+    0x365fa0, 0xb23635, 0xf9eee7, 0xffffff, 0xc4dce8,
+];
+const DARK: [u32; 14] = [
+    0x191a1b, 0x141516, 0x202122, 0x2b2d2e, 0x37393a, 0xf4f3ef, 0xabadad, 0xff9a65, 0x81c9a4,
+    0x97bafa, 0xff8d88, 0x392b24, 0x211b18, 0x3a5163,
+];
+pub fn apply(dark: bool) {
+    let colors = if dark { DARK } else { LIGHT };
+    let [r, g, b] = rgb(colors[0]);
+    app::background(r, g, b);
+    let [r, g, b] = rgb(colors[2]);
+    app::background2(r, g, b);
+    let [r, g, b] = rgb(colors[5]);
+    app::foreground(r, g, b);
+    let [r, g, b] = rgb(colors[13]);
+    app::set_selection_color(r, g, b);
+    for (i, value) in colors.into_iter().enumerate() {
+        let [r, g, b] = rgb(value);
+        app::set_color(Color::by_index(16 + i as u8), r, g, b);
+    }
+}
+fn rgb(value: u32) -> [u8; 3] {
+    [(value >> 16) as u8, (value >> 8) as u8, value as u8]
+}
+
+// Only on startup, returning focus, or selecting System. No timer or daemon.
+fn query(exe: &str, args: &[&str]) -> Option<String> {
+    let bytes = crate::process::run(
+        &std::env::temp_dir(),
+        exe,
+        args,
+        None,
+        &Stop::default(),
+        2,
+        |_| Ok(()),
+    )
+    .ok()?;
+    Some(String::from_utf8_lossy(&bytes).trim().to_ascii_lowercase())
+}
+#[cfg(target_os = "windows")]
+pub fn system_dark() -> bool {
+    query(
+        "reg.exe",
+        &[
+            "query",
+            r"HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+            "/v",
+            "AppsUseLightTheme",
+        ],
+    )
+    .is_some_and(|s| s.split_whitespace().last() == Some("0x0"))
+}
+#[cfg(target_os = "macos")]
+pub fn system_dark() -> bool {
+    query("defaults", &["read", "-g", "AppleInterfaceStyle"]).is_some_and(|s| s == "dark")
+}
+#[cfg(target_os = "linux")]
+pub fn system_dark() -> bool {
+    if let Ok(theme) = std::env::var("GTK_THEME") {
+        return theme.to_lowercase().contains("dark");
+    }
+    if std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_some()
+        && let Some(s) = query(
+            "gdbus",
+            &[
+                "call",
+                "--session",
+                "--dest",
+                "org.freedesktop.portal.Desktop",
+                "--object-path",
+                "/org/freedesktop/portal/desktop",
+                "--method",
+                "org.freedesktop.portal.Settings.Read",
+                "org.freedesktop.appearance",
+                "color-scheme",
+            ],
+        )
+    {
+        if s.contains("uint32 1") {
+            return true;
+        }
+        if s.contains("uint32 2") {
+            return false;
+        }
+    }
+    if std::env::var_os("KDE_FULL_SESSION").is_some()
+        && let Some(dir) = dirs::config_dir()
+        && let Ok(config) = fs::read_to_string(dir.join("kdeglobals"))
+        && let Some(line) = config.lines().find(|s| s.starts_with("ColorScheme="))
+    {
+        return line.to_lowercase().contains("dark");
+    }
+    if let Some(value) = query(
+        "gsettings",
+        &["get", "org.gnome.desktop.interface", "color-scheme"],
+    ) {
+        if value.contains("prefer-dark") {
+            return true;
+        }
+        if value.contains("prefer-light") {
+            return false;
+        }
+    }
+    query(
+        "gsettings",
+        &["get", "org.gnome.desktop.interface", "gtk-theme"],
+    )
+    .is_some_and(|s| s.contains("dark"))
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn system_default_persistence_and_damaged_preferences() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let s = Settings::load(dir.path());
+        assert_eq!(s.theme, Theme::System);
+        assert!(s.theme.dark(true));
+        assert!(!s.theme.dark(false));
+        let file = dir.path().join("settings.json");
+        workspace::save(
+            &file,
+            &Settings {
+                theme: Theme::Dark,
+                editor_size: 18,
+            },
+        )?;
+        let saved = Settings::load(dir.path());
+        assert!(saved.theme.dark(false));
+        assert_eq!(saved.editor_size, 18);
+        assert!(!Theme::Light.dark(true));
+        fs::write(&file, b"{\"editor_size\":4000}")?;
+        assert_eq!(Settings::load(dir.path()).editor_size, 22);
+        fs::write(file, b"oops")?;
+        assert_eq!(Settings::load(dir.path()).theme, Theme::System);
+        Ok(())
+    }
+    #[test]
+    fn both_palettes_keep_text_legible() {
+        fn luma(c: u32) -> f64 {
+            let [r, g, b] = rgb(c).map(|v| {
+                let f = v as f64 / 255.;
+                if f <= 0.04045 {
+                    f / 12.92
+                } else {
+                    ((f + 0.055) / 1.055).powf(2.4)
+                }
+            });
+            r * 0.2126 + g * 0.7152 + b * 0.0722
+        }
+        for palette in [LIGHT, DARK] {
+            for (surface, text) in [
+                (0, 5),
+                (0, 6),
+                (1, 6),
+                (2, 6),
+                (3, 5),
+                (7, 12),
+                (0, 7),
+                (0, 8),
+                (0, 9),
+                (0, 10),
+            ] {
+                let a = luma(palette[surface]);
+                let b = luma(palette[text]);
+                assert!(
+                    (a.max(b) + 0.05) / (a.min(b) + 0.05) >= 4.5,
+                    "{surface} {text}"
+                );
+            }
+        }
+    }
+}

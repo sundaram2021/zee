@@ -6,17 +6,20 @@ use fltk::{
     frame::Frame,
     text::{StyleTableEntry, TextDisplay, WrapMode},
 };
-pub const BG: Color = Color::from_hex(0x16181c);
-pub const SIDE: Color = Color::from_hex(0x101215);
-pub const TILE: Color = Color::from_hex(0x202328);
-pub const SOFT: Color = Color::from_hex(0x2a2e34);
-pub const LINE: Color = Color::from_hex(0x34383e);
-pub const FG: Color = Color::from_hex(0xf4f2ec);
-pub const SUB: Color = Color::from_hex(0xa5abb6);
-pub const PEACH: Color = Color::from_hex(0xff9a5c);
-pub const MINT: Color = Color::from_hex(0x8adbb5);
-pub const BLUE: Color = Color::from_hex(0x99baff);
-pub const ROSE: Color = Color::from_hex(0xff918d);
+pub const BG: Color = Color::from_rgbi(16);
+pub const SIDE: Color = Color::from_rgbi(17);
+pub const TILE: Color = Color::from_rgbi(18);
+pub const SOFT: Color = Color::from_rgbi(19);
+pub const LINE: Color = Color::from_rgbi(20);
+pub const FG: Color = Color::from_rgbi(21);
+pub const SUB: Color = Color::from_rgbi(22);
+pub const ACCENT: Color = Color::from_rgbi(23);
+pub const MINT: Color = Color::from_rgbi(24);
+pub const BLUE: Color = Color::from_rgbi(25);
+pub const ROSE: Color = Color::from_rgbi(26);
+pub const TINT: Color = Color::from_rgbi(27);
+pub const ON_ACCENT: Color = Color::from_rgbi(28);
+pub const HIGHLIGHT: Color = Color::from_rgbi(29);
 pub const BOLD: Font = Font::HelveticaBold;
 pub const FONT: Font = Font::Helvetica;
 pub const MONO: Font = Font::Courier;
@@ -32,6 +35,17 @@ pub fn rect(x: i32, y: i32, w: i32, h: i32, r: i32, c: Color) {
     let mut f = Frame::new(x, y, w, h, None);
     f.draw(move |b| draw::draw_rbox(b.x(), b.y(), b.w(), b.h(), r, true, c));
 }
+pub fn fitted(text: &str, x: i32, y: i32, w: i32) {
+    if draw::width(text) <= f64::from(w) {
+        draw::draw_text(text, x, y);
+    } else {
+        let mut limit = text.floor_char_boundary(text.len().min(w.max(0) as usize));
+        while limit > 0 && draw::width(&text[..limit]) + draw::width("…") > w as f64 {
+            limit = text.floor_char_boundary(limit - 1);
+        }
+        draw::draw_text(&format!("{}…", &text[..limit]), x, y);
+    }
+}
 pub fn label(x: i32, y: i32, w: i32, h: i32, text: &str, size: i32, color: Color, font: Font) {
     let mut f = Frame::new(x, y, w, h, None);
     let s = text.replace(['\n', '\r', '\0'], " ");
@@ -39,10 +53,11 @@ pub fn label(x: i32, y: i32, w: i32, h: i32, text: &str, size: i32, color: Color
         draw::set_font(font, size);
         draw::set_draw_color(color);
         draw::push_clip(b.x(), b.y(), b.w(), b.h());
-        draw::draw_text(
+        fitted(
             &s,
             b.x(),
             b.y() + (b.h() + draw::height()) / 2 - draw::descent(),
+            b.w(),
         );
         draw::pop_clip();
     });
@@ -64,9 +79,41 @@ pub fn button(
     fg: Color,
     action: impl Fn(&mut Ui) -> Result<()> + Clone + Send + Sync + 'static,
 ) -> Button {
+    let mark = match text {
+        "Chat" => Some("Chat"),
+        "Code" => Some("Code"),
+        "Changes" => Some("Changes"),
+        "GitHub" => Some("GitHub"),
+        "New chat" => Some("New chat"),
+        "Settings" => Some("Settings"),
+        "Project" => Some("Project"),
+        "Refresh" => Some("Refresh"),
+        "Pin notes" => Some("Pin notes"),
+        "Finish" => Some("Finish"),
+        "Send" => Some("Send"),
+        "Stop" => Some("Stop"),
+        "Open workspace" => Some("Next"),
+        "OpenAI Codex" => Some("OpenAI Codex"),
+        "Claude Code" => Some("Claude Code"),
+        "Antigravity" => Some("Antigravity"),
+        "Commit all" => Some("Commit all"),
+        "Push" => Some("Push"),
+        "Open pull request" => Some("Open pull request"),
+        "Merge locally" | "Squash & merge" => Some("Merge locally"),
+        "Back" => Some("Back"),
+        "Comment" => Some("Chat"),
+        "Label" => Some("Label"),
+        "Open file" | "Commands" => Some("Find"),
+        "Save" => Some("Save"),
+        "Choose folder" => Some("Project"),
+        "New issue" => Some("New chat"),
+        "Active" => Some("Chat"),
+        "Archive" => Some("Archive"),
+        _ => None,
+    };
     let mut b = Button::new(x, y, w, h, None);
     b.set_label(text);
-    b.set_frame(FrameType::FlatBox);
+    b.set_frame(FrameType::NoBox);
     b.set_color(bg);
     b.draw(move |b| {
         let over = app::belowmouse::<fltk::widget::Widget>()
@@ -80,15 +127,25 @@ pub fn button(
         };
         draw::draw_rbox(b.x(), b.y(), b.w(), b.h(), 7, true, fill);
         if b.has_focus() {
-            draw::draw_rbox(b.x(), b.y(), b.w(), b.h(), 7, false, PEACH);
+            draw::draw_rbox(b.x(), b.y(), b.w(), b.h(), 7, false, ACCENT);
         }
-        draw::set_font(BOLD, 13);
+        if bg == TILE {
+            draw::draw_rbox(b.x(), b.y(), b.w(), b.h(), 7, false, LINE);
+        }
+        draw::set_font(if fg == SUB { FONT } else { BOLD }, 13);
         draw::set_draw_color(fg);
         let txt = b.label();
         draw::push_clip(b.x() + 4, b.y(), b.w() - 8, b.h());
+        let tw = draw::width(&txt).ceil() as i32;
+        let ink = mark.filter(|_| tw + 27 <= b.w());
+        let extra = if ink.is_some() { 22 } else { 0 };
+        let xx = b.x() + ((b.w() - tw - extra) / 2).max(3);
+        if let Some(name) = ink {
+            icons::draw(name, xx, b.y() + (b.h() - 16) / 2, 16, fg);
+        }
         draw::draw_text(
             &txt,
-            b.x() + ((b.w() - draw::width(&txt) as i32) / 2).max(7),
+            xx + extra,
             b.y() + (b.h() + draw::height()) / 2 - draw::descent(),
         );
         draw::pop_clip();
@@ -112,7 +169,7 @@ pub fn display(x: i32, y: i32, w: i32, h: i32, buf: TextBuffer, wrap: bool) -> T
     d.set_text_color(FG);
     d.set_text_font(if wrap { FONT } else { MONO });
     d.set_text_size(15);
-    d.set_selection_color(Color::from_hex(0x62432e));
+    d.set_selection_color(HIGHLIGHT);
     d.set_buffer(buf);
     if wrap {
         d.wrap_mode(WrapMode::AtBounds, 0);
