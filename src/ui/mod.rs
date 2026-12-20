@@ -816,6 +816,13 @@ impl Ui {
                     } else {
                         format!("{e:#}")
                     };
+                    // A cancelled stream can stop in the middle of a word.
+                    // Keep the local status distinct from the agent's text.
+                    if u.transcript.length() > 0
+                        && u.transcript.byte_at(u.transcript.length() - 1) != b'\n'
+                    {
+                        u.fragment("\n\n");
+                    }
                     u.line("Status", &u.notice.clone());
                     if u.draft.length() == 0 {
                         u.draft.set_text(&input);

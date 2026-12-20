@@ -28,8 +28,12 @@ fn tune_eco(cmd: &mut Command) {
     {
         return;
     }
-    cmd.env("BUN_JSC_thresholdForJITAfterWarmUp", "2500")
-        .env("BUN_JSC_thresholdForOptimizeAfterWarmUp", "5000")
+    // During a single turn, additional parallel GC workers cost more
+    // startup CPU than they save. Never request more than available.
+    let markers = std::thread::available_parallelism().map_or(1, |n| n.get().min(3));
+    cmd.env("BUN_JSC_numberOfGCMarkers", markers.to_string())
+        .env("BUN_JSC_thresholdForJITAfterWarmUp", "1000")
+        .env("BUN_JSC_thresholdForOptimizeAfterWarmUp", "4000")
         .env("BUN_JSC_smallHeapGrowthFactor", "1.5");
 }
 
