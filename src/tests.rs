@@ -339,27 +339,63 @@ echo '{"event":"result","result":{"status":"SUCCESS","response":"final"}}'"#,
     #[test]
     fn timeout_and_cancel_process_group() -> Result<()> {
         let d = tempdir()?;
-        stub(d.path(), "idle", "sleep 20 & wait")?;
         let start = Instant::now();
         let stop = Stop::default();
         let signal = stop.clone();
-        thread::spawn(move || {
-            thread::sleep(Duration::from_millis(120));
-            signal.store(true, Ordering::Release);
-        });
+        // Cancel only once the shell has started its child. The marker will
+        // appear during the timeout test if cancellation misses descendants.
+        let mut ready = Vec::new();
+        let cancelled = process::run(
+            d.path(),
+            "sh",
+            &["-c", "(sleep 0.6; touch leaked) & echo ready; wait"],
+            Some(vec![]),
+            &stop,
+            15,
+            |part| {
+                ready.extend_from_slice(part);
+                if ready.ends_with(b"\n") {
+                    signal.store(true, Ordering::Release);
+                }
+                Ok(())
+            },
+        )
+        .unwrap_err();
+        assert_eq!(ready, b"ready\n", "{cancelled:#}");
+        assert!(cancelled.to_string().contains("Stopped"), "{cancelled:#}");
+        let expired = process::run(
+            d.path(),
+            "sh",
+            &["-c", "sleep 20 & wait"],
+            None,
+            &Stop::default(),
+            1,
+            |_| Ok(()),
+        )
+        .unwrap_err();
+        assert!(expired.to_string().contains("timed out"), "{expired:#}");
         assert!(
-            process::run(d.path(), "idle", &[], None, &stop, 15, |_| Ok(()))
-                .unwrap_err()
-                .to_string()
-                .contains("Stopped")
-        );
-        assert!(
-            process::run(d.path(), "idle", &[], None, &Stop::default(), 1, |_| Ok(()))
-                .unwrap_err()
-                .to_string()
-                .contains("timed out")
+            !d.path().join("leaked").exists(),
+            "cancelled child kept running"
         );
         assert!(start.elapsed() < Duration::from_secs(5));
+        Ok(())
+    }
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn transient_busy_executable_launches_once() -> Result<()> {
+        let d = tempdir()?;
+        stub(d.path(), "finishing-install", "echo launched >> calls")?;
+        let handle = fs::OpenOptions::new()
+            .write(true)
+            .open(d.path().join("finishing-install"))?;
+        let release = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(25));
+            drop(handle);
+        });
+        call(d.path(), "finishing-install", &[])?;
+        release.join().unwrap();
+        assert_eq!(fs::read_to_string(d.path().join("calls"))?, "launched\n");
         Ok(())
     }
     #[test]

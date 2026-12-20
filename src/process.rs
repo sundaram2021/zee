@@ -128,9 +128,19 @@ pub fn run(
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x08000000);
     }
-    let mut child = cmd
-        .spawn()
-        .with_context(|| format!("Cannot launch {name}"))?;
+    // Linux may still see a newly installed CLI or test executable as open
+    // for writing. Retry only an OS refusal before the program has started.
+    let mut attempts = 0;
+    let mut child = loop {
+        match cmd.spawn() {
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy && attempts < 5 => {
+                thread::sleep(Duration::from_millis(10 << attempts));
+                ensure!(!stop.load(Ordering::Acquire), "Stopped");
+                attempts += 1;
+            }
+            result => break result.with_context(|| format!("Cannot launch {name}"))?,
+        }
+    };
     let stream = input.is_some();
     let writer = input.map(|data| {
         let mut pipe = child.stdin.take().unwrap();
