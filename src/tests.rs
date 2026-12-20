@@ -482,3 +482,156 @@ fn account_checks_use_portable_cli_flags() {
         assert_eq!(harness::account(p).1.join(" "), expected);
     }
 }
+
+#[test]
+fn switched_chat_preserves_middle_requirements_and_ignores_failed_attempts() -> Result<()> {
+    let (d, repo) = fixture()?;
+    let mut c = repo.create("chat", Codex)?;
+    c.notes = "keep the public API".into();
+    let log = repo.log(&c);
+    harness::append(&log, "You", "initial goal")?;
+    harness::append(&log, "OpenAI Codex", "starting")?;
+    harness::append(&log, "You", "support Hindi and 日本語")?;
+    for i in 0..40 {
+        harness::append(&log, "Claude Code", &format!("{i} {}", "x".repeat(24000)))?;
+    }
+    harness::append(&log, "You", "retry this prompt")?;
+    harness::append(&log, "Claude Code (interrupted)", "unverified claim")?;
+    harness::append(&log, "Status", "Turn interrupted")?;
+    fs::write(repo.tree(&c).join("file.rs"), "still here")?;
+    repo.commit(&c, "real work")?;
+    let head = repo.head(&c)?;
+    for provider in [Claude, Antigravity, Codex] {
+        c.provider = provider;
+        repo.write(&c)?;
+        let restored = Repo::open(&repo.root, &d.path().join("data"))?;
+        let saved = &restored.chats()?[0];
+        let prompt = harness::prompt(&restored, saved, "retry this prompt")?;
+        for marker in [
+            "initial goal",
+            "support Hindi and 日本語",
+            "keep the public API",
+            "39 xxx",
+            &head,
+            &c.branch(),
+            "retry this prompt",
+        ] {
+            assert_eq!(prompt.matches(marker).count(), 1, "{marker}");
+        }
+        assert_eq!(saved.provider, provider);
+        assert!(!prompt.contains("unverified claim"));
+        let follow_up = harness::prompt(&restored, saved, "What remains?")?;
+        assert!(follow_up.contains("You (turn interrupted)"));
+        assert!(follow_up.contains("retry this prompt"));
+        assert!(!follow_up.contains("unverified claim"));
+        assert!(prompt.len() < 104 * 1024);
+        assert_eq!(
+            fs::read_to_string(restored.tree(saved).join("file.rs"))?,
+            "still here"
+        );
+    }
+    assert!(fs::read_to_string(log)?.contains("unverified claim"));
+    Ok(())
+}
+
+#[test]
+fn truncated_journals_are_preserved_and_large_escaped_replies_survive() -> Result<()> {
+    let (dir, _) = fixture()?;
+    let log = dir.path().join("chat.jsonl");
+    harness::append(&log, "You", "goal")?;
+    let text = "\u{1}".repeat(160000);
+    harness::append(&log, "OpenAI Codex", &text)?;
+    let (recent, _) = harness::history(&log)?;
+    assert_eq!(recent.last().unwrap().text, text);
+    let damaged = br#"{"role":"You","text":"unfinished"#;
+    fs::write(&log, damaged)?;
+    assert!(harness::history(&log).is_err());
+    assert!(harness::append(&log, "You", "new").is_err());
+    assert_eq!(fs::read(log)?, damaged);
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn signed_out_json_is_not_a_connection() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let d = tempdir()?;
+    let exe = d.path().join("claude");
+    fs::write(&exe, "#!/bin/sh\necho '{\"loggedIn\":false}'\n")?;
+    fs::set_permissions(&exe, fs::Permissions::from_mode(0o700))?;
+    crate::process::TEST_BIN.with(|p| *p.borrow_mut() = Some(d.path().to_owned()));
+    assert_eq!(harness::check(Some(Claude)), harness::Account::SignIn);
+    Ok(())
+}
+
+// Requires intentional opt-in. Never expose credentials to untrusted PR code.
+#[test]
+#[ignore = "reads the checked-out GitHub repository with the official gh CLI"]
+fn live_github_read() -> Result<()> {
+    let d = tempdir()?;
+    let repo = Repo::open(&std::env::current_dir()?, d.path())?;
+    assert_eq!(harness::check(None), harness::Account::Connected);
+    let slug = repo.github.as_deref().expect("Set a github.com origin");
+    if let Ok(expected) = std::env::var("GITHUB_REPOSITORY") {
+        assert!(slug.eq_ignore_ascii_case(&expected));
+    }
+    let items = crate::github::inbox(&repo)?;
+    println!("Read {} open items from {slug}", items.len());
+    for pr in [false, true] {
+        if let Some(item) = items.iter().find(|i| i.pull_request.is_some() == pr) {
+            let detail = crate::github::detail(&repo, item.number, pr)?;
+            assert_eq!(detail.number, item.number);
+            assert!(detail.text.contains(&format!("#{} ", item.number)));
+            println!("Verified live detail for #{}", item.number);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "uses personal CLI sessions and may incur provider charges"]
+fn live_provider_handoff() -> Result<()> {
+    let (d, repo) = fixture()?;
+    let mut c = repo.create("verification", Codex)?;
+    let marker = format!("VERIFY-{}", &c.id[16..]);
+    let pin = format!("PIN-{}", &c.id[8..16]);
+    c.notes = format!("The pinned value for this chat is {pin}");
+    let mut blocked = false;
+    for p in harness::ALL {
+        let state = harness::check(Some(p));
+        println!("{} account: {state:?}", p.name());
+        blocked |= state != harness::Account::Connected;
+    }
+    anyhow::ensure!(!blocked, "Connect all three CLI accounts first");
+    for (i, p) in [Codex, Claude, Antigravity, Codex].into_iter().enumerate() {
+        c.provider = p;
+        repo.write(&c)?;
+        let restored = Repo::open(&repo.root, &d.path().join("data"))?;
+        let chat = &restored.chats()?[0];
+        assert_eq!(chat.provider, p);
+        assert_eq!(restored.checked(chat)?, repo.tree(&c));
+        let question = if i == 0 {
+            format!(
+                "Remember the verification code {marker}. Reply with exactly SAVED. Do not use tools."
+            )
+        } else {
+            "Return the original verification code and pinned value, separated by one space. No other text or tools.".into()
+        };
+        let mut output = String::new();
+        harness::turn(&restored, chat, &question, &Stop::default(), |s| {
+            output.push_str(s)
+        })?;
+        let expected = if i == 0 {
+            "SAVED".into()
+        } else {
+            format!("{marker} {pin}")
+        };
+        anyhow::ensure!(output.trim() == expected, "Wrong reply from {}", p.name());
+        println!("{} passed turn {}", p.name(), i + 1);
+        assert!(repo.status(chat)?.is_empty());
+    }
+    assert_eq!(harness::history(&repo.log(&c))?.0.len(), 8);
+    repo.finish(&mut c, None)?;
+    assert!(!repo.tree(&c).exists());
+    Ok(())
+}

@@ -7,6 +7,8 @@ on:
 
 permissions:
   contents: read
+  issues: read
+  pull-requests: read
 
 jobs:
   native:
@@ -30,7 +32,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libx11-dev libxext-dev libxinerama-dev libxcursor-dev libxft-dev libxfixes-dev libxrender-dev libfontconfig1-dev xvfb xauth xdotool
+          sudo apt-get install -y libx11-dev libxext-dev libxinerama-dev libxcursor-dev libxft-dev libxfixes-dev libxrender-dev libfontconfig1-dev xvfb xauth xdotool x11-utils
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
@@ -41,6 +43,13 @@ jobs:
       - name: Desktop interaction and idle measurements
         if: runner.os == 'Linux'
         run: xvfb-run -a -s "-screen 0 1600x1050x24" bash scripts/smoke.sh
+      - name: Live GitHub reads and foreground refresh
+        if: matrix.os == 'ubuntu-22.04' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cargo test --locked --bin zee live_github_read -- --ignored --nocapture
+          xvfb-run -a -s "-screen 0 1600x1050x24" bash scripts/github_read.sh
       - run: python scripts/package.py
       - uses: actions/upload-artifact@v6
         with:

@@ -5,6 +5,7 @@ base=$(mktemp -d)
 export ZEE_DATA="$base/state"
 root="$base/river"
 cleanup() {
+    if [[ -n "${meter:-}" ]]; then kill "$meter" 2>/dev/null || true; fi
     if [[ -n "$pid" ]]; then kill "$pid" 2>/dev/null || true; fi
     rm -rf "$base"
 }
@@ -36,15 +37,33 @@ case "$*" in
  *) echo seen > "$ZEE_FIXTURE/request";echo '{"number":7,"title":"Add a CLI flag","body":"Add a --help flag to River.","comments":0,"user":{"login":"tester"}}';;
 esac
 SH
-printf '#!/bin/sh\nexit 1\n' > "$base/bin/claude"
-cp "$base/bin/claude" "$base/bin/agy"
+cat > "$base/bin/claude" <<'C'
+#!/bin/sh
+set -eu
+if test "$1" = auth; then exit 0;fi
+grep -q 'found the entry point'
+echo '{"type":"result","is_error":false,"subtype":"success","result":"handoff received by Claude"}'
+C
+cat > "$base/bin/agy" <<'C'
+#!/bin/sh
+set -eu
+if test "$1" = login; then exit 0;fi
+cat > "$ZEE_FIXTURE/google"
+grep -q 'handoff received by Claude' "$ZEE_FIXTURE/google"
+grep -q 'found the entry point' "$ZEE_FIXTURE/google"
+echo '{"event":"result","result":{"status":"SUCCESS","response":"handoff received by Google"}}'
+C
 chmod +x "$base"/bin/*
 target/release/zee "$root" &
 pid=$!
+echo "startup" > "$base/phase"
+python3 scripts/meter_linux.py "$pid" "$base/phase" &
+meter=$!
 win=$(timeout 12 xdotool search --sync --onlyvisible --name '^Zee$' | tail -1)
 xdotool windowfocus "$win"
 click_zee() { xdotool mousemove --window "$win" "$1" "$2" click 1; sleep .35; }
 sleep .7
+echo "interactive" > "$base/phase"
 click_zee 830 615
 click_zee 70 133
 click_zee 342 650
@@ -53,6 +72,27 @@ click_zee 1160 725
 sleep .8
 grep -q 'Walk me through' "$base/received"
 grep -q 'I found the entry point' "$ZEE_DATA"/repo-*/*.jsonl
+accept_dialog() {
+    dialog_id=$(xwininfo -root -tree | awk '/\(has no name\)/ && /[0-9]+x[0-9]+[+]/ { print $1; exit }')
+    test -n "$dialog_id"
+    xdotool windowfocus "$dialog_id" key Return
+    sleep .5
+    xdotool windowfocus "$win"
+}
+handoff() {
+    click_zee 340 650
+    xdotool type --delay 8 'Please continue'
+    click_zee "$1" 720
+    accept_dialog
+    xdotool key ctrl+Return
+    sleep .8
+    grep -q "$2" "$ZEE_DATA"/repo-*/*.jsonl
+}
+handoff 459 'handoff received by Claude'
+handoff 590 'handoff received by Google'
+test "$(grep -c 'Please continue' "$ZEE_DATA"/repo-*/*.jsonl)" -eq 2
+test "$(git -C "$root" worktree list | wc -l)" -eq 2
+echo "Verified two handoffs and one shared worktree with CLI fixtures"
 click_zee 387 32
 click_zee 279 139
 click_zee 297 155
@@ -63,6 +103,10 @@ sleep .4
 grep -q modified "$ZEE_DATA"/repo-*/*/src/main.rs
 git -C "$root" diff --exit-code
 click_zee 480 35
+click_zee 306 728
+accept_dialog
+sleep .8
+test "$(git -C "$ZEE_DATA"/repo-*/*/src rev-list --count HEAD)" -eq 2
 click_zee 570 31
 sleep .5
 click_zee 282 179
@@ -75,6 +119,7 @@ xdotool windowsize "$win" 1240 800
 sleep .5
 # Switch between editor and chat repeatedly. The loaded file and widget
 # buffers should be reused and the process should stabilize after warmup.
+echo "tab-switching" > "$base/phase"
 for i in $(seq 1 40); do
     xdotool mousemove --window "$win" 386 32 click --delay 5 1 mousemove --window "$win" 279 32 click --delay 5 1
     sleep .06
@@ -83,6 +128,16 @@ done
 after=$(awk '/VmRSS:/{print $2}' "/proc/$pid/status")
 echo "Resident memory after 10 and 40 round trips in KiB: $before $after"
 test "$after" -lt "$((before + 2048))"
+echo "merge" > "$base/phase"
+click_zee 480 35
+click_zee 1135 728
+accept_dialog
+sleep .8
+grep -q modified "$root/src/main.rs"
+grep -q '"done":true' "$ZEE_DATA"/repo-*/*.chat
+test "$(git -C "$root" worktree list | wc -l)" -eq 1
+echo "Verified local Git commit, merge, archive and worktree removal"
+echo "idle" > "$base/phase"
 python3 - "$pid" <<'PY'
 import sys, time, os
 from pathlib import Path
@@ -97,3 +152,6 @@ print("\n".join(line for line in (p / 'status').read_text().splitlines() if line
 assert cpu < 5, "unexpected idle CPU"
 PY
 kill -0 "$pid"
+echo end > "$base/phase"
+wait "$meter"
+meter=""

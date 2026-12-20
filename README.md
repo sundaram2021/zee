@@ -2,12 +2,12 @@
 
 A native desktop IDE for **OpenAI Codex**, **Claude Code** and **Google Antigravity**. Pick a repository, start a chat and edit its files. Change agents at the bottom of the conversation. The branch, code, pinned notes and shared conversation stay together.
 
-This branch is a Rust rewrite. The previous Tauri, Svelte and Node application remains in [Git history](https://github.com/sundaram2021/zee/tree/156bc2e2f97a2095e472f6c290bb591a04b54a7d). Zee uses FLTK and a sleeping event loop. There is no embedded web browser, server, continuous indexer or telemetry. The provider CLIs are separate programs and can use significantly more memory while running.
+Zee is written in Rust. The previous Tauri, Svelte and Node application remains in [Git history](https://github.com/sundaram2021/zee/tree/156bc2e2f97a2095e472f6c290bb591a04b54a7d). Zee uses FLTK and a sleeping event loop. There is no embedded web browser, server, continuous indexer or telemetry. The provider CLIs are separate programs and can use significantly more memory while running.
 
 ## Start here
 
 1. Install [Git](https://git-scm.com/downloads) and at least one CLI below. Open Zee and choose a **trusted local Git repository** with a checked-out branch and an initial commit.
-2. Click **Connect** for your agent, finish its official sign-in in the terminal or browser and click **Check again**. Existing CLI logins are detected. **Install** opens the provider’s setup page. Connect GitHub if you want remote features.
+2. Click **Connect** for your agent, finish its official sign-in in the terminal or browser and click **Check again**. Existing CLI logins are detected. When reopening a saved chat, Zee checks its selected agent and relevant GitHub account first. Other agents are checked when you choose them. **Install** opens the provider’s setup page. Connect GitHub if you want remote features.
 3. Open the workspace and send a message. **New chat** also creates an empty isolated checkout so you can edit manually. Use **Code** for the editor and **Changes** for the diff, commits, push, PRs and local merge.
 
 | Account | CLI | Sign in manually if necessary |
@@ -22,7 +22,7 @@ Use current CLI releases with JSON streaming support. Zee starts Codex in epheme
 ## Work on a change
 
 - **Chat** starts a branch from local HEAD. Uncommitted changes in the source checkout stay there. Ctrl+Enter sends a turn. On macOS use Command for shortcuts. Stop cancels the current process group. Zee allows one active turn at a time to bound resource use.
-- **Switch** by choosing a different agent in the composer. Before switching an existing conversation, Zee asks about sharing context with the next provider. Each turn gets the original request, up to 96 KiB of recent message text, pinned instructions, branch, base and a Git status excerpt. Full messages stay in the local JSONL journal. Older turns can fall outside the prompt. In that case the agent receives the journal path for optional lookup, subject to its permissions. Use **Pin notes** for long-running requirements. Provider-private state, reasoning and live tool calls do not transfer.
+- **Switch** by choosing a different agent in the composer. Before switching an existing conversation, Zee asks about sharing context with the next provider. Each turn gets the original request, up to 96 KiB of recent conversation, a separate 32 KiB budget for earlier user requests, pinned instructions, branch, base, current commit and a Git status excerpt. Interrupted agent output remains in the journal and is excluded from new prompts. Identical immediate retries are deduplicated. Switching to a signed-out agent keeps your current selection and draft. Full messages stay in the local JSONL journal. Older turns can fall outside the prompt. In that case the agent receives the journal path for optional lookup, subject to its permissions. Use **Pin notes** for long-running requirements. Provider-private state, reasoning and live tool calls do not transfer.
 - **Code** opens one editable UTF-8 file up to 2 MiB, with line numbers, basic highlighting for smaller files, Find (Ctrl+F), Save (Ctrl+S) and external edit protection. The explorer lists up to 5,000 entries per directory. Symlinks are excluded.
 - **Changes** shows tracked changes since branching and lists untracked paths. Inspect new files before **Commit all**, which stages all non-ignored changes. **Open pull request** pushes the chat branch and targets its original local base branch on GitHub. **Merge locally** requires a clean base checkout and a fast-forward.
 - **GitHub** reads the 60 most recently updated open issues and PRs from a github.com origin. View descriptions and the last page of comments, create issues, post comments, apply labels or squash merge against the displayed PR head. Branch protections still apply. Refresh runs on demand, on writes and approximately every 12–16 seconds in the foreground. Unfocused checks slow down and errors back off. No webhook server is needed.
@@ -43,7 +43,7 @@ Use stable Rust, CMake 3.28 or newer and a C++ toolchain. No JavaScript toolchai
 Linux uses X11 or XWayland. A terminal emulator is needed for interactive sign-in. Launch from a terminal if your desktop session cannot find your CLI installations.
 
 ~~~sh
-git clone --branch rebuild/native-rust https://github.com/sundaram2021/zee.git
+git clone https://github.com/sundaram2021/zee.git
 cd zee
 cargo build --locked --release
 cargo run --locked --release -- /path/to/project
@@ -67,6 +67,17 @@ cargo build --release --locked
 xvfb-run -a -s "-screen 0 1600x1050x24" bash scripts/smoke.sh
 ~~~
 
-The Linux interaction test needs Xvfb, xauth, xdotool and Python 3. It uses disposable projects and controlled provider and GitHub commands. It exercises chat and editor tab switching, checks for excessive memory growth and prints process-only memory and CPU samples. The macOS and Windows jobs launch the release binary with a disposable project and check that it stays alive. These checks do not certify paid account access or live GitHub permissions. See the [Actions runs](https://github.com/sundaram2021/zee/actions) for native build status.
+The Linux interaction test needs Xvfb, xauth, xdotool, xwininfo and Python 3. It uses disposable projects and controlled provider and GitHub commands. It exercises two agent handoffs with unsent drafts, edits, commits, 40 tab round trips, a real local fast-forward and worktree removal. The Linux sampler reports Zee and its process tree separately. CPU is measured against one core, with child CPU accounted for when each process exits. The 20 ms samples can miss short-lived processes, and summed resident memory can count shared pages twice.
+
+Two live tests require explicit opt-in. Run them from the repository root.
+
+~~~sh
+cargo test --locked --bin zee live_github_read -- --ignored --nocapture
+cargo test --locked --bin zee live_provider_handoff -- --ignored --nocapture
+~~~
+
+The GitHub test uses the signed-in gh CLI and reads the current repository. The main branch workflow also tests real foreground refresh against the public GitHub CLI inbox using a read-only job token. Ordinary tests never publish issues, comments or PRs. The provider test requires all three CLI accounts, sends four short prompts in a disposable project and can incur charges. It verifies a unique value and pinned note after reloading a chat across Codex, Claude, Antigravity and Codex again. Account checks alone cannot confirm that an account can complete a turn.
+
+The macOS and Windows jobs launch the release binary with a disposable project and check that it stays alive. These checks do not certify paid account access or live GitHub permissions. See the [Actions runs](https://github.com/sundaram2021/zee/actions) for native build status.
 
 MIT licensed.

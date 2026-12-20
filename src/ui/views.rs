@@ -176,7 +176,7 @@ fn setup(u: &Ui, w: i32, h: i32) {
         let py = y + 203 + j as i32 * 49;
         let state = u.accounts[i];
         let (text, col) = match state {
-            Account::Checking => ("Checking", SUB),
+            Account::Checking | Account::Unchecked => ("Checking", SUB),
             Account::Missing => ("Install", FG),
             Account::Connected => ("Connected", MINT),
             Account::SignIn => ("Connect", PEACH),
@@ -219,7 +219,9 @@ fn setup(u: &Ui, w: i32, h: i32) {
                     Account::Connected => {
                         if let Some(p) = p {
                             u.switch(p)?;
-                            u.notice = format!("{} selected", p.name());
+                            if u.provider == p {
+                                u.notice = format!("{} selected", p.name());
+                            }
                         }
                     }
                     _ => {}

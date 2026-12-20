@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# Real read-only CLI round trips on an isolated 1600x1050 X display.
+# Use a busy public inbox so the detail view works even if Zee has no issues.
+set -euo pipefail
+base=$(mktemp -d)
+export ZEE_DATA="$base/state"
+export ZEE_READ_DIR="$base"
+export ZEE_GH
+ZEE_GH=$(command -v gh)
+cleanup() {
+    if [[ -n "$meter" ]]; then kill "$meter" 2>/dev/null || true; fi
+    if [[ -n "$pid" ]]; then kill "$pid" 2>/dev/null || true; fi
+    rm -rf "$base"
+}
+pid=""
+meter=""
+trap cleanup EXIT
+mkdir -p "$base/bin"
+git init -q -b main "$base/project"
+git -C "$base/project" -c user.name=Zee -c user.email=zee@example.invalid commit --allow-empty -qm init
+git -C "$base/project" remote add origin https://github.com/cli/cli.git
+# Restrict this run to authenticated reads. Record only operation names,
+# never headers, response contents or account information.
+cat > "$base/bin/gh" <<'SH'
+#!/bin/sh
+set -eu
+if [ "$1" = auth ] && [ "$2" = status ]; then exec "$ZEE_GH" "$@"; fi
+test "$1" = api && test "$5" = GET || exit 2
+case "$6" in
+  repos/cli/cli/issues\?*) kind=inbox;;
+  repos/cli/cli/issues/*/comments\?*) kind=comments;;
+  repos/cli/cli/issues/*|repos/cli/cli/pulls/*) kind=detail;;
+  *) exit 3;;
+esac
+"$ZEE_GH" "$@"
+echo "$kind" >> "$ZEE_READ_DIR/events"
+SH
+for cli in claude codex agy; do printf '#!/bin/sh\nexit 1\n' > "$base/bin/$cli"; done
+chmod +x "$base"/bin/*
+export PATH="$base/bin:$PATH"
+touch "$base/events"
+await_event() {
+    for _ in $(seq 1 180); do
+        if [[ $(grep -c "^$1$" "$base/events" || true) -ge $2 ]]; then return; fi
+        sleep .25
+    done
+    echo "Missing GitHub $1 event" >&2
+    cat "$base/events"
+    exit 1
+}
+target/release/zee "$base/project" &
+pid=$!
+echo launch > "$base/phase"
+python3 scripts/meter_linux.py "$pid" "$base/phase" &
+meter=$!
+win=$(timeout 20 xdotool search --sync --onlyvisible --name '^Zee$' | tail -1)
+xdotool windowfocus "$win"
+click_zee() { xdotool mousemove --window "$win" "$1" "$2" click 1; sleep .6; }
+sleep 1
+echo "github-open" > "$base/phase"
+click_zee 830 615
+await_event inbox 1
+click_zee 570 31
+await_event inbox 2
+sleep .6
+click_zee 282 179
+await_event detail 1
+echo "github-watch" > "$base/phase"
+started=$SECONDS
+await_event detail 2
+echo "Authenticated inbox and detail fetched again after $((SECONDS - started)) seconds"
+sort "$base/events" | uniq -c
+echo end > "$base/phase"
+wait "$meter"
+meter=""

@@ -85,7 +85,9 @@ pub fn detail(repo: &Repo, id: u64, pr: bool) -> Result<Detail> {
             s(&issue["base"]["ref"]),
             s(&issue["state"])
         ));
-        Some(s(&issue["head"]["sha"]))
+        (issue["state"] == "open" && issue["draft"] != true)
+            .then(|| s(&issue["head"]["sha"]))
+            .filter(|sha| !sha.is_empty())
     } else {
         None
     };

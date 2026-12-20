@@ -66,6 +66,8 @@ struct Ui {
     detail: Option<Detail>,
     request: Option<(u64, bool)>,
     sync: bool,
+    refresh_pending: bool,
+    probing: bool,
     epoch: u64,
     last: Option<Instant>,
     sync_error: String,
@@ -155,7 +157,7 @@ pub fn run() -> Result<()> {
         repo: None,
         chats: vec![],
         selected: None,
-        accounts: [Account::Checking; 4],
+        accounts: [Account::Unchecked; 4],
         provider: Provider::Codex,
         page: Page::Setup,
         panels: vec![],
@@ -176,6 +178,8 @@ pub fn run() -> Result<()> {
         detail: None,
         request: None,
         sync: false,
+        refresh_pending: false,
+        probing: false,
         epoch: 0,
         last: None,
         sync_error: String::new(),
@@ -251,33 +255,77 @@ impl Ui {
         Ok((!self.editor.dirty() && self.draft.length() == 0)
             || confirm("Discard unsaved changes and the unsent prompt?", "Discard"))
     }
+    // Run one CLI at a time. Returning to an existing chat should never
+    // launch the other two runtimes just to populate the accounts screen.
     fn probe(&mut self) {
-        self.accounts = [Account::Checking; 4];
-        self.redraw = true;
-        thread::spawn(|| {
-            for (i, p) in [None, Some(ALL[0]), Some(ALL[1]), Some(ALL[2])]
-                .into_iter()
-                .enumerate()
-            {
-                let state = harness::check(p);
-                post(move |u| {
-                    u.accounts[i] = state;
-                    if state == Account::Connected
-                        && i > 0
-                        && u.selected.is_none()
-                        && u.accounts[u.provider as usize + 1] != Account::Connected
-                    {
-                        u.provider = ALL[i - 1];
-                    }
-                    if u.page == Page::Setup {
-                        u.redraw = true;
-                    }
-                    if i == 0 {
-                        u.poll(true);
-                    }
-                    Ok(())
-                })
+        if self.page == Page::Setup || self.selected.is_none() {
+            self.accounts = [Account::Checking; 4];
+        } else {
+            self.accounts[self.provider as usize + 1] = Account::Checking;
+            if self.repo.as_ref().is_some_and(|r| r.github.is_some()) {
+                self.accounts[0] = Account::Checking;
             }
+        }
+        self.redraw = true;
+        self.next_probe();
+    }
+    fn next_probe(&mut self) {
+        if self.probing {
+            return;
+        }
+        let active = self.provider as usize + 1;
+        let Some(i) = [active, 0, 1, 2, 3]
+            .into_iter()
+            .find(|&i| self.accounts[i] == Account::Checking)
+        else {
+            return;
+        };
+        self.probing = true;
+        let provider = i.checked_sub(1).map(|k| ALL[k]);
+        thread::spawn(move || {
+            let state = harness::check(provider);
+            post(move |u| {
+                u.probing = false;
+                u.accounts[i] = state;
+                if let Some(p) = provider
+                    && state == Account::Connected
+                    && u.selected.is_none()
+                    && u.draft.length() == 0
+                    && !u.busy
+                    && u.accounts[u.provider as usize + 1] != Account::Connected
+                {
+                    u.provider = p;
+                    u.redraw = true;
+                }
+                if u.page == Page::Setup || (i == 0 && u.page == Page::GitHub) {
+                    u.redraw = true;
+                }
+                if i == 0 {
+                    u.poll(true);
+                }
+                u.next_probe();
+                Ok(())
+            });
+        });
+    }
+    fn check_on_demand(
+        &mut self,
+        p: Provider,
+        resume: impl FnOnce(&mut Ui) -> Result<()> + Send + Sync + 'static,
+    ) {
+        self.busy = true;
+        self.notice = format!("Checking {}", p.name());
+        self.redraw = true;
+        let slot = p as usize + 1;
+        thread::spawn(move || {
+            let state = harness::check(Some(p));
+            post(move |u| {
+                u.busy = false;
+                u.accounts[slot] = state;
+                u.notice.clear();
+                u.redraw = true;
+                resume(u)
+            });
         });
     }
     fn open(&mut self, path: &Path) -> Result<()> {
@@ -285,6 +333,7 @@ impl Ui {
         let chats = repo.chats()?;
         self.epoch += 1;
         self.sync = false;
+        self.refresh_pending = false;
         self.items.clear();
         self.request = None;
         self.detail = None;
@@ -313,10 +362,16 @@ impl Ui {
         self.editor.reset();
         self.diff.clear();
         self.draft.set_text("");
+        self.reload_transcript()?;
+        self.page = Page::Chat;
+        self.redraw = true;
+        Ok(())
+    }
+    fn reload_transcript(&mut self) -> Result<()> {
         self.viewer = None;
         self.transcript.set_text("");
         self.transcript_style.set_text("");
-        if let Some(index) = i {
+        if let Some(index) = self.selected {
             let c = &self.chats[index];
             self.provider = c.provider;
             let (messages, trimmed) = harness::history(&self.repo()?.log(c))?;
@@ -330,8 +385,6 @@ impl Ui {
                 self.line(&msg.role, &msg.text);
             }
         }
-        self.page = Page::Chat;
-        self.redraw = true;
         Ok(())
     }
     fn line(&mut self, role: &str, text: &str) {
@@ -386,13 +439,34 @@ impl Ui {
         });
         Ok(())
     }
+    fn require_account(&self, p: Provider) -> Result<()> {
+        match self.accounts[p as usize + 1] {
+            Account::Connected => Ok(()),
+            Account::Unchecked | Account::Checking => {
+                anyhow::bail!("Checking {}. Try again in a moment.", p.name())
+            }
+            Account::SignIn => anyhow::bail!(
+                "Connect {} in Project & accounts, then click Check again. Your chat and draft are unchanged.",
+                p.name()
+            ),
+            Account::Missing => anyhow::bail!(
+                "Install {} in Project & accounts, then click Check again. Your chat and draft are unchanged.",
+                p.name()
+            ),
+        }
+    }
     fn switch(&mut self, p: Provider) -> Result<()> {
         self.idle()?;
+        if self.accounts[p as usize + 1] == Account::Unchecked {
+            self.check_on_demand(p, move |u| u.switch(p));
+            return Ok(());
+        }
+        self.require_account(p)?;
         if p == self.provider {
             return Ok(());
         }
         if let Some(i) = self.selected {
-            if self.transcript.length() > 0
+            if (self.transcript.length() > 0 || !self.chats[i].notes.is_empty())
                 && !confirm(
                     &format!(
                         "Send shared chat history and pinned notes to {} with your next message?",
@@ -423,6 +497,11 @@ impl Ui {
             !input.trim().is_empty() && input.len() <= 32768,
             "Enter a message up to 32 KiB"
         );
+        if self.accounts[self.provider as usize + 1] == Account::Unchecked {
+            self.check_on_demand(self.provider, Ui::send);
+            return Ok(());
+        }
+        self.require_account(self.provider)?;
         let repo = self.repo()?;
         if self.selected.is_none() {
             return self.prepare_chat(Some(input));
@@ -441,7 +520,7 @@ impl Ui {
             self.chats[self.selected.unwrap()] = c.clone();
         }
         if self.transcript.length() > 512 * 1024 {
-            self.select(self.selected)?;
+            self.reload_transcript()?;
         }
         self.draft.set_text("");
         self.line("You", &input);
@@ -573,8 +652,12 @@ impl Ui {
     }
     fn poll(&mut self, force: bool) {
         let Ok(repo) = self.repo() else { return };
-        if self.sync
-            || self.accounts[0] != Account::Connected
+        if self.sync {
+            // Coalesce writes and explicit refreshes that race an older read.
+            self.refresh_pending |= force;
+            return;
+        }
+        if self.accounts[0] != Account::Connected
             || repo.github.is_none()
             || self.page == Page::Setup
         {
@@ -635,6 +718,7 @@ impl Ui {
                 let mut changed = false;
                 match inbox {
                     Err(e) => {
+                        u.detail = None;
                         u.failures += 1;
                         u.sync_error = format!("{e:#}");
                     }
@@ -651,7 +735,10 @@ impl Ui {
                                     changed |= u.detail.as_ref() != Some(&d);
                                     u.detail = Some(d);
                                 }
-                                Err(e) => u.sync_error = format!("{e:#}"),
+                                Err(e) => {
+                                    u.detail = None;
+                                    u.sync_error = format!("{e:#}");
+                                }
                             }
                         }
                     }
@@ -675,7 +762,9 @@ impl Ui {
                         u.redraw = true;
                     }
                 }
-                if u.page == Page::GitHub && u.request != detail {
+                if std::mem::take(&mut u.refresh_pending)
+                    || (u.page == Page::GitHub && u.request != detail)
+                {
                     u.poll(true);
                 }
                 Ok(())
