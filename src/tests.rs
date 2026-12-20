@@ -1,0 +1,391 @@
+use super::{
+    harness::{self, Provider::*},
+    process::call,
+    workspace::*,
+};
+use crate::process::Stop;
+use anyhow::Result;
+use std::{fs, path::Path, thread};
+use tempfile::{TempDir, tempdir};
+
+fn fixture() -> Result<(TempDir, Repo)> {
+    let d = tempdir()?;
+    let project = d.path().join("source tree");
+    fs::create_dir(&project)?;
+    let git = |args: &[&str]| call(&project, "git", args);
+    git(&["init", "-b", "main"])?;
+    git(&["config", "user.name", "Zee test"])?;
+    git(&["config", "user.email", "test@example.invalid"])?;
+    git(&["config", "commit.gpgsign", "false"])?;
+    git(&["config", "core.autocrlf", "false"])?;
+    fs::write(project.join("file.rs"), "initial\n")?;
+    fs::write(project.join(".gitignore"), "cache/\n")?;
+    git(&["add", "."])?;
+    git(&["commit", "-m", "initial"])?;
+    let repo = Repo::open(&project, &d.path().join("data"))?;
+    Ok((d, repo))
+}
+
+#[test]
+fn isolated_roots_and_restart() -> Result<()> {
+    let (d, r) = fixture()?;
+    let mut a = r.create("first", Codex)?;
+    let b = r.create("second", Antigravity)?;
+    assert_ne!(r.tree(&a), r.tree(&b));
+    fs::write(r.tree(&a).join("file.rs"), "private")?;
+    assert_eq!(fs::read_to_string(r.tree(&b).join("file.rs"))?, "initial\n");
+    assert_eq!(fs::read_to_string(r.root.join("file.rs"))?, "initial\n");
+    a.provider = Claude;
+    r.write(&a)?;
+    let restored = Repo::open(&r.root, &d.path().join("data"))?.chats()?;
+    assert_eq!(restored.len(), 2);
+    assert_eq!(restored[1].provider, Claude);
+    assert!(r.finish(&mut a, None).is_err());
+    assert_eq!(fs::read_to_string(r.tree(&a).join("file.rs"))?, "private");
+    Ok(())
+}
+
+#[test]
+fn refuses_ignored_untracked_and_staged_data() -> Result<()> {
+    let (_d, r) = fixture()?;
+    let mut a = r.create("first", Codex)?;
+    let path = r.tree(&a);
+    fs::create_dir(path.join("cache"))?;
+    fs::write(path.join("cache/private"), "keep")?;
+    assert!(r.finish(&mut a, None).is_err());
+    assert!(path.join("cache/private").exists());
+    fs::remove_file(path.join("cache/private"))?;
+    fs::write(path.join("new file"), "keep")?;
+    assert!(r.finish(&mut a, None).is_err());
+    call(&path, "git", &["add", "."])?;
+    assert!(r.finish(&mut a, None).is_err());
+    assert!(path.join("new file").exists());
+    Ok(())
+}
+
+#[test]
+fn clean_merged_sha_required_for_automatic_cleanup() -> Result<()> {
+    let (_d, r) = fixture()?;
+    let mut c = r.create("chat", Claude)?;
+    fs::write(r.tree(&c).join("file.rs"), "pending")?;
+    r.commit(&c, "add")?;
+    let old = c.start.clone();
+    assert!(r.finish(&mut c, Some(&old)).is_err());
+    let head = r.head(&c)?;
+    r.finish(&mut c, Some(&head))?;
+    assert!(r.chats()?[0].done);
+    assert!(!r.tree(&c).exists());
+    assert_eq!(call(&r.root, "git", &["rev-parse", &c.branch()])?, head);
+    assert!(r.checked(&c).is_err());
+    Ok(())
+}
+
+#[test]
+fn local_merge_fast_forward_and_refuse_divergence() -> Result<()> {
+    let (_d, r) = fixture()?;
+    let mut a = r.create("one", Claude)?;
+    let b = r.create("two", Claude)?;
+    for c in [&a, &b] {
+        fs::write(r.tree(c).join("file.rs"), &c.title)?;
+        r.commit(c, &c.title)?;
+    }
+    fs::write(r.root.join("extra"), "keep")?;
+    assert!(r.merge_local(&a).is_err());
+    fs::remove_file(r.root.join("extra"))?;
+    r.merge_local(&a)?;
+    r.finish(&mut a, None)?;
+    assert!(r.merge_local(&b).is_err());
+    assert_eq!(fs::read_to_string(r.root.join("file.rs"))?, "one");
+    assert!(r.tree(&b).exists());
+    Ok(())
+}
+
+#[test]
+fn changed_branch_and_forged_ids_fail_closed() -> Result<()> {
+    let (_d, r) = fixture()?;
+    let mut a = r.create("a", Codex)?;
+    call(&r.tree(&a), "git", &["switch", "-c", "different"])?;
+    assert!(r.finish(&mut a, None).is_err());
+    a.id = "../../source tree".into();
+    assert!(r.write(&a).is_err());
+    assert!(r.checked(&a).is_err());
+    assert!(r.root.join("file.rs").exists());
+    Ok(())
+}
+
+#[test]
+fn no_fallback_when_missing_or_empty() -> Result<()> {
+    let d = tempdir()?;
+    let home = d.path().join("data");
+    assert!(Repo::open(d.path(), &home).is_err());
+    call(d.path(), "git", &["init"])?;
+    assert!(Repo::open(d.path(), &home).is_err());
+    let (_d, r) = fixture()?;
+    let c = r.create("chat", Claude)?;
+    fs::rename(r.tree(&c), r.data.join("moved"))?;
+    assert!(r.commit(&c, "no").is_err());
+    assert!(harness::turn(&r, &c, "hello", &Stop::default(), |_| {}).is_err());
+    Ok(())
+}
+
+#[test]
+fn editor_blocks_traversal_binary_stale_and_existing_files() -> Result<()> {
+    let d = tempdir()?;
+    let root = d.path();
+    for path in [
+        "../file",
+        "/file",
+        ".git/config",
+        ".GIT/HEAD",
+        "x:stream",
+        "",
+    ] {
+        assert!(safe_path(root, Path::new(path)).is_err());
+    }
+    let p = Path::new("新.rs");
+    write_file(root, p, None, "🦀")?;
+    assert!(write_file(root, p, None, "overwrite").is_err());
+    assert!(write_file(root, p, Some("stale"), "overwrite").is_err());
+    assert_eq!(read_file(root, p)?, "🦀");
+    write_file(root, p, Some("🦀"), "ok")?;
+    fs::write(root.join(p), b"x\0y")?;
+    assert!(read_file(root, p).is_err());
+    fs::write(root.join(p), vec![0; 2 * 1024 * 1024 + 1])?;
+    assert!(read_file(root, p).is_err());
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn refuses_symlinks_and_keeps_executable_mode() -> Result<()> {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let d = tempdir()?;
+    let root = d.path();
+    let p = Path::new("script");
+    fs::write(root.join(p), "test")?;
+    fs::set_permissions(root.join(p), fs::Permissions::from_mode(0o755))?;
+    write_file(root, p, Some("test"), "updated")?;
+    assert_eq!(root.join(p).metadata()?.permissions().mode() & 0o777, 0o755);
+    symlink(root, root.join("link"))?;
+    assert!(read_file(root, Path::new("link/script")).is_err());
+    Ok(())
+}
+
+#[test]
+fn strict_origin_parsing() {
+    for url in [
+        "git@github.com:a/b.git",
+        "https://github.com/a/b/",
+        "ssh://git@github.com/a/b.git",
+    ] {
+        assert_eq!(github_repo(url).as_deref(), Some("a/b"));
+    }
+    for bad in [
+        "https://github.com/x/y/issues",
+        "https://example.com/a/b",
+        "https://github.com/x/..",
+        "git@github.com:/x",
+        "https://github.com/a/$b",
+    ] {
+        assert_eq!(github_repo(bad), None);
+    }
+}
+
+#[test]
+fn large_history_keeps_goal_notes_recent_and_full_local_copy() -> Result<()> {
+    let (_d, r) = fixture()?;
+    let mut c = r.create("chat", Codex)?;
+    c.notes = "never skip tests".into();
+    let log = r.log(&c);
+    harness::append(&log, "You", "initial goal")?;
+    for _ in 0..60 {
+        harness::append(&log, "Claude Code", &"🦀".repeat(5000))?;
+    }
+    harness::append(&log, "You", "latest intent")?;
+    let text = harness::prompt(&r, &c, "keep going")?;
+    for marker in [
+        "initial goal",
+        "never skip tests",
+        "latest intent",
+        "keep going",
+        "\"earlier_turns_omitted\":true",
+    ] {
+        assert!(text.contains(marker));
+    }
+    assert!(text.len() < 104 * 1024);
+    assert!(fs::metadata(log)?.len() > 1_000_000);
+    Ok(())
+}
+
+#[test]
+fn concurrent_creation_and_bulk_cleanup() -> Result<()> {
+    let (_d, r) = fixture()?;
+    let all: Vec<_> = (0..8)
+        .map(|i| {
+            let repo = r.clone();
+            thread::spawn(move || repo.create(&format!("chat {i}"), Codex))
+        })
+        .collect();
+    let mut chats = Vec::new();
+    for t in all {
+        chats.push(t.join().unwrap()?);
+    }
+    assert_eq!(r.chats()?.len(), 8);
+    for c in &mut chats {
+        r.finish(c, None)?;
+    }
+    assert_eq!(
+        call(&r.root, "git", &["worktree", "list", "--porcelain"])?
+            .lines()
+            .filter(|l| l.starts_with("worktree "))
+            .count(),
+        1
+    );
+    Ok(())
+}
+
+#[cfg(unix)]
+mod cli {
+    use super::*;
+    use crate::{
+        github::{self, Action},
+        process,
+    };
+    use std::{
+        os::unix::fs::PermissionsExt,
+        sync::atomic::Ordering,
+        time::{Duration, Instant},
+    };
+    fn stub(bin: &Path, exe: &str, script: &str) -> Result<()> {
+        let path = bin.join(exe);
+        fs::write(&path, format!("#!/bin/sh\nset -eu\n{script}\n"))?;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+        process::TEST_BIN.with(|p| *p.borrow_mut() = Some(bin.to_owned()));
+        Ok(())
+    }
+    #[test]
+    fn real_pipes_across_all_providers() -> Result<()> {
+        let (d, r) = fixture()?;
+        let mut c = r.create("chat", Codex)?;
+        stub(
+            d.path(),
+            "codex",
+            r#"
+test "$*" = 'exec --json --sandbox workspace-write -'
+grep -q 'first task'
+echo edited > file.rs
+echo '{"type":"item.completed","item":{"type":"agent_message","text":"Codex reply"}}'
+echo '{"type":"turn.completed"}'"#,
+        )?;
+        stub(
+            d.path(),
+            "claude",
+            r#"
+test "$*" = '-p --output-format stream-json --verbose --permission-mode acceptEdits'
+test "$(cat file.rs)" = edited
+grep -q 'Codex reply'
+echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Claude reply"}]}}'
+echo '{"type":"result","subtype":"success","result":"Claude reply"}'"#,
+        )?;
+        stub(
+            d.path(),
+            "agy",
+            r#"
+test "$*" = '--input-format stream-json --output-format stream-json'
+read -r msg
+echo "$msg" | grep -q 'Claude reply'
+echo "$msg" | grep -q 'Codex reply'
+echo '{"event":"step_update","step_update":{"step_type":"agent_response","text_delta":"final"}}'
+echo '{"event":"result","result":{"status":"SUCCESS","response":"final"}}'"#,
+        )?;
+        for (p, input, expected) in [
+            (Codex, "first task", "Codex reply"),
+            (Claude, "second", "Claude reply"),
+            (Antigravity, "third", "final"),
+        ] {
+            c.provider = p;
+            let mut output = String::new();
+            harness::turn(&r, &c, input, &Stop::default(), |s| output.push_str(s))?;
+            assert_eq!(output.trim(), expected);
+        }
+        assert_eq!(harness::history(&r.log(&c))?.0.len(), 6);
+        assert_eq!(fs::read_to_string(r.root.join("file.rs"))?, "initial\n");
+        Ok(())
+    }
+    #[test]
+    fn errors_and_incomplete_streams_never_report_success() -> Result<()> {
+        let (d, r) = fixture()?;
+        let c = r.create("chat", Codex)?;
+        for body in [
+            "cat >/dev/null;exit 1",
+            "cat >/dev/null;echo 'not json'",
+            "cat >/dev/null;echo '{\"type\":\"turn.completed\"}'",
+            "cat >/dev/null;echo '{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"partial\"}}'",
+        ] {
+            stub(d.path(), "codex", body)?;
+            assert!(harness::turn(&r, &c, "do it", &Stop::default(), |_| {}).is_err());
+        }
+        assert!(r.checked(&c).is_ok());
+        Ok(())
+    }
+    #[test]
+    fn timeout_and_cancel_process_group() -> Result<()> {
+        let d = tempdir()?;
+        stub(d.path(), "idle", "sleep 20 & wait")?;
+        let start = Instant::now();
+        let stop = Stop::default();
+        let signal = stop.clone();
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(120));
+            signal.store(true, Ordering::Release);
+        });
+        assert!(
+            process::run(d.path(), "idle", &[], None, &stop, 15, |_| Ok(()))
+                .unwrap_err()
+                .to_string()
+                .contains("Stopped")
+        );
+        assert!(
+            process::run(d.path(), "idle", &[], None, &Stop::default(), 1, |_| Ok(()))
+                .unwrap_err()
+                .to_string()
+                .contains("timed out")
+        );
+        assert!(start.elapsed() < Duration::from_secs(5));
+        Ok(())
+    }
+    #[test]
+    fn github_routes_bodies_and_stale_merge() -> Result<()> {
+        let (d, mut r) = fixture()?;
+        r.github = Some("org/project".into());
+        stub(
+            d.path(),
+            "gh",
+            r##"
+test "$1" = api
+test "$3" = github.com
+case "$6" in
+    *issues\?*) echo '[{"number":1,"title":"Issue","labels":[],"comments":1}]';;
+    */issues/1) echo '{"title":"Issue","user":{"login":"tester"},"comments":1}';;
+    */issues/1/comments\?*) echo '[{"body":"test123","user":{"login":"tester"}}]';;
+    */issues/1/comments) grep -q '"body":"posted"' && echo '{}';;
+    */issues/1/labels) grep -q '"labels":\["bug"\]' && echo '[]';;
+    */issues) grep -q '"title":"a"' && echo '{"html_url":"created"}';;
+    */pulls/2/merge) test "$5" = PUT; grep -q '"sha":"abcdef"' && echo '{"merged":true}';;
+    *) exit 5;;
+esac
+"##,
+        )?;
+        assert_eq!(github::inbox(&r)?[0].number, 1);
+        assert!(github::detail(&r, 1, false)?.text.contains("test123"));
+        assert_eq!(
+            github::submit(&r, Action::Issue("a".into(), "b".into()))?,
+            "created"
+        );
+        github::submit(&r, Action::Comment(1, "posted".into()))?;
+        github::submit(&r, Action::Label(1, "bug".into()))?;
+        github::submit(&r, Action::Merge(2, "abcdef".into()))?;
+        assert!(github::submit(&r, Action::Merge(2, "stale".into())).is_err());
+        Ok(())
+    }
+}

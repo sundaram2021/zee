@@ -1,0 +1,65 @@
+"""Package the local release binary on a native runner."""
+import hashlib
+from pathlib import Path
+import platform
+import plistlib
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import zipfile
+
+out = Path("dist")
+out.mkdir(exist_ok=True)
+machine = platform.machine().lower()
+cpu = {"amd64": "x86_64", "arm64": "aarch64"}.get(machine, machine)
+name = f"zee-{platform.system().lower()}-{cpu}"
+binary = Path("target/release/zee")
+version = next(line.split('"')[1] for line in Path("Cargo.toml").read_text().splitlines() if line.startswith("version ="))
+with tempfile.TemporaryDirectory() as root:
+    root = Path(root)
+    if sys.platform == "win32":
+        with zipfile.ZipFile(out / f"{name}.zip", "w", zipfile.ZIP_DEFLATED) as z:
+            z.write(binary.with_suffix(".exe"), "Zee.exe")
+            z.write("LICENSE")
+            z.write("README.md")
+    elif sys.platform == "darwin":
+        app = root / "Zee.app"
+        contents = app / "Contents"
+        (contents / "MacOS").mkdir(parents=True)
+        (contents / "Resources").mkdir()
+        shutil.copy2(binary, contents / "MacOS/Zee")
+        shutil.copy2("assets/icon.icns", contents / "Resources/Zee.icns")
+        shutil.copy2("LICENSE", contents / "Resources/LICENSE")
+        (contents / "Info.plist").write_bytes(plistlib.dumps(dict(
+            CFBundleExecutable="Zee", CFBundleIconFile="Zee.icns", CFBundleIdentifier="xyz.skspace.zee",
+            CFBundleName="Zee", CFBundlePackageType="APPL", CFBundleShortVersionString=version,
+            CFBundleVersion=version, NSHighResolutionCapable=True)))
+        subprocess.run(["codesign", "--force", "--sign", "-", str(app)], check=True)
+        subprocess.run(["ditto", "-c", "-k", "--keepParent", str(app), str(out / f"{name}.zip")], check=True)
+    elif sys.platform.startswith("linux"):
+        with tarfile.open(out / f"{name}.tar.gz", "w:gz") as archive:
+            archive.add(binary, arcname="zee")
+            for path in ["LICENSE", "README.md", "zee.svg"]:
+                archive.add(path)
+        arch = {"x86_64": "amd64", "aarch64": "arm64"}[cpu]
+        package = root / "pkg"
+        for src, dest in [(binary,"usr/bin/zee"),("LICENSE","usr/share/doc/zee/copyright"),
+                          ("zee.svg","usr/share/icons/hicolor/scalable/apps/zee.svg")]:
+            target = package / dest
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, target)
+        (package / "usr/share/applications").mkdir()
+        (package / "usr/share/applications/zee.desktop").write_text(
+            "[Desktop Entry]\nType=Application\nName=Zee\nExec=zee %f\nIcon=zee\nTerminal=false\nCategories=Development;IDE;\n")
+        (package / "DEBIAN").mkdir()
+        (package / "DEBIAN/control").write_text(
+            f"Package: zee\nVersion: {version}\nArchitecture: {arch}\nMaintainer: Zee contributors <sundaram2021@users.noreply.github.com>\n"
+            "Depends: git, libx11-6, libxext6, libxinerama1, libxrender1, libxcursor1, libxfixes3, libxft2, libfontconfig1, libstdc++6\n"
+            "Recommends: gh, xdg-utils, x-terminal-emulator\nDescription: Native worktree IDE for Codex, Claude Code and Antigravity\n")
+        subprocess.run(["dpkg-deb","--root-owner-group","--build",str(package),str(out / f"zee_{version}_{arch}.deb")],check=True)
+    else:
+        raise SystemExit(f"Unsupported target {sys.platform}")
+files = sorted(p for p in out.iterdir() if p.is_file() and p.suffix != ".sha256")
+(out / f"{name}.sha256").write_text("".join(f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n" for p in files))

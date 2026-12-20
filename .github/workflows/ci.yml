@@ -1,41 +1,46 @@
-name: Windows validation
-
+name: Native desktop
 on:
-  pull_request:
   push:
-    branches: [main, master]
+    branches: [main, rebuild/native-rust]
+  pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
-  windows:
-    runs-on: windows-latest
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04-arm, windows-2025, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 35
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+      - uses: actions/checkout@v5
         with:
-          version: 11.9.0
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: pnpm
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
         with:
-          components: rustfmt
-      - uses: Swatinem/rust-cache@v2
+          components: rustfmt, clippy
+      - uses: actions/setup-python@v6
         with:
-          workspaces: apps/desktop/src-tauri
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm typecheck
-      - run: pnpm test
-      - run: pnpm --filter @zee/web exec playwright install chromium
-      - run: pnpm test:e2e
-      - run: pnpm --filter @zee/desktop test:bundle
-      - run: cargo fmt --manifest-path apps/desktop/src-tauri/Cargo.toml --check
-      - run: pnpm --filter @zee/desktop build
-      - uses: actions/upload-artifact@v4
+          python-version: "3.12"
+      - name: Linux desktop dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libx11-dev libxext-dev libxinerama-dev libxcursor-dev libxft-dev libxfixes-dev libxrender-dev libfontconfig1-dev xvfb xauth xdotool
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - run: cargo build --release --locked
+      - name: Desktop interaction and idle measurements
+        if: runner.os == 'Linux'
+        run: xvfb-run -a -s "-screen 0 1600x1050x24" bash scripts/smoke.sh
+      - run: python scripts/package.py
+      - uses: actions/upload-artifact@v6
         with:
-          name: zee-windows-installers
-          path: |
-            apps/desktop/src-tauri/target/release/bundle/msi/*.msi
-            apps/desktop/src-tauri/target/release/bundle/nsis/*-setup.exe
+          name: zee-${{ matrix.os }}
+          path: dist/*
+          if-no-files-found: error

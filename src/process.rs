@@ -1,0 +1,226 @@
+//! Subprocesses have a lifetime, a bounded output budget and no implicit shell.
+use anyhow::{Context, Result, bail, ensure};
+use std::{
+    io::{Read, Write},
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
+    thread,
+    time::{Duration, Instant},
+};
+
+pub type Stop = Arc<AtomicBool>;
+
+pub fn executable(name: &str) -> Result<PathBuf> {
+    #[cfg(test)]
+    if let Some(path) = TEST_BIN.with(|p| p.borrow().as_ref().map(|b| b.join(name)))
+        && path.is_file()
+    {
+        return Ok(path);
+    }
+    let mut paths: Vec<_> = std::env::var_os("PATH")
+        .iter()
+        .flat_map(std::env::split_paths)
+        .filter(|p| p.is_absolute())
+        .collect();
+    if let Some(home) = dirs::home_dir() {
+        for dir in [
+            ".local/bin",
+            ".cargo/bin",
+            ".antigravity/bin",
+            ".npm-global/bin",
+            "AppData/Roaming/npm",
+        ] {
+            paths.push(home.join(dir));
+        }
+    }
+    #[cfg(unix)]
+    paths.extend(["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"].map(PathBuf::from));
+    let path = which::which_in(
+        name,
+        Some(std::env::join_paths(paths)?),
+        std::env::temp_dir(),
+    )
+    .with_context(|| format!("Install {name} and add it to PATH, then check accounts again"))?;
+    Ok(path)
+}
+
+fn terminate(child: &mut Child) {
+    #[cfg(unix)]
+    // SAFETY: the child was launched as leader of a new process group.
+    unsafe {
+        libc::kill(-(child.id() as i32), libc::SIGKILL);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = Command::new("taskkill.exe")
+            .creation_flags(0x08000000)
+            .args(["/PID", &child.id().to_string(), "/T", "/F"])
+            .status();
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+pub fn call(dir: &Path, name: &str, args: &[&str]) -> Result<String> {
+    let output = run(
+        dir,
+        name,
+        args,
+        None,
+        &Stop::default(),
+        if name == "gh" { 25 } else { 90 },
+        |_| Ok(()),
+    )?;
+    Ok(String::from_utf8(output)?
+        .trim_end_matches(['\r', '\n'])
+        .to_owned())
+}
+
+pub fn run(
+    dir: &Path,
+    name: &str,
+    args: &[&str],
+    input: Option<Vec<u8>>,
+    stop: &Stop,
+    seconds: u64,
+    mut on_bytes: impl FnMut(&[u8]) -> Result<()>,
+) -> Result<Vec<u8>> {
+    ensure!(!stop.load(Ordering::Acquire), "Stopped");
+    let mut cmd = Command::new(executable(name)?);
+    cmd.args(args)
+        .current_dir(dir)
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .env("NO_COLOR", "1")
+        .env("GH_PROMPT_DISABLED", "1")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_PAGER", "cat")
+        .env("GH_PAGER", "cat");
+    // Never let a parent hook or editor redirect Git away from this checkout.
+    for key in [
+        "GIT_DIR",
+        "GIT_INDEX_FILE",
+        "GIT_COMMON_DIR",
+        "GIT_WORK_TREE",
+        "GIT_PREFIX",
+        "GH_REPO",
+    ] {
+        cmd.env_remove(key);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    let mut child = cmd
+        .spawn()
+        .with_context(|| format!("Cannot launch {name}"))?;
+    let stream = input.is_some();
+    let writer = input.map(|data| {
+        let mut pipe = child.stdin.take().unwrap();
+        thread::spawn(move || pipe.write_all(&data))
+    });
+    let (tx, rx) = mpsc::sync_channel(16);
+    let pipes: [Box<dyn Read + Send>; 2] = [
+        Box::new(child.stdout.take().unwrap()),
+        Box::new(child.stderr.take().unwrap()),
+    ];
+    for (i, mut reader) in pipes.into_iter().enumerate() {
+        let tx = tx.clone();
+        thread::spawn(move || {
+            let mut buf = [0u8; 8192];
+            loop {
+                match reader.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        if tx.send((i, Ok(buf[..n].to_vec()))).is_err() {
+                            break;
+                        }
+                    }
+                    Err(e) => {
+                        let _ = tx.send((i, Err(e)));
+                        break;
+                    }
+                }
+            }
+        });
+    }
+    drop(tx);
+    let start = Instant::now();
+    let mut stdout = Vec::new();
+    let mut errors = Vec::new();
+    let mut bytes = 0usize;
+    let result = (|| -> Result<_> {
+        loop {
+            ensure!(!stop.load(Ordering::Acquire), "Stopped");
+            ensure!(
+                start.elapsed() < Duration::from_secs(seconds),
+                "{name} timed out"
+            );
+            match rx.recv_timeout(Duration::from_millis(80)) {
+                Ok((i, chunk)) => {
+                    let chunk = chunk?;
+                    bytes += chunk.len();
+                    ensure!(
+                        bytes <= if stream { 64 << 20 } else { 8 << 20 },
+                        "{name} output exceeded the safety limit"
+                    );
+                    if i == 1 {
+                        errors.extend_from_slice(&chunk[..chunk.len().min(8192 - errors.len())]);
+                    } else if stream {
+                        on_bytes(&chunk)?;
+                    } else {
+                        stdout.extend(chunk);
+                    }
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    if let Some(code) = child.try_wait()? {
+                        return Ok(code);
+                    }
+                    thread::sleep(Duration::from_millis(25));
+                }
+            }
+        }
+    })();
+    let status = match result {
+        Ok(s) => s,
+        Err(e) => {
+            terminate(&mut child);
+            return Err(e);
+        }
+    };
+    if !status.success() {
+        let msg = String::from_utf8_lossy(&errors);
+        bail!(
+            "{name} {status}  {}",
+            msg.trim().chars().take(600).collect::<String>()
+        );
+    }
+    if let Some(w) = writer {
+        w.join()
+            .map_err(|_| anyhow::anyhow!("Input writer failed"))??;
+    }
+    Ok(stdout)
+}
+
+#[cfg(test)]
+thread_local! {
+    pub static TEST_BIN:std::cell::RefCell<Option<PathBuf>>=const {std::cell::RefCell::new(None)};
+}

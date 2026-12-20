@@ -1,25 +1,7 @@
-node_modules/
-dist/
-build/
-*.tsbuildinfo
-
-# env / secrets
+/target/
+/dist/
 .env
 .env.*
-!.env.example
-.engram.env
-
-# tauri
-apps/desktop/src-tauri/target/
-apps/desktop/src-tauri/gen/
-apps/desktop/src-tauri/resources/
-
-# logs / runtime
 *.log
-.orchestrator/
-
-# os
 .DS_Store
 Thumbs.db
-test-results/
-playwright-report/
