@@ -26,19 +26,32 @@ class Model(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         assert self.path == "/v1/chat/completions" and data["model"] == "test"
-        last = json.dumps(data["messages"][-1], ensure_ascii=False)
+        last_user = next(m for m in reversed(data["messages"]) if m["role"] == "user")
+        last = json.dumps(last_user, ensure_ascii=False)
         history = json.dumps(data["messages"], ensure_ascii=False)
         n = int(re.findall(r"test-turn-(\d+)", last)[-1])
         valid = all(x in history for x in ["original goal", "codex-42", "claude-31", "agy-87", "pinned-α"])
         if n:
             valid &= "verified-0" in history and "intervening-56" in history and "codex-42" not in last
-        received.append(n)
+        # Exercise the actual tool runner, not just the generated text.
+        write = n == 0 and data["messages"][-1]["role"] != "tool"
+        if write:
+            assert "write" in {tool["function"]["name"] for tool in data["tools"]}
+        else:
+            received.append(n)
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
         base = dict(id="chatcmpl-local", object="chat.completion.chunk", created=int(time.time()), model="test")
-        for delta, finish in [({"role":"assistant","content":"verified-" if valid else "missing-"},None),
-                              ({"content":f"{n} ✓"},None),({}, "stop")]:
+        if write:
+            args = {"path": "activity.txt", "content": "only in this checkout"}
+            call = {"index": 0, "type": "function", "id": "call_local",
+                    "function": {"name": "write", "arguments": json.dumps(args)}}
+            chunks = [({"role": "assistant", "tool_calls": [call]}, None), ({}, "tool_calls")]
+        else:
+            chunks = [({"role":"assistant","content":"verified-" if valid else "missing-"}, None),
+                      ({"content":f"{n} ✓"},None),({}, "stop")]
+        for delta, finish in chunks:
             obj = dict(base, choices=[dict(index=0, delta=delta, finish_reason=finish)])
             self.wfile.write(("data: " + json.dumps(obj) + "\n\n").encode())
         self.wfile.write(b"data: [DONE]\n\n")

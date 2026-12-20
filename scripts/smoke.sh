@@ -111,7 +111,7 @@ xdotool windowfocus "$popup"
 xdotool type --delay 15 'main'
 sleep .3
 xdotool key Return
-sleep .5
+sleep .9
 xdotool windowfocus "$win"
 xdotool key ctrl+End
 xdotool type --delay 8 '// from quick open'
@@ -127,7 +127,10 @@ assert s['theme'] == 'Light' and s['editor_size'] == 16, s
 PYSET
 click_zee 285 133
 xdotool key ctrl+s
-sleep .4
+for _ in {1..30}; do
+    if grep -q 'from quick open' "$ZEE_DATA"/repo-*/*/src/main.rs; then break; fi
+    sleep .1
+done
 grep -q 'from quick open' "$ZEE_DATA"/repo-*/*/src/main.rs
 xdotool key ctrl+k
 popup=$(timeout 8 xdotool search --sync --onlyvisible --name '^Zee commands$' | tail -1)
@@ -181,7 +184,30 @@ accept_dialog
 sleep .4
 test "$(grep -c 'OpenCode received' "$ZEE_DATA"/repo-*/*.jsonl)" = 2
 test ! -e "$base/native.pid"
+# Toggle live activity while the agent is working. The worktree, pending
+# draft and shared context must survive, with private events excluded.
+click_zee 340 650
+xdotool type --delay 6 'live activity'
+xdotool key ctrl+Return
+for _ in {1..80}; do
+    if grep -q 'live activity' "$base/native-prompt"; then break; fi
+    sleep .1
+done
+grep -q 'live activity' "$base/native-prompt"
+click_zee 1180 565
+click_zee 345 650
+xdotool type --delay 6 'keep my draft '
+click_zee 1180 565
+for _ in {1..80}; do
+    if [[ ! -e "$base/native.pid" ]]; then break; fi
+    sleep .1
+done
+test ! -e "$base/native.pid"
+test "$(grep -c 'OpenCode received' "$ZEE_DATA"/repo-*/*.jsonl)" = 3
 handoff 327 'I found the entry point'
+grep -q 'keep my draft' "$base/received"
+if grep -Eq 'private|unrelated|session[.]reasoning' "$base/received"; then exit 1; fi
+echo "Verified live activity, next draft and private event filtering"
 grep -q 'OpenCode received' "$base/received"
 test "$(git -C "$root" worktree list|wc -l)" = 2
 echo "Verified four agent handoffs, draft continuity, permission approval and Eco shutdown"

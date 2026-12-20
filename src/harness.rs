@@ -1,3 +1,5 @@
+pub mod activity;
+use activity::{Activity, Step};
 pub mod opencode;
 use crate::{
     process::{self, Stop},
@@ -575,6 +577,7 @@ fn make_prompt(
 
 #[derive(Default)]
 struct Stream {
+    activity: Activity,
     partial: Vec<u8>,
     answer: String,
     nonblank: bool,
@@ -631,13 +634,18 @@ impl Stream {
             if !self.partial.ends_with(b"\n") {
                 continue;
             }
-            let raw = std::mem::take(&mut self.partial);
-            if raw.iter().all(u8::is_ascii_whitespace) {
+            if self.partial.iter().all(u8::is_ascii_whitespace) {
+                self.partial.clear();
                 continue;
             }
-            let v: Value = serde_json::from_slice(&raw)
+            let v: Value = serde_json::from_slice(&self.partial)
                 .context("Unexpected CLI output. Check provider version and sign-in.")?;
+            self.partial.clear();
+            if self.partial.capacity() > 64 * 1024 {
+                self.partial = Vec::new();
+            }
             let kind = v["type"].as_str().or(v["event"].as_str()).unwrap_or("");
+            self.activity.cli(p, kind, &v);
             let mut add = String::new();
             match (p, kind) {
                 (Provider::Codex, "error")
@@ -717,7 +725,15 @@ pub fn turn(
     stop: &Stop,
     publish: impl FnMut(&str),
 ) -> Result<()> {
-    run_turn(repo, c, instruction, stop, &Options::default(), publish)
+    run_turn(
+        repo,
+        c,
+        instruction,
+        stop,
+        &Options::default(),
+        &Activity::default(),
+        publish,
+    )
 }
 pub fn run_turn(
     repo: &Repo,
@@ -725,6 +741,7 @@ pub fn run_turn(
     instruction: &str,
     stop: &Stop,
     options: &Options,
+    activity: &Activity,
     mut publish: impl FnMut(&str),
 ) -> Result<()> {
     ensure!(
@@ -735,6 +752,7 @@ pub fn run_turn(
     let p = c.provider;
     options.validate(p)?;
     let mut native = if p == Provider::OpenCode {
+        activity.mark(Step::Connecting);
         Some(opencode::Session::open(repo, c, &dir, options, stop)?)
     } else {
         opencode::release();
@@ -751,13 +769,19 @@ pub fn run_turn(
     };
     let log = repo.log(c);
     append(&log, "You", instruction)?;
-    let mut stream = Stream::default();
+    let mut stream = Stream {
+        activity: activity.clone(),
+        ..Stream::default()
+    };
     let result = (|| {
         if let Some(session) = native.as_mut() {
             ensure!(repo.checked(c)? == dir, "Worktree changed during startup");
-            session.prompt(&input, stop, |part| stream.push(part, &mut publish))?;
+            session.prompt(&input, stop, activity, |part| {
+                stream.push(part, &mut publish)
+            })?;
             stream.finished = true;
         } else {
+            activity.mark(Step::Connecting);
             let args = options.args(p)?;
             let flags: Vec<_> = args.iter().map(String::as_str).collect();
             process::run(

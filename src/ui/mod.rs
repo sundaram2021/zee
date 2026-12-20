@@ -1,3 +1,5 @@
+mod activity;
+use harness::activity::Step;
 mod design;
 mod editor;
 use editor::{Editor, read_range, readonly};
@@ -62,6 +64,7 @@ struct Ui {
     draft: TextBuffer,
     transcript: TextBuffer,
     transcript_style: TextBuffer,
+    activity: activity::View,
     viewer: Option<fltk::text::TextDisplay>,
     editor: Editor,
     editor_cursor: i32,
@@ -262,6 +265,7 @@ pub fn run() -> Result<()> {
         draft: TextBuffer::default(),
         transcript: readonly(),
         transcript_style: readonly(),
+        activity: activity::View::default(),
         viewer: None,
         editor: Editor::new(),
         editor_cursor: 0,
@@ -327,7 +331,17 @@ pub fn run() -> Result<()> {
         });
         app::repeat_timeout3(4., h);
     });
-    while app.wait() {
+    loop {
+        // Only the active chat needs a clock. No timers or polling when idle.
+        if u.stop.is_some() && u.activity.widget.is_some() && u.win.shown() {
+            let _ = app::wait_for(0.22);
+            if !u.win.shown() {
+                break;
+            }
+            u.activity.tick(&mut u.viewer);
+        } else if !app.wait() {
+            break;
+        }
         while let Some(task) = rx.recv() {
             if let Err(e) = task(&mut u) {
                 u.notice = format!("{e:#}");
@@ -544,6 +558,7 @@ impl Ui {
         Ok(())
     }
     fn reload_transcript(&mut self) -> Result<()> {
+        self.activity = activity::View::default();
         self.viewer = None;
         self.transcript.set_text("");
         self.transcript_style.set_text("");
@@ -573,7 +588,11 @@ impl Ui {
         }
     }
     fn fragment(&mut self, s: &str) {
-        let s = s.replace('\0', "�");
+        let s = if s.contains('\0') {
+            std::borrow::Cow::Owned(s.replace('\0', "�"))
+        } else {
+            std::borrow::Cow::Borrowed(s)
+        };
         self.transcript_style.append(&"A".repeat(s.len()));
         // Keep the live text and style buffers bounded, including during a
         // single long turn. Never split a UTF-8 sequence when clipping.
@@ -690,6 +709,7 @@ impl Ui {
             self.chats[i] = c;
         }
         harness::opencode::release_async();
+        self.activity = activity::View::default();
         self.provider = p;
         self.notice.clear();
         self.redraw = true;
@@ -743,6 +763,7 @@ impl Ui {
         let options = self.settings.agents[c.provider as usize].clone();
         let stop = Stop::default();
         self.stop = Some(stop.clone());
+        let progress = self.activity.begin();
         thread::spawn(move || {
             let mut text = String::new();
             let flush = |text: &mut String| {
@@ -761,22 +782,40 @@ impl Ui {
                 }
                 Instant::now()
             };
-            let mut tick = Instant::now();
-            let outcome = harness::run_turn(&repo, &c, &input, &stop, &options, |part| {
-                text.push_str(part);
-                if text.len() >= 128 * 1024 || tick.elapsed() > Duration::from_millis(50) {
-                    tick = flush(&mut text);
-                }
-            });
+            let mut tick = None;
+            let outcome =
+                harness::run_turn(&repo, &c, &input, &stop, &options, &progress, |part| {
+                    text.push_str(part);
+                    if !text.is_empty()
+                        && (text.len() >= 128 * 1024
+                            || tick.is_none_or(|at: Instant| {
+                                at.elapsed() >= Duration::from_millis(33)
+                            }))
+                    {
+                        tick = Some(flush(&mut text));
+                    }
+                });
             if !text.is_empty() {
                 flush(&mut text);
             }
             post(move |u| {
                 u.busy = false;
+                let stopped = stop.load(Ordering::Acquire);
+                u.activity.mark(if stopped {
+                    Step::Stopped
+                } else if outcome.is_ok() {
+                    Step::Complete
+                } else {
+                    Step::Failed
+                });
                 u.stop = None;
                 u.redraw = true;
                 if let Err(e) = outcome {
-                    u.notice = format!("{e:#}");
+                    u.notice = if stopped {
+                        "Stopped. Check any changes before retrying.".into()
+                    } else {
+                        format!("{e:#}")
+                    };
                     u.line("Status", &u.notice.clone());
                     if u.draft.length() == 0 {
                         u.draft.set_text(&input);

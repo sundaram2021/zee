@@ -12,6 +12,7 @@ pub(super) fn paint(u: &mut Ui) {
         .unwrap_or(u.editor_cursor);
     u.editor_cursor = pos;
     u.viewer = None;
+    u.activity.widget = None;
     u.composer = None;
     u.panels.clear();
     lifetime::retire(0);
@@ -944,11 +945,16 @@ fn chat(u: &mut Ui, x: i32, w: i32, h: i32) {
     if u.transcript.length() == 0 {
         suggestions(u, x, w, y - 139);
     } else {
+        let space = if done {
+            0
+        } else {
+            u.activity.show(x, y, w, y - 159)
+        };
         let mut d = display(
             x,
             139,
             w,
-            if done { h - 196 } else { y - 159 },
+            if done { h - 196 } else { y - 159 - space },
             u.transcript.clone(),
             true,
         );
@@ -1049,6 +1055,7 @@ fn chat(u: &mut Ui, x: i32, w: i32, h: i32) {
             ON_ACCENT,
             |u| {
                 if let Some(stop) = &u.stop {
+                    u.activity.mark(Step::Stopping);
                     stop.store(true, Ordering::Release)
                 }
                 Ok(())

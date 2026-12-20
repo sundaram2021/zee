@@ -1,0 +1,362 @@
+//! A bounded, in-memory record of observable work for the current turn.
+//! Only fixed labels reach the UI. No reasoning text, tool arguments or results.
+use super::{Provider, Value};
+use std::{
+    collections::VecDeque,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    Preparing,
+    Connecting,
+    Waiting,
+    Thinking,
+    Reading,
+    Searching,
+    Browsing,
+    Editing,
+    Command,
+    Testing,
+    Planning,
+    Delegating,
+    Tool,
+    Permission,
+    Compacting,
+    Retrying,
+    ToolFailed,
+    Writing,
+    Stopping,
+    Stopped,
+    Failed,
+    Complete,
+}
+
+#[derive(Clone, Copy)]
+pub struct Entry {
+    pub step: Step,
+    pub at: Duration,
+    pub repeats: u32,
+}
+
+pub const CAPACITY: usize = 7;
+#[derive(Clone)]
+pub struct Trail {
+    pub start: Instant,
+    pub entries: VecDeque<Entry>,
+    pub tools: u32,
+    pub end: Option<Duration>,
+    agy_index: Option<u64>,
+}
+#[derive(Clone)]
+pub struct Activity(Arc<Mutex<Trail>>);
+
+impl Default for Activity {
+    fn default() -> Self {
+        let mut entries = VecDeque::with_capacity(CAPACITY);
+        entries.push_back(Entry {
+            step: Step::Preparing,
+            at: Duration::ZERO,
+            repeats: 1,
+        });
+        Self(Arc::new(Mutex::new(Trail {
+            start: Instant::now(),
+            entries,
+            tools: 0,
+            end: None,
+            agy_index: None,
+        })))
+    }
+}
+
+impl Activity {
+    pub fn depth(&self) -> usize {
+        self.0.lock().unwrap().entries.len()
+    }
+    pub fn snapshot(&self) -> Trail {
+        self.0.lock().unwrap().clone()
+    }
+    pub fn mark(&self, step: Step) {
+        self.record(step, false, None);
+    }
+    fn record(&self, step: Step, tool: bool, index: Option<u64>) {
+        let mut t = self.0.lock().unwrap();
+        let current = t.entries.back().unwrap().step;
+        if t.end.is_some() || (current == Step::Stopping && step != Step::Stopped) {
+            return;
+        }
+        if tool {
+            if index.is_some() && index == t.agy_index {
+                return;
+            }
+            t.agy_index = index;
+            t.tools = t.tools.saturating_add(1);
+        }
+        if step == current {
+            if tool {
+                let last = t.entries.back_mut().unwrap();
+                last.repeats = last.repeats.saturating_add(1);
+            }
+            return;
+        }
+        let at = t.start.elapsed();
+        if matches!(step, Step::Complete | Step::Stopped | Step::Failed) {
+            t.end = Some(at);
+        }
+        if t.entries.len() == CAPACITY {
+            t.entries.pop_front();
+        }
+        t.entries.push_back(Entry {
+            step,
+            at,
+            repeats: 1,
+        });
+    }
+
+    pub(super) fn tool(&self, name: &str) {
+        self.record(classify(name), true, None)
+    }
+    pub(super) fn cli(&self, p: Provider, kind: &str, v: &Value) {
+        use Step::*;
+        match (p, kind) {
+            (Provider::Codex, "turn.started") | (Provider::Antigravity, "init") => {
+                self.mark(Waiting)
+            }
+            (Provider::Codex, "error")
+                if v["message"]
+                    .as_str()
+                    .is_some_and(|s| s.starts_with("Reconnecting...")) =>
+            {
+                self.mark(Retrying)
+            }
+            (Provider::Codex, "item.started") => {
+                let item = &v["item"];
+                match item["type"].as_str().unwrap_or_default() {
+                    "reasoning" => self.mark(Thinking),
+                    "agent_message" => self.mark(Writing),
+                    "todo_list" => self.mark(Planning),
+                    "command_execution" => self.record(shell(&item["command"]), true, None),
+                    "file_change" => self.tool("edit"),
+                    "web_search" => self.tool("websearch"),
+                    "mcp_tool_call" | "dynamic_tool_call" => {
+                        self.tool(item["tool"].as_str().unwrap_or_default())
+                    }
+                    "collab_tool_call" => self.tool("subagent"),
+                    _ => (),
+                }
+            }
+            (Provider::Codex, "item.completed") => match v["item"]["type"].as_str() {
+                Some("agent_message") => self.mark(Writing),
+                Some("reasoning") => self.mark(Thinking),
+                Some(
+                    "command_execution" | "file_change" | "mcp_tool_call" | "dynamic_tool_call"
+                    | "web_search" | "collab_tool_call",
+                ) => {
+                    let item = &v["item"];
+                    if item["status"] == "failed"
+                        || item["exit_code"].as_i64().is_some_and(|n| n != 0)
+                    {
+                        self.mark(ToolFailed)
+                    } else {
+                        self.mark(Waiting)
+                    }
+                }
+                _ => (),
+            },
+            (Provider::Claude, "system") if v["subtype"] == "init" => self.mark(Waiting),
+            (Provider::Claude, "assistant" | "user") => {
+                if let Some(parts) = v["message"]["content"].as_array() {
+                    for part in parts {
+                        match part["type"].as_str() {
+                            Some("text") if kind == "assistant" => self.mark(Writing),
+                            Some("thinking" | "redacted_thinking") => self.mark(Thinking),
+                            Some("tool_use" | "server_tool_use") => {
+                                let name = part["name"].as_str().unwrap_or_default();
+                                if name == "Bash" {
+                                    self.record(shell(&part["input"]["command"]), true, None)
+                                } else {
+                                    self.tool(name)
+                                }
+                            }
+                            Some("tool_result") => self.mark(if part["is_error"] == true {
+                                ToolFailed
+                            } else {
+                                Waiting
+                            }),
+                            _ => (),
+                        }
+                    }
+                }
+            }
+            (Provider::Antigravity, "step_update") => {
+                let s = &v["step_update"];
+                let kind = s["step_type"].as_str().unwrap_or_default();
+                match kind {
+                    "thinking" | "reasoning" => self.mark(Thinking),
+                    "agent_response" if s["text_delta"].as_str().is_some_and(|a| !a.is_empty()) => {
+                        self.mark(Writing)
+                    }
+                    "ask_permission" => self.mark(Permission),
+                    other => {
+                        let name = s["tool_name"]
+                            .as_str()
+                            .or_else(|| s["tool_call"]["name"].as_str())
+                            .unwrap_or(other);
+                        let step = classify(name);
+                        if step != Tool || matches!(other, "tool_call" | "tool_use") {
+                            self.record(step, true, s["step_index"].as_u64());
+                            if s["state"] == "ERROR" {
+                                self.mark(ToolFailed)
+                            }
+                        }
+                    }
+                }
+            }
+            _ => (),
+        }
+    }
+}
+
+fn classify(name: &str) -> Step {
+    use Step::*;
+    match name {
+        "read" | "Read" | "view_file" | "view_file_outline" | "list_dir" | "list" => Reading,
+        "glob" | "grep" | "Grep" | "Glob" | "find_by_name" | "grep_search" | "search" | "lsp" => {
+            Searching
+        }
+        "websearch" | "webfetch" | "WebSearch" | "WebFetch" | "search_web" | "read_url_content" => {
+            Browsing
+        }
+        "edit"
+        | "write"
+        | "apply_patch"
+        | "Edit"
+        | "Write"
+        | "MultiEdit"
+        | "NotebookEdit"
+        | "write_to_file"
+        | "replace_file_content"
+        | "multi_replace_file_content" => Editing,
+        "shell" | "bash" | "Bash" | "run_command" | "execute" => Command,
+        "plan" | "TodoWrite" | "todowrite" | "EnterPlanMode" | "task_boundary" => Planning,
+        "task" | "Task" | "Agent" | "subagent" => Delegating,
+        _ => Tool,
+    }
+}
+fn shell(command: &Value) -> Step {
+    use Step::*;
+    // Inspect only the executable and subcommand, never render the command.
+    let s = command.as_str().unwrap_or_default();
+    let s = s
+        .split_once(" -lc ")
+        .map_or(s, |(_, cmd)| cmd)
+        .trim_start_matches(['\'', '"']);
+    let mut words = s.split_ascii_whitespace();
+    match (
+        words.next(),
+        words.next().map(|s| s.trim_end_matches(['\'', '"'])),
+    ) {
+        (
+            Some("cargo" | "go" | "npm" | "pnpm" | "yarn" | "bun" | "deno" | "dotnet"),
+            Some("test"),
+        )
+        | (Some("pytest" | "vitest" | "jest"), _) => Testing,
+        (Some("rg" | "grep" | "find" | "fd"), _) => Searching,
+        (Some("cat" | "head" | "tail" | "ls"), _) => Reading,
+        _ => Command,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Provider::*, Step::*, *};
+    use serde_json::json;
+    fn last(a: &Activity) -> Step {
+        a.snapshot().entries.back().unwrap().step
+    }
+
+    #[test]
+    fn codex_tracks_commands_without_retaining_the_command_or_output() {
+        let a = Activity::default();
+        a.cli(Codex, "turn.started", &Value::Null);
+        assert_eq!(last(&a), Waiting);
+        a.cli(
+            Codex,
+            "item.started",
+            &json!({"item":{"type":"reasoning","text":"hidden"}}),
+        );
+        assert_eq!(last(&a), Thinking);
+        for (command, expected) in [
+            ("/bin/bash -lc 'cargo test --locked'", Testing),
+            ("rg -n key", Searching),
+            ("cat src/main.rs", Reading),
+            ("my_command token", Command),
+        ] {
+            a.cli(
+                Codex,
+                "item.started",
+                &json!({"item":{"type":"command_execution","command":command}}),
+            );
+            assert_eq!(last(&a), expected);
+        }
+        a.cli(Codex,"item.completed",&json!({"item":{"type":"command_execution","exit_code":1,"aggregated_output":"private"}}));
+        assert_eq!(last(&a), ToolFailed);
+        a.cli(Codex, "error", &json!({"message":"Reconnecting... 2/5"}));
+        assert_eq!(last(&a), Retrying);
+        assert_eq!(a.snapshot().tools, 4);
+    }
+    #[test]
+    fn claude_and_antigravity_use_reported_phases_and_deduplicate() {
+        let a = Activity::default();
+        a.cli(Claude,"assistant",&json!({"message":{"content":[{"type":"redacted_thinking","data":"secret"},{"type":"tool_use","name":"Read"},{"type":"tool_use","name":"Read"}]}}));
+        let trail = a.snapshot();
+        assert_eq!(trail.entries[1].step, Thinking);
+        assert_eq!(trail.tools, 2);
+        assert_eq!(trail.entries.back().unwrap().repeats, 2);
+        a.cli(
+            Claude,
+            "user",
+            &json!({"message":{"content":[{"type":"tool_result","is_error":true}]}}),
+        );
+        assert_eq!(last(&a), ToolFailed);
+        for state in ["RUNNING", "DONE"] {
+            a.cli(
+                Antigravity,
+                "step_update",
+                &json!({"step_update":{"step_type":"write_to_file","step_index":3,"state":state}}),
+            );
+        }
+        assert_eq!(last(&a), Editing);
+        assert_eq!(a.snapshot().tools, 3);
+        a.cli(
+            Antigravity,
+            "step_update",
+            &json!({"step_update":{"step_type":"agent_response","text_delta":"done"}}),
+        );
+        assert_eq!(last(&a), Writing);
+    }
+    #[test]
+    fn burst_is_bounded_and_late_events_cannot_revive_a_stopped_turn() {
+        let a = Activity::default();
+        for _ in 0..10_000 {
+            a.tool("glob");
+            a.tool("untrusted dynamic label");
+            a.mark(Thinking);
+        }
+        assert_eq!(a.depth(), CAPACITY);
+        assert_eq!(a.snapshot().tools, 20_000);
+        a.mark(Stopping);
+        a.mark(Writing);
+        assert_eq!(last(&a), Stopping);
+        a.mark(Stopped);
+        a.tool("read");
+        a.mark(Complete);
+        let trail = a.snapshot();
+        assert_eq!(trail.tools, 20_000);
+        assert_eq!(last(&a), Stopped);
+        assert!(trail.end.is_some());
+        assert!(trail.entries.iter().map(|e| e.at).is_sorted());
+        assert_eq!(last(&Activity::default()), Preparing);
+    }
+}

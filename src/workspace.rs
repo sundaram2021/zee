@@ -235,20 +235,37 @@ impl Repo {
             dir.canonicalize()?.parent() == Some(self.data.canonicalize()?.as_path()),
             "Worktree moved"
         );
-        let common = |d: &Path| -> Result<PathBuf> {
-            Ok(fs::canonicalize(git(
-                d,
-                &["rev-parse", "--path-format=absolute", "--git-common-dir"],
-            )?)?)
-        };
+        // Read all three checkout properties from a single Git invocation.
+        // Always recheck them, including immediately before a native prompt.
+        let common = git(
+            &self.root,
+            &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+        )?;
+        let state = git(
+            &dir,
+            &[
+                "rev-parse",
+                "--path-format=absolute",
+                "--git-common-dir",
+                "--show-toplevel",
+                "--symbolic-full-name",
+                "HEAD",
+            ],
+        )?;
+        let mut fields = state.lines();
+        let git_dir = fields.next().context("Missing repository identity")?;
+        let root = fields.next().context("Missing worktree root")?;
+        let branch = fields.next().context("Missing worktree branch")?;
         ensure!(
-            common(&self.root)? == common(&dir)?
-                && fs::canonicalize(git(&dir, &["rev-parse", "--show-toplevel"])?)?
-                    == dir.canonicalize()?,
+            fields.next().is_none()
+                && Path::new(git_dir).is_absolute()
+                && Path::new(root).is_absolute()
+                && fs::canonicalize(common)? == fs::canonicalize(git_dir)?
+                && fs::canonicalize(root)? == dir.canonicalize()?,
             "Wrong repository"
         );
         ensure!(
-            git(&dir, &["symbolic-ref", "HEAD"])? == format!("refs/heads/{}", c.branch()),
+            branch == format!("refs/heads/{}", c.branch()),
             "Chat branch changed"
         );
         Ok(dir)

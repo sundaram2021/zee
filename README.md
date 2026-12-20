@@ -40,6 +40,14 @@ Choose **Check** beside an agent to use an existing CLI login. If prompted, choo
 
 Use current CLI releases with JSON streaming support. Zee starts Codex in ephemeral mode and disables Claude session persistence. Antigravity runs with --no-server to avoid starting a shared server. The selected agent executes in the worktree with its own credentials, settings, billing and permissions. Codex uses workspace-write, Claude uses acceptEdits, and Antigravity follows its configured headless policy. Some tools can be denied in noninteractive mode. Worktrees isolate files, **they are not security sandboxes**. Only open projects and run agents you trust. Git push needs working Git credentials for origin.
 
+### Follow the current turn
+
+The row above the composer shows what the selected agent reports, elapsed time and the number of tool calls. Click the row to see up to seven recent phases. Repeated actions are grouped. You can type your next draft while it runs or press **Stop**.
+
+Zee shows **Thinking** when a provider reports a reasoning phase. A quiet provider shows **Waiting for model**. A tool call is an attempt, so check **Changes** before merging. Only fixed labels, counts and times enter the activity view. The row stays available after the reply and clears on the next turn or when you switch agents or chats. The history is kept in memory and excluded from prompts and chat logs.
+
+![Expanded live activity during a scripted OpenCode turn in Zee’s dark theme](docs/activity.png)
+
 ### OpenCode 2
 
 Install the [OpenCode 2 CLI](https://opencode.ai/docs/) and choose **OpenCode** in the chat composer. **Check** verifies that the v2 executable is available. **Connect** opens the provider picker in a terminal. Local models and existing OpenCode credentials work without a new login. Zee never asks for a provider key. Under **Settings → Agents → OpenCode**, keep the configured default or enter a specific `provider/model` and a supported effort variant. Plan uses the OpenCode plan agent. Work on files uses build.
@@ -108,6 +116,8 @@ The file picker lists tracked and non-ignored untracked paths on demand. In plai
 
 Zee starts **zero AI CLIs on launch**. It checks the agent you choose or send to, then reuses the account status in that window. Open Settings to recheck after an external login change. GitHub can sync separately for repositories with a GitHub origin. A supported npm installation of Codex uses the matching bundled native executable for account checks and turns. Unrecognized layouts keep the normal launcher. Claude runs with nonessential network traffic disabled unless you override `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`.
 
+For short-lived OpenCode Eco servers, Zee requests a smaller heap growth target and defers compilation of infrequently used code in Bun. There is no hard memory cap. The model, context, permissions, plugins and available tools stay the same. These runtime hints depend on the installed version and can be inherited by Bun programs that OpenCode launches. Set `ZEE_OPENCODE_STOCK=1` before starting Zee to skip them. Zee also skips these hints when you have custom `BUN_JSC_*` settings or choose Balanced or Performance.
+
 Large replies spill to a temporary file before entering the local journal in UTF-8 chunks. The live text window is bounded. There are safety limits on individual CLI events (4 MiB) and total process output (64 MiB for streaming commands). Zee filters common provider and GitHub credential environment variables from unrelated child processes. This does not isolate shell configuration, filesystem credentials or provider tools.
 
 A selected CLI can still consume substantial memory, even during a sign-in check. Zee runs one foreground turn at a time, streams its output and releases idle model processes by default. Runtime memory for each agent, its tools and any configured extensions depends on the installation and workload.
@@ -171,7 +181,7 @@ cargo test --locked --bin zee live_github_read -- --ignored --nocapture
 cargo test --locked --bin zee live_provider_handoff -- --ignored --nocapture
 ~~~
 
-To test real OpenCode processes locally with a deterministic model, install OpenCode 2 on PATH and run `python3 scripts/opencode_check.py`. It starts a temporary loopback endpoint and isolates the CLI profile. It tests the native session across five turns, including a switch away and back. This check was exercised with OpenCode 2.6.6. It does not require a paid provider.
+To test real OpenCode processes locally with a deterministic model, install OpenCode 2 on PATH and run `python3 scripts/opencode_check.py`. It starts a temporary loopback endpoint and isolates the CLI profile. It checks an actual tool write in a disposable worktree, verifies the editing activity and tests the native session across five turns, including a switch away and back. This check was exercised with OpenCode 2.6.6. It does not require a paid provider.
 
 The GitHub test uses the signed-in gh CLI and reads the current repository. The main branch workflow also tests real foreground refresh against the public GitHub CLI inbox using a read-only job token. It also clones the public Zee repository in a temporary folder and checks that the desktop opened the completed checkout. Ordinary tests never publish issues, comments or PRs. The provider test requires all four agents configured, sends five short prompts in a disposable project and can incur charges. It verifies a unique value and pinned note after reloading a chat across Codex, Claude, Antigravity, OpenCode and Codex again. Account checks alone cannot confirm that an account can complete a turn.
 

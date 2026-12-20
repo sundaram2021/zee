@@ -87,7 +87,13 @@ impl Server {
         let mut entropy = [0; 32];
         getrandom::fill(&mut entropy).map_err(|_| anyhow::anyhow!("OS randomness unavailable"))?;
         let password = BASE64_URL_SAFE_NO_PAD.encode(entropy);
-        let (lease, ready) = Lease::start(dir, &password, stop, options.seconds())?;
+        let (lease, ready) = Lease::start(
+            dir,
+            &password,
+            stop,
+            options.seconds(),
+            options.power == Power::Eco,
+        )?;
         let base = loopback(&ready)?;
         let auth = format!(
             "Basic {}",
@@ -242,9 +248,10 @@ impl Session {
         &mut self,
         input: &str,
         stop: &Stop,
+        activity: &Activity,
         mut emit: impl FnMut(&str) -> Result<()>,
     ) -> Result<()> {
-        let result = self.run(input, stop, &mut emit);
+        let result = self.run(input, stop, activity, &mut emit);
         if stop.load(Ordering::Acquire) {
             bail!("Stopped")
         }
@@ -254,13 +261,16 @@ impl Session {
         &self,
         input: &str,
         stop: &Stop,
+        activity: &Activity,
         emit: &mut impl FnMut(&str) -> Result<()>,
     ) -> Result<()> {
-        // Skip reasoning, file snapshots, tool output and other high-volume
-        // events at the source. The server sends its connection event first.
+        // Subscribe only to phase changes and visible text. Never request
+        // reasoning content, tool arguments, results, or snapshots.
         const EVENTS: &str = concat!(
             "event?types=session.execution.started&types=session.execution.succeeded",
             "&types=session.execution.failed&types=session.execution.interrupted",
+            "&types=session.step.started&types=session.reasoning.started&types=session.tool.input.started",
+            "&types=session.retry.scheduled&types=session.compaction.started",
             "&types=session.text.delta&types=session.text.ended&types=permission.asked&types=form.created"
         );
         let response = self.server.request(EVENTS, None)?;
@@ -316,7 +326,17 @@ impl Session {
                 continue;
             }
             match kind {
-                "session.execution.started" => started = true,
+                "session.execution.started" => {
+                    started = true;
+                    activity.mark(Step::Waiting);
+                }
+                "session.step.started" if started => activity.mark(Step::Waiting),
+                "session.reasoning.started" if started => activity.mark(Step::Thinking),
+                "session.retry.scheduled" if started => activity.mark(Step::Retrying),
+                "session.compaction.started" if started => activity.mark(Step::Compacting),
+                "session.tool.input.started" if started => {
+                    activity.tool(data["name"].as_str().unwrap_or_default())
+                }
                 "session.execution.succeeded" if started => {
                     ensure!(streamed == 0, "Incomplete OpenCode response");
                     return Ok(());
@@ -330,7 +350,9 @@ impl Session {
                         .as_str()
                         .filter(|s| safe_id(s))
                         .context("Bad permission ID")?;
+                    activity.mark(Step::Permission);
                     let allow = crate::ui::approve_opencode(data, stop);
+                    activity.mark(Step::Waiting);
                     let reply = json!({"decision":if allow{"once"}else{"reject"}});
                     self.server
                         .json(&format!("{route}/permission/{id}/reply"), Some(&reply))?;
@@ -340,6 +362,9 @@ impl Session {
                 ),
                 "session.text.delta" if started => {
                     let delta = data["delta"].as_str().context("Missing OpenCode text")?;
+                    if streamed == 0 {
+                        activity.mark(Step::Writing);
+                    }
                     if streamed == 0 && blocks > 0 {
                         emit("\n")?;
                     }
@@ -348,6 +373,9 @@ impl Session {
                 }
                 "session.text.ended" if started => {
                     let text = data["text"].as_str().context("Missing final text")?;
+                    if streamed == 0 {
+                        activity.mark(Step::Writing);
+                    }
                     if streamed == 0 && blocks > 0 {
                         emit("\n")?;
                     }

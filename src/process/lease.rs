@@ -18,10 +18,34 @@ pub struct Lease {
     worker: Option<JoinHandle<()>>,
 }
 
+// A short-lived Bun server gains little from compiling cold setup code.
+// Leave all JIT tiers available for hot code. Lower the heap growth target,
+// without a hard ceiling that could terminate a large session. Never change
+// the parent environment, a user's runtime settings or a long-lived server.
+fn tune_eco(cmd: &mut Command) {
+    if std::env::var_os("ZEE_OPENCODE_STOCK").is_some()
+        || std::env::vars_os().any(|(k, _)| k.as_encoded_bytes().starts_with(b"BUN_JSC_"))
+    {
+        return;
+    }
+    cmd.env("BUN_JSC_thresholdForJITAfterWarmUp", "2500")
+        .env("BUN_JSC_thresholdForOptimizeAfterWarmUp", "5000")
+        .env("BUN_JSC_smallHeapGrowthFactor", "1.5");
+}
+
 impl Lease {
-    pub fn start(dir: &Path, password: &str, stop: &Stop, seconds: u64) -> Result<(Self, String)> {
+    pub fn start(
+        dir: &Path,
+        password: &str,
+        stop: &Stop,
+        seconds: u64,
+        eco: bool,
+    ) -> Result<(Self, String)> {
         ensure!(!stop.load(Ordering::Acquire), "Stopped");
         let mut cmd = Command::new(executable("opencode")?);
+        if eco {
+            tune_eco(&mut cmd);
+        }
         scope_credentials(&mut cmd, "opencode");
         isolate(&mut cmd);
         let mut child = cmd

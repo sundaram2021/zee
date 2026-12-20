@@ -101,6 +101,31 @@ fn local_merge_fast_forward_and_refuse_divergence() -> Result<()> {
 }
 
 #[test]
+fn combined_checkout_check_rejects_detached_and_foreign_worktrees() -> Result<()> {
+    let (_data, repo) = fixture()?;
+    let chat = repo.create("verify", Codex)?;
+    let dir = repo.tree(&chat);
+    assert_eq!(repo.checked(&chat)?, dir);
+    call(&dir, "git", &["switch", "--detach"])?;
+    assert!(repo.checked(&chat).is_err());
+    call(&dir, "git", &["switch", &chat.branch()])?;
+    assert_eq!(repo.checked(&chat)?, dir);
+    let (_other_data, other) = fixture()?;
+    let foreign = other.create("foreign", Codex)?;
+    call(
+        &other.tree(&foreign),
+        "git",
+        &["branch", "-m", &chat.branch()],
+    )?;
+    let original = fs::read(dir.join(".git"))?;
+    fs::copy(other.tree(&foreign).join(".git"), dir.join(".git"))?;
+    assert!(repo.checked(&chat).is_err());
+    fs::write(dir.join(".git"), original)?;
+    assert_eq!(repo.checked(&chat)?, dir);
+    Ok(())
+}
+
+#[test]
 fn changed_branch_and_forged_ids_fail_closed() -> Result<()> {
     let (_d, r) = fixture()?;
     let mut a = r.create("a", Codex)?;
@@ -855,12 +880,14 @@ fn native_opencode_loopback() -> Result<()> {
             ..Default::default()
         };
         let t = std::time::Instant::now();
+        let activity = harness::activity::Activity::default();
         harness::run_turn(
             &restored,
             &chat,
             &format!("test-turn-{i}"),
             &Stop::default(),
             &options,
+            &activity,
             |s| answer.push_str(s),
         )?;
         println!(
@@ -869,6 +896,20 @@ fn native_opencode_loopback() -> Result<()> {
             t.elapsed()
         );
         assert_eq!(answer, format!("verified-{i} ✓"));
+        let trail = activity.snapshot();
+        assert_eq!(trail.tools, u32::from(i == 0));
+        if i == 0 {
+            assert!(
+                trail
+                    .entries
+                    .iter()
+                    .any(|e| e.step == harness::activity::Step::Editing)
+            );
+            let file = r.tree(&c).join("activity.txt");
+            assert_eq!(fs::read_to_string(&file)?.trim(), "only in this checkout");
+            assert!(!r.root.join("activity.txt").exists());
+            fs::remove_file(file)?;
+        }
         let bookmark: serde_json::Value = serde_json::from_slice(&fs::read(&link)?)?;
         if i == 0 {
             id = bookmark["id"].as_str().unwrap().into();
@@ -923,9 +964,22 @@ fn opencode_native_failures_stop_and_context_integrity() -> Result<()> {
     chat.notes = "pinned work".into();
     repo.write(&chat)?;
     let link = repo.data.join(format!("{}.opencode", chat.id));
-    let turn = |message: &str, stop: &Stop| {
+    let mut observed = None;
+    let mut turn = |message: &str, stop: &Stop| {
         let mut answer = String::new();
-        let result = harness::turn(&repo, &chat, message, stop, |s| answer.push_str(s));
+        let activity = harness::activity::Activity::default();
+        let result = harness::run_turn(
+            &repo,
+            &chat,
+            message,
+            stop,
+            &Default::default(),
+            &activity,
+            |s| answer.push_str(s),
+        );
+        if message == "ready" {
+            observed = Some(activity.snapshot());
+        }
         if let Err(e) = &result {
             eprintln!(
                 "Fixture turn {message:?} (server marker present: {}): {e:#}",
@@ -969,6 +1023,20 @@ fn opencode_native_failures_stop_and_context_integrity() -> Result<()> {
     t.join().unwrap();
     assert!(start.elapsed() < Duration::from_secs(6));
     assert_eq!(turn("again", &Stop::default())?, first);
+    let trail = observed.unwrap();
+    use harness::activity::Step;
+    assert_eq!(trail.tools, 2);
+    assert_eq!(
+        trail.entries.iter().map(|e| e.step).collect::<Vec<_>>(),
+        [
+            Step::Preparing,
+            Step::Connecting,
+            Step::Waiting,
+            Step::Thinking,
+            Step::Reading,
+            Step::Writing
+        ]
+    );
     let prompt = fs::read_to_string(d.path().join("native-prompt"))?;
     assert!(prompt.contains("pinned work"));
     for hidden in ["unfinished", "partial", "private", "unrelated", "sk-proj-"] {

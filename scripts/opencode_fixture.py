@@ -60,6 +60,9 @@ class Api(http.server.BaseHTTPRequestHandler):
                 self.send_error(404)
             return
         assert self.path.startswith("/api/event?types=")
+        assert "types=session.reasoning.started" in self.path
+        assert "types=session.tool.input.started" in self.path
+        assert not any(x in self.path for x in ("reasoning.delta","tool.success","tool.input.delta","tool.called"))
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
@@ -67,7 +70,15 @@ class Api(http.server.BaseHTTPRequestHandler):
         text = events.get(timeout=8).strip()
         self.event("session.execution.started")
         self.event("session.text.delta", sessionID="ses_other", delta="unrelated")
+        self.event("session.tool.input.started", sessionID="ses_other", name="write")
+        self.event("session.reasoning.started")
         self.event("session.reasoning.delta", delta="private")
+        self.event("session.tool.input.started",name="read")
+        self.event("session.tool.input.started",name="read")
+        if text.endswith("live activity"):
+            time.sleep(1)
+            self.event("session.reasoning.started")
+            time.sleep(1)
         if text.endswith("stall"):
             self.event("session.text.delta", delta="unfinished")
             time.sleep(45)
