@@ -194,6 +194,37 @@ echo "Verified live activity, next draft and private event filtering"
 grep -q 'OpenCode received' "$base/received"
 test "$(git -C "$root" worktree list|wc -l)" = 2
 echo "Verified four agent handoffs, draft continuity, permission approval and Eco shutdown"
+# Reproduce trying to switch or submit during a live turn. No blocking
+# alert should appear, and Stop must keep the new draft intact.
+touch "$base/stall-next"
+click_zee 340 650
+xdotool type --delay 5 'deliberately interrupted'
+xdotool key ctrl+Return
+for _ in {1..80}; do
+    if [[ -f "$base/streaming" ]]; then break; fi
+    sleep .1
+done
+test -f "$base/streaming"
+click_zee 340 650
+xdotool type --delay 5 'second pending draft'
+xdotool key ctrl+Return
+click_zee 459 720
+click_zee 1120 725
+for _ in {1..80}; do
+    if grep -q 'Turn interrupted' "$ZEE_DATA"/repo-*/*.jsonl; then break; fi
+    sleep .1
+done
+grep -q 'Turn interrupted' "$ZEE_DATA"/repo-*/*.jsonl
+sleep .35
+xdotool key ctrl+Return
+for _ in {1..80}; do
+    if grep -q 'second pending draft' "$base/received"; then break; fi
+    sleep .1
+done
+sleep .4
+grep -q 'second pending draft' "$base/received"
+if grep -q 'incomplete fragment' "$base/received"; then exit 1; fi
+echo "Verified busy input, interruption, draft recovery and context after Stop"
 click_zee 387 32
 click_zee 279 139 # parent
 click_zee 279 139 # src/

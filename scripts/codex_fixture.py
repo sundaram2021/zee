@@ -37,6 +37,12 @@ p=get("turn/start")
 assert p["threadId"]=="private-thread"
 (root/"received").write_text(p["input"][0]["text"])
 send(id=3,result={"turn":{"id":"t1","status":"inProgress"}})
+if (root/"stall-next").exists():
+    (root/"stall-next").unlink()
+    event("item/agentMessage/delta",itemId="partial",delta="incomplete fragment")
+    (root/"streaming").touch()
+    time.sleep(30)
+    raise RuntimeError("missed cancellation")
 event("item/started",item={"type":"reasoning","summary":["private"]})
 send(method="item/agentMessage/delta",params=dict(threadId="unrelated",turnId="t1",delta="private"))
 for cmd in ["rg main","cat src/main.rs","cargo test"]:

@@ -69,14 +69,6 @@ impl Trail {
     // Keep snapshots inline so painting never allocates a history buffer
     // or holds the event lock while calling the window toolkit.
     fn push(&mut self, entry: Entry) {
-        // Keep the live waiting indicator, but make room for actual actions in history.
-        if self.tools > 0
-            && self.len > 0
-            && self.current().step == Step::Waiting
-            && !matches!(entry.step, Step::Waiting)
-        {
-            self.len -= 1;
-        }
         if self.len == CAPACITY {
             self.recent.copy_within(1.., 0);
         } else {
@@ -131,7 +123,12 @@ impl Activity {
             t.agy_index = index;
             t.tools = t.tools.saturating_add(1);
         }
-        if step == current {
+        // Waiting is a transient state between tools. Remove it before
+        // grouping consecutive actions so the same search isn't listed twice.
+        if t.tools > 0 && t.len > 1 && current == Step::Waiting && step != Step::Waiting {
+            t.len -= 1;
+        }
+        if step == t.current().step {
             if tool {
                 let i = t.len - 1;
                 let last = &mut t.recent[i];
@@ -178,7 +175,7 @@ impl Activity {
                     },
                 );
             }
-            "commandExecution" => self.record(shell(&item["command"]), true, None),
+            "commandExecution" => self.record(codex_command(item), true, None),
             "fileChange" => self.tool("edit"),
             "webSearch" => self.tool("websearch"),
             "mcpToolCall" | "dynamicToolCall" => {
@@ -207,7 +204,7 @@ impl Activity {
                     "reasoning" => self.mark(Thinking),
                     "agent_message" => self.mark(Writing),
                     "todo_list" => self.mark(Planning),
-                    "command_execution" => self.record(shell(&item["command"]), true, None),
+                    "command_execution" => self.record(codex_command(item), true, None),
                     "file_change" => self.tool("edit"),
                     "web_search" => self.tool("websearch"),
                     "mcp_tool_call" | "dynamic_tool_call" => {
@@ -315,26 +312,49 @@ fn classify(name: &str) -> Step {
         _ => Tool,
     }
 }
+fn codex_command(item: &Value) -> Step {
+    // Prefer Codex's structured signal. The shell fallback covers older
+    // providers and commands that Codex itself classifies as unknown.
+    match item["commandActions"][0]["type"].as_str() {
+        Some("read" | "listFiles") => Step::Reading,
+        Some("search") => Step::Searching,
+        _ => shell(&item["command"]),
+    }
+}
+
 fn shell(command: &Value) -> Step {
     use Step::*;
-    // Inspect only the executable and subcommand, never render the command.
-    let s = command.as_str().unwrap_or_default();
-    let s = s
-        .split_once(" -lc ")
-        .map_or(s, |(_, cmd)| cmd)
-        .trim_start_matches(['\'', '"']);
-    let mut words = s.split_ascii_whitespace();
-    match (
-        words.next(),
-        words.next().map(|s| s.trim_end_matches(['\'', '"'])),
-    ) {
+    // Recognize common wrappers including Windows PowerShell. Discard paths,
+    // arguments and output before recording the event.
+    let raw = command.as_str().unwrap_or_default();
+    let prefix = &raw[..raw.floor_char_boundary(raw.len().min(1024))];
+    let lower = prefix.to_ascii_lowercase();
+    let cmd = [" -command ", " -lc ", " -c ", " /c "]
+        .iter()
+        .filter_map(|flag| lower.split_once(flag).map(|(_, cmd)| cmd))
+        .max_by_key(|cmd| cmd.len())
+        .unwrap_or(&lower);
+    let mut words = cmd
+        .trim_start()
+        .trim_start_matches(['&', ' '])
+        .split_ascii_whitespace()
+        .map(|v| v.trim_matches(['\'', '"']));
+    let exe = words
+        .next()
+        .unwrap_or_default()
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or_default();
+    match (exe.strip_suffix(".exe").unwrap_or(exe), words.next()) {
+        ("cargo" | "go" | "npm" | "pnpm" | "yarn" | "bun" | "deno" | "dotnet", Some("test"))
+        | ("pytest" | "vitest" | "jest" | "invoke-pester", _) => Testing,
+        ("rg" | "grep" | "find" | "fd" | "select-string" | "sls" | "findstr", _) => Searching,
         (
-            Some("cargo" | "go" | "npm" | "pnpm" | "yarn" | "bun" | "deno" | "dotnet"),
-            Some("test"),
-        )
-        | (Some("pytest" | "vitest" | "jest"), _) => Testing,
-        (Some("rg" | "grep" | "find" | "fd"), _) => Searching,
-        (Some("cat" | "head" | "tail" | "ls"), _) => Reading,
+            "cat" | "head" | "tail" | "ls" | "get-content" | "gc" | "get-childitem" | "gci" | "dir"
+            | "type",
+            _,
+        ) => Reading,
+        ("set-content" | "add-content" | "out-file" | "apply_patch", _) => Editing,
         _ => Command,
     }
 }
@@ -376,6 +396,41 @@ mod tests {
         a.cli(Codex, "error", &json!({"message":"Reconnecting... 2/5"}));
         assert_eq!(last(&a), Retrying);
         assert_eq!(a.snapshot().tools, 4);
+    }
+    #[test]
+    fn windows_and_structured_actions_collapse_across_waits() {
+        let a = Activity::default();
+        for cmd in [
+            r#"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -Command "Get-Content src\main.rs""#,
+            "pwsh -NoProfile -Command 'Get-ChildItem src'",
+            "cmd.exe /D /C dir",
+        ] {
+            let item = json!({"command":cmd});
+            a.codex_item(&item, "commandExecution", false);
+            assert_eq!(last(&a), Reading);
+            a.codex_item(&item, "commandExecution", true);
+            assert_eq!(last(&a), Waiting);
+        }
+        let t = a.snapshot();
+        assert_eq!(t.tools, 3);
+        assert_eq!(t.entries()[1].repeats, 3);
+        assert_eq!(t.entries().len(), 3);
+        assert_eq!(shell(&json!("pwsh -Command 'rg.exe main'")), Searching);
+        assert_eq!(shell(&json!("pwsh -Command 'cargo test'")), Testing);
+        assert_eq!(
+            codex_command(&json!({"commandActions":[{"type":"search"}]})),
+            Searching
+        );
+        assert_eq!(
+            codex_command(&json!({"commandActions":[{"type":"listFiles"}]})),
+            Reading
+        );
+        assert_eq!(
+            codex_command(
+                &json!({"commandActions":[{"type":"unknown"}],"command":"Get-Content text"})
+            ),
+            Reading
+        );
     }
     #[test]
     fn claude_and_antigravity_use_reported_phases_and_deduplicate() {

@@ -916,14 +916,15 @@ impl Ui {
                 u.stop = None;
                 u.redraw = true;
                 if let Err(e) = outcome {
-                    u.notice = if stopped {
-                        "Stopped. Check any changes before retrying.".into()
+                    if stopped {
+                        // The turn already says Stopped. Keep the next draft in place.
+                        u.notice = "Review any changes before retrying.".into();
                     } else {
-                        format!("{e:#}")
-                    };
-                    u.line("Status", &u.notice.clone());
-                    if !stopped && u.draft.length() == 0 {
-                        u.draft.set_text(&input);
+                        u.notice.clear();
+                        u.line("Status", &format!("{e:#}"));
+                        if u.draft.length() == 0 {
+                            u.draft.set_text(&input);
+                        }
                     }
                 } else {
                     u.notice.clear();
