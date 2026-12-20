@@ -70,11 +70,11 @@ Zee keeps the original profile intact. Credentials, custom configuration and pro
 | --- | --- |
 | Model | Enter a model ID or alias accepted by the signed-in CLI. Clear the field for the provider default. |
 | Reasoning effort | Select the highest level your model supports for difficult tasks. High effort can take longer and use more quota. A rejected option fails visibly. Zee will not retry or silently change providers. |
-| Mode | Work on files, or choose Plan. Plan requests analysis without edits using Codex read-only, Claude plan mode or Antigravity plan mode. Keep the provider's security controls configured. |
-| Shared history | Standard includes up to 96 KiB of recent messages. Extended allows 384 KiB. The provider's model context and input limits still apply. |
+| Mode | Work on files, or choose Plan. Plan requests analysis without edits using Codex read-only, Claude plan mode, Antigravity plan mode or the OpenCode plan agent. Keep the provider's security controls configured. |
+| Shared history | Standard includes up to 96 KiB of recent messages. Extended allows 384 KiB. If a reply exceeds the available space, Zee keeps its most recent text and saves the full conversation locally. The provider's model context and input limits still apply. |
 | Run time | Choose one hour, four hours or Until stopped. Use Stop to cancel. |
 
-Profiles apply to the next request. Availability varies by account, CLI release and model. See [Codex configuration](https://developers.openai.com/codex/config-reference/), [Claude Code CLI](https://code.claude.com/docs/en/cli-reference) and [Antigravity CLI](https://antigravity.google/docs/cli/reference/). You can use **Reset agent** to restore defaults for one profile.
+Profiles apply to the next request. Availability varies by account, CLI release and model. See [Codex configuration](https://developers.openai.com/codex/config-reference/), [Claude Code CLI](https://code.claude.com/docs/en/cli-reference), [Antigravity CLI](https://antigravity.google/docs/cli/reference/) and [OpenCode](https://opencode.ai/docs/). You can use **Reset agent** to restore defaults for one profile.
 
 ![Agent controls](docs/agents.png)
 

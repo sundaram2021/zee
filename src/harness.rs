@@ -438,21 +438,20 @@ struct Handoff {
     omitted: bool,
 }
 impl Handoff {
-    fn push(&mut self, mut item: Message, budget: usize) {
+    fn push(&mut self, item: Message, budget: usize) {
         if self.goal.is_none() && item.role.starts_with("You") {
             self.goal = Some(item);
             return;
         }
-        if item.text.len() > budget - 64 {
-            let start = item
-                .text
-                .ceil_char_boundary(item.text.len() - (budget - 64));
-            item.text = format!("[earlier text omitted] {}", &item.text[start..]);
-            self.omitted = true;
-        }
         self.bytes += item.text.len() + 32;
         self.recent.push_back(item);
         while self.bytes > budget {
+            // Keep the part of the oldest reply that still fits. Trim it
+            // only once after reading the journal, even across many turns.
+            let first = self.recent.front().unwrap();
+            if !first.role.starts_with("You") && self.bytes - first.text.len() + 128 <= budget {
+                break;
+            }
             let old = self.recent.pop_front().unwrap();
             self.bytes -= old.text.len() + 32;
             if old.role.starts_with("You") {
@@ -484,7 +483,9 @@ impl Handoff {
                 continue;
             }
             if let Some(user) = pending.take()
-                && (user.role == "You" || message.role != "You" || user.text != message.text)
+                && (user.role == "You"
+                    || message.role != "You"
+                    || !same_request(&user.text, &message.text))
             {
                 context.push(user, budget);
             }
@@ -495,12 +496,26 @@ impl Handoff {
             }
         }
         if let Some(user) = pending
-            && (user.role == "You" || user.text != instruction)
+            && (user.role == "You" || !same_request(&user.text, instruction))
         {
             context.push(user, budget);
         }
+        if context.bytes > budget {
+            const MARKER: &str = "[earlier text omitted] ";
+            let first = &mut context.recent.front_mut().unwrap().text;
+            let cut = first.ceil_char_boundary(context.bytes - budget + MARKER.len());
+            first.replace_range(..cut, MARKER);
+            context.bytes -= cut - MARKER.len();
+            context.omitted = true;
+        }
         Ok(context)
     }
+}
+
+// Retrying with Ctrl+Enter can add a line ending to the restored draft.
+// Compare interrupted requests only. Preserve the actual prompt verbatim.
+fn same_request(a: &str, b: &str) -> bool {
+    a.trim_end_matches(['\r', '\n']) == b.trim_end_matches(['\r', '\n'])
 }
 
 #[cfg(test)]

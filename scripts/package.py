@@ -57,7 +57,7 @@ with tempfile.TemporaryDirectory() as root:
         (package / "DEBIAN/control").write_text(
             f"Package: zee\nVersion: {version}\nArchitecture: {arch}\nMaintainer: Zee contributors <sundaram2021@users.noreply.github.com>\n"
             "Depends: git, libx11-6, libxext6, libxinerama1, libxrender1, libxcursor1, libxfixes3, libxft2, libfontconfig1, libstdc++6\n"
-            "Recommends: gh, xdg-utils, x-terminal-emulator\nDescription: Native worktree IDE for Codex, Claude Code and Antigravity\n")
+            "Recommends: gh, xdg-utils, x-terminal-emulator\nDescription: Native worktree IDE for Codex, Claude Code, Antigravity and OpenCode\n")
         subprocess.run(["dpkg-deb","--root-owner-group","--build",str(package),str(out / f"zee_{version}_{arch}.deb")],check=True)
     else:
         raise SystemExit(f"Unsupported target {sys.platform}")

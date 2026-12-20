@@ -218,6 +218,39 @@ fn large_history_keeps_goal_notes_recent_and_full_local_copy() -> Result<()> {
 }
 
 #[test]
+fn switching_after_an_oversized_reply_keeps_the_tail_and_retry_once() -> Result<()> {
+    let (_d, r) = fixture()?;
+    let mut c = r.create("long thread", OpenCode)?;
+    let log = r.log(&c);
+    harness::append(&log, "You", "initial request")?;
+    harness::append(
+        &log,
+        "OpenCode",
+        &format!("{}last file: एक.rs", "🦀".repeat(42000)),
+    )?;
+    harness::append(&log, "OpenCode", "final chunk")?;
+    harness::append(&log, "You", "resume this\n")?;
+    harness::append(&log, "Status", "Turn interrupted")?;
+    for provider in [Codex, Claude, Antigravity, OpenCode] {
+        c.provider = provider;
+        for request in ["resume this\n\n", "what changed?"] {
+            let prompt = harness::prompt(&r, &c, request)?;
+            for marker in [
+                "initial request",
+                "last file: एक.rs",
+                "final chunk",
+                "resume this",
+            ] {
+                assert_eq!(prompt.matches(marker).count(), 1, "{marker}");
+            }
+            assert!(prompt.contains("\"earlier_turns_omitted\":true"));
+            assert!(prompt.len() < 104 * 1024);
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn concurrent_creation_and_bulk_cleanup() -> Result<()> {
     let (_d, r) = fixture()?;
     let all: Vec<_> = (0..8)
