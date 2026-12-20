@@ -1,0 +1,30 @@
+name: One-time Zee validation
+on:
+  push:
+    branches: [validation/zee-b3323816]
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+jobs:
+  integration:
+    if: github.repository == 'sundaram2021/zee' && github.event.created && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libx11-dev libxext-dev libxinerama-dev libxcursor-dev libxft-dev libxfixes-dev libxrender-dev libfontconfig1-dev
+          cargo test --locked --no-run --bin zee
+      - name: Exercise native GitHub integration once
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh auth setup-git --hostname github.com
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          cargo test --locked --bin zee zee_single_validation_run -- --ignored --nocapture

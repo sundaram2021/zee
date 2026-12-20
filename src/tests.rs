@@ -635,3 +635,102 @@ fn live_provider_handoff() -> Result<()> {
     assert!(!repo.tree(&c).exists());
     Ok(())
 }
+
+#[test]
+#[ignore = "one-time maintainer-authorized check on a disposable branch only"]
+fn zee_single_validation_run() -> Result<()> {
+    use crate::github::{self,Action};
+    use std::time::{Duration,Instant};
+    const BASE:&str="validation/zee-b3323816";
+    const SLUG:&str="sundaram2021/zee";
+    let d=tempdir()?;
+    let repo=Repo::open(&std::env::current_dir()?,d.path())?;
+    assert_eq!(repo.github.as_deref(),Some(SLUG));
+    assert_eq!(std::env::var("GITHUB_REF_NAME")?,BASE);
+    assert_eq!(std::env::var("GITHUB_RUN_ATTEMPT")?,"1");
+    assert_eq!(call(&repo.root,"git",&["branch","--show-current"])?,BASE);
+    let start=std::env::var("GITHUB_SHA")?;
+    let mut c=repo.create("Zee validation",Codex)?;
+    assert_eq!(c.base,BASE);
+    assert_eq!(c.start,start);
+    assert_eq!(harness::check(None),harness::Account::Connected);
+    let url=github::submit(&repo,Action::Issue(
+        "[Zee validation] Native GitHub integration".into(),
+        "One-time, maintainer-approved check of issue creation, labels, comments and pull requests in the Rust IDE. The validation change targets a disposable branch. No action is needed from contributors.".into()))?;
+    let issue=url.rsplit('/').next().unwrap().parse::<u64>()?;
+    assert_eq!(url,format!("https://github.com/{SLUG}/issues/{issue}"));
+    println!("Created issue #{issue}");
+    let message="Zee posted this comment through its GitHub client to verify that the conversation refreshes after a write.";
+    github::submit(&repo,Action::Comment(issue,message.into()))?;
+    let labels=call(&repo.root,"gh",&["api","repos/sundaram2021/zee/labels","--jq",".[].name"])?;
+    let label = labels.lines().find(|name| *name=="documentation").or_else(||labels.lines().next()).unwrap();
+    github::submit(&repo,Action::Label(issue,label.into()))?;
+    for attempt in 0..10 {
+        let inbox=github::inbox(&repo)?;
+        if inbox.iter().any(|i|i.number==issue && i.comments>=1 && i.labels.iter().any(|l|l.name==label)) &&
+            github::detail(&repo,issue,false)?.text.contains(message){break;}
+        assert!(attempt<9,"Issue refresh timed out");
+        thread::sleep(Duration::from_secs(2));
+    }
+    println!("Comment and label read back for #{issue}");
+    fs::write(repo.tree(&c).join("ZEE_VALIDATION.md"),format!("# Zee GitHub validation\n\nDisposable integration check for issue #{issue}.\n"))?;
+    repo.commit(&c,"Verify the native Zee PR workflow")?;
+    let head=repo.head(&c)?;
+    let title="[Zee validation] Check PR creation and squash merge";
+    let body=format!("One-time validation for #{issue}. This single-file change targets a disposable validation branch and leaves main untouched.");
+    let id=match github::open_pr(&repo,&mut c,title.into(),body) {
+        Ok(n)=>{println!("Created PR #{n} directly with Zee");n}
+        Err(e)=>{
+            println!("PR submission failed: {e:#}. Waiting for the same branch via the connected account.");
+            let start=Instant::now();
+            loop {
+                let items=github::inbox(&repo)?;
+                if let Some(item)=items.iter().find(|i|i.pull_request.is_some() && i.title==title) {
+                    c.pr=Some(item.number);repo.write(&c)?;break item.number;
+                }
+                assert!(start.elapsed().as_secs()<300,"PR not available");
+                thread::sleep(Duration::from_secs(6));
+            }
+        }
+    };
+    let detail=github::detail(&repo,id,true)?;
+    assert_eq!(detail.head.as_ref(),Some(&head));
+    let read_pr=||->Result<serde_json::Value>{
+        Ok(serde_json::from_str(&call(&repo.root,"gh",&["api",&format!("repos/{SLUG}/pulls/{id}")])?)?)
+    };
+    let pr=read_pr()?;
+    assert_eq!(pr["head"]["ref"],c.branch());
+    assert_eq!(pr["base"]["ref"],BASE);
+    assert_eq!(pr["base"]["sha"],start);
+    assert_eq!(pr["head"]["repo"]["full_name"],SLUG);
+    assert_eq!(pr["changed_files"],1);
+    assert_eq!(pr["commits"],1);
+    assert!(github::landed(&repo,&c)?.is_none());
+    thread::sleep(Duration::from_secs(4));
+    if let Err(err)=github::submit(&repo,Action::Merge(id,head.clone())) {
+        println!("Merge result pending: {err:#}");
+    }
+    let wait=Instant::now();
+    loop {
+        if github::landed(&repo,&c)?==Some(head.clone()) {break;}
+        assert!(wait.elapsed().as_secs()<180,"Merge not confirmed");
+        thread::sleep(Duration::from_secs(5));
+    }
+    repo.finish(&mut c,Some(&head))?;
+    assert!(!repo.tree(&c).exists());
+    assert!(repo.chats()?[0].done);
+    println!("Verified merged PR #{id}, exact head, automatic worktree removal and archive");
+    let merged=read_pr()?;
+    assert_eq!(merged["merged"],true);
+    let cleanup=|branch:&str,sha:&str|->Result<()> {
+        let remote=call(&repo.root,"git",&["ls-remote","--heads","origin",&format!("refs/heads/{branch}")])?;
+        if remote.split_whitespace().next()==Some(sha) {
+            call(&repo.root,"git",&["push","origin","--delete",branch])?;
+            println!("Removed temporary branch {branch}");
+        }
+        Ok(())
+    };
+    cleanup(&c.branch(),&head)?;
+    cleanup(BASE,merged["merge_commit_sha"].as_str().unwrap())?;
+    Ok(())
+}
