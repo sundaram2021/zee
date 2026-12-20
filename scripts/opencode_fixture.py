@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import queue
 import sys
+import socketserver
 import threading
 import time
 
@@ -28,6 +29,14 @@ events = queue.Queue()
 saved = root / "session.json"
 sid = "ses_local"
 endpoint = "/api/session/" + sid
+
+class Loopback(http.server.ThreadingHTTPServer):
+    def server_bind(self):
+        # HTTPServer normally does a reverse DNS lookup before it reports
+        # readiness. The fixture only accepts numeric loopback addresses.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
 
 class Api(http.server.BaseHTTPRequestHandler):
     def send_json(self, data):
@@ -98,8 +107,9 @@ class Api(http.server.BaseHTTPRequestHandler):
             self.send_json(dict(sessionID=sid))
             events.put(body["text"])
 
-with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Api) as server:
-    threading.Thread(target=server.serve_forever,daemon=True).start()
-    print(json.dumps(dict(url=f"http://127.0.0.1:{server.server_port}")), flush=True)
+with Loopback(("127.0.0.1", 0), Api) as server:
+    ready = json.dumps({"url": f"http://127.0.0.1:{server.server_port}"})
+    os.write(sys.stdout.fileno(), (ready + "\n").encode())
+    threading.Thread(target=server.serve_forever, daemon=True).start()
     sys.stdin.buffer.read()
     pid.unlink()

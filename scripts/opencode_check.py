@@ -7,11 +7,20 @@ import re
 import shutil
 import subprocess
 import sys
+import socketserver
 import tempfile
 import threading
 import time
 
 received = []
+
+class Loopback(http.server.ThreadingHTTPServer):
+    def server_bind(self):
+        # HTTPServer normally does a reverse DNS lookup before it reports
+        # readiness. The fixture only accepts numeric loopback addresses.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
 
 class Model(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
@@ -40,7 +49,7 @@ def main():
         sys.exit("Install OpenCode 2 first.")
     result = subprocess.check_output(["cargo","test","--locked","--bin","zee","--no-run","--message-format=json"],text=True)
     binary = next(r["executable"] for r in map(json.loads,result.splitlines()) if r.get("executable") and r["target"]["name"]=="zee")
-    with tempfile.TemporaryDirectory() as d, http.server.ThreadingHTTPServer(("127.0.0.1",0),Model) as server:
+    with tempfile.TemporaryDirectory() as d, Loopback(("127.0.0.1",0),Model) as server:
         threading.Thread(target=server.serve_forever,daemon=True).start()
         env = {k:os.environ[k] for k in ("PATH","SystemRoot","WINDIR","PATHEXT","LANG","TEMP","TMP") if k in os.environ}
         env.update(HOME=d,USERPROFILE=d,APPDATA=d,LOCALAPPDATA=d,ZEE_FAKE_KEY="loopback",

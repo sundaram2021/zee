@@ -878,7 +878,12 @@ fn opencode_native_failures_stop_and_context_integrity() -> Result<()> {
     };
     let (d, repo) = fixture()?;
     let script = d.path().join("opencode");
-    fs::write(&script, include_str!("../scripts/opencode_fixture.py"))?;
+    // Use an isolated interpreter and no user site hooks for this test.
+    fs::write(&script, "#!/bin/sh\nexec python3 -I -S \"$0.py\" \"$@\"\n")?;
+    fs::write(
+        script.with_extension("py"),
+        include_str!("../scripts/opencode_fixture.py"),
+    )?;
     fs::set_permissions(&script, fs::Permissions::from_mode(0o700))?;
     process::TEST_BIN.with(|p| *p.borrow_mut() = Some(d.path().to_owned()));
     let mut chat = repo.create("streaming", OpenCode)?;
@@ -887,7 +892,14 @@ fn opencode_native_failures_stop_and_context_integrity() -> Result<()> {
     let link = repo.data.join(format!("{}.opencode", chat.id));
     let turn = |message: &str, stop: &Stop| {
         let mut answer = String::new();
-        harness::turn(&repo, &chat, message, stop, |s| answer.push_str(s)).map(|()| answer)
+        let result = harness::turn(&repo, &chat, message, stop, |s| answer.push_str(s));
+        if let Err(e) = &result {
+            eprintln!(
+                "Fixture turn {message:?} (server marker present: {}): {e:#}",
+                d.path().join("native.pid").exists()
+            );
+        }
+        result.map(|()| answer)
     };
     let first = turn("ready", &Stop::default())?;
     assert_eq!(first, "OpenCode received ✓");
