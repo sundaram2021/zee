@@ -4,7 +4,6 @@
 use crate::workspace::private;
 use anyhow::{Context, Result, ensure};
 use std::{
-    fs,
     path::{Path, PathBuf},
     process::Command,
     sync::OnceLock,
@@ -53,7 +52,7 @@ fn fallback(source: &Path, app: &Path) -> Result<Option<PathBuf>> {
     {
         use std::os::unix::fs::PermissionsExt;
         ensure!(
-            fs::metadata(&home)?.permissions().mode() & 0o077 == 0,
+            std::fs::metadata(&home)?.permissions().mode() & 0o077 == 0,
             "The Zee Codex profile must be private to your user"
         );
     }
@@ -100,6 +99,7 @@ pub fn configure(cmd: &mut Command, home: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
     #[test]
     fn preserves_writable_profiles() -> Result<()> {
         let tmp = tempfile::tempdir()?;
