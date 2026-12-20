@@ -36,9 +36,17 @@ impl Provider {
     }
     fn args(self) -> &'static [&'static str] {
         match self {
-            Self::Codex => &["exec", "--json", "--sandbox", "workspace-write", "-"],
+            Self::Codex => &[
+                "exec",
+                "--ephemeral",
+                "--json",
+                "--sandbox",
+                "workspace-write",
+                "-",
+            ],
             Self::Claude => &[
                 "-p",
+                "--no-session-persistence",
                 "--output-format",
                 "stream-json",
                 "--verbose",
@@ -46,6 +54,7 @@ impl Provider {
                 "acceptEdits",
             ],
             Self::Antigravity => &[
+                "--no-server",
                 "--input-format",
                 "stream-json",
                 "--output-format",
@@ -92,7 +101,7 @@ pub fn account(
         ),
         None => (
             "gh",
-            &["auth", "status", "--hostname", "github.com", "--active"],
+            &["auth", "status", "--hostname", "github.com"],
             "gh auth login --hostname github.com --web",
             "https://cli.github.com/",
         ),

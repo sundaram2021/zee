@@ -1,4 +1,6 @@
 mod design;
+mod editor;
+use editor::{Editor, read_range, readonly};
 mod views;
 use crate::{
     github::{self, Detail, Item},
@@ -36,75 +38,6 @@ enum Page {
     Code,
     Changes,
     GitHub,
-}
-#[derive(Default)]
-struct Editor {
-    rel: PathBuf,
-    dir: PathBuf,
-    original: Option<String>,
-    buf: TextBuffer,
-    style: TextBuffer,
-    widget: Option<TextEditor>,
-}
-// FLTK gives each display a reference to its backing buffer. Keep one buffer
-// per role for the window lifetime, including across tab and file changes.
-fn read_range(buf: &TextBuffer, start: i32, end: i32) -> String {
-    let bytes: Vec<_> = (start..end).map(|n| buf.byte_at(n)).collect();
-    String::from_utf8_lossy(&bytes).into_owned()
-}
-
-fn readonly() -> TextBuffer {
-    let mut b = TextBuffer::default();
-    b.can_undo(false);
-    b
-}
-
-impl Editor {
-    fn new() -> Self {
-        let mut editor = Self {
-            style: readonly(),
-            ..Self::default()
-        };
-        editor.buf.set_tab_distance(4);
-        let mut styles = editor.style.clone();
-        editor
-            .buf
-            .add_modify_callback2(move |buf, offset, added, deleted, _, _| {
-                if added == 0 && deleted == 0 {
-                    return;
-                }
-                let left = buf.line_start(offset);
-                let right = buf.line_end(offset + added);
-                let end = right - added + deleted;
-                let marks = if buf.length() <= 128 * 1024 {
-                    syntax(&read_range(buf, left, right))
-                } else {
-                    "A".repeat((right - left) as usize)
-                };
-                styles.replace(left, end, &marks);
-            });
-        editor
-    }
-    fn reset(&mut self) {
-        self.rel.clear();
-        self.dir.clear();
-        self.original = None;
-        self.buf.set_text("");
-        self.widget = None;
-    }
-    fn dirty(&self) -> bool {
-        if self.rel.as_os_str().is_empty() {
-            return false;
-        }
-        let Some(original) = self.original.as_ref() else {
-            return true;
-        };
-        original.len() != self.buf.length() as usize
-            || original
-                .bytes()
-                .enumerate()
-                .any(|(pos, byte)| self.buf.byte_at(pos as i32) != byte)
-    }
 }
 struct Ui {
     win: Window,
@@ -748,26 +681,5 @@ impl Ui {
                 Ok(())
             });
         });
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn editor_recolors_changed_lines_and_resets_between_files() {
-        let mut editor = Editor::new();
-        editor.buf.set_text("fn test() {\n    // comment\n}\n");
-        editor.buf.insert(12, "let x = \"🦀\";\n");
-        editor.buf.remove(0, 3);
-        editor.buf.replace(2, 8, "hello\n你好\n");
-        let expected = syntax(&read_range(&editor.buf, 0, editor.buf.length()));
-        assert_eq!(
-            read_range(&editor.style, 0, editor.style.length()),
-            expected
-        );
-        editor.reset();
-        assert_eq!(editor.buf.length(), 0);
-        assert_eq!(editor.style.length(), 0);
     }
 }

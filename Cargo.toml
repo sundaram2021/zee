@@ -21,3 +21,7 @@ lto = "thin"
 strip = true
 codegen-units = 1
 opt-level = "s"
+
+[[test]]
+name = "editor"
+harness = false

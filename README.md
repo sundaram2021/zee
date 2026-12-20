@@ -17,7 +17,7 @@ This branch is a Rust rewrite. The previous Tauri, Svelte and Node application r
 | [Antigravity](https://antigravity.google/docs/install/?tab=cli) | agy | agy login |
 | [GitHub](https://cli.github.com/) | gh | gh auth login --hostname github.com --web |
 
-Use current CLI releases with JSON streaming support. The selected agent executes in the worktree with its own credentials, settings, billing and permissions. Codex uses workspace-write, Claude uses acceptEdits, and Antigravity follows its configured headless policy. Some tools can be denied in noninteractive mode. Worktrees isolate files, **they are not security sandboxes**. Only open projects and run agents you trust. Git push needs working Git credentials for origin.
+Use current CLI releases with JSON streaming support. Zee starts Codex in ephemeral mode and disables Claude session persistence. Antigravity runs with --no-server to avoid starting a shared server. The selected agent executes in the worktree with its own credentials, settings, billing and permissions. Codex uses workspace-write, Claude uses acceptEdits, and Antigravity follows its configured headless policy. Some tools can be denied in noninteractive mode. Worktrees isolate files, **they are not security sandboxes**. Only open projects and run agents you trust. Git push needs working Git credentials for origin.
 
 ## Work on a change
 

@@ -271,7 +271,7 @@ mod cli {
             d.path(),
             "codex",
             r#"
-test "$*" = 'exec --json --sandbox workspace-write -'
+test "$*" = 'exec --ephemeral --json --sandbox workspace-write -'
 grep -q 'first task'
 echo edited > file.rs
 echo '{"type":"item.completed","item":{"type":"agent_message","text":"Codex reply"}}'
@@ -281,7 +281,7 @@ echo '{"type":"turn.completed"}'"#,
             d.path(),
             "claude",
             r#"
-test "$*" = '-p --output-format stream-json --verbose --permission-mode acceptEdits'
+test "$*" = '-p --no-session-persistence --output-format stream-json --verbose --permission-mode acceptEdits'
 test "$(cat file.rs)" = edited
 grep -q 'Codex reply'
 echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Claude reply"}]}}'
@@ -291,7 +291,7 @@ echo '{"type":"result","subtype":"success","result":"Claude reply"}'"#,
             d.path(),
             "agy",
             r#"
-test "$*" = '--input-format stream-json --output-format stream-json'
+test "$*" = '--no-server --input-format stream-json --output-format stream-json'
 read -r msg
 echo "$msg" | grep -q 'Claude reply'
 echo "$msg" | grep -q 'Codex reply'
@@ -468,5 +468,17 @@ esac"#
         let failure = call(d.path(), "noisy", &[]).unwrap_err();
         assert!(failure.to_string().contains("safety limit"));
         Ok(())
+    }
+}
+
+#[test]
+fn account_checks_use_portable_cli_flags() {
+    for (p, expected) in [
+        (None, "auth status --hostname github.com"),
+        (Some(Codex), "login status"),
+        (Some(Claude), "auth status"),
+        (Some(Antigravity), "login --status"),
+    ] {
+        assert_eq!(harness::account(p).1.join(" "), expected);
     }
 }
