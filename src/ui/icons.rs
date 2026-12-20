@@ -1,6 +1,6 @@
 //! Small vector strokes, cached per colour and size on FLTK's UI thread.
 use super::*;
-use fltk::{frame::Frame, image::SvgImage};
+use fltk::image::SvgImage;
 use std::{cell::RefCell, collections::HashMap};
 type Glyphs = HashMap<(&'static str, u32, i32), SvgImage>;
 thread_local! { static GLYPHS:RefCell<Glyphs>=RefCell::new(HashMap::new()); }
@@ -81,6 +81,6 @@ pub fn image(name: &'static str, size: i32, color: Color) -> SvgImage {
     })
 }
 pub fn icon(name: &'static str, x: i32, y: i32, size: i32, color: Color) {
-    let mut frame = Frame::new(x, y, size, size, None);
+    let mut frame = lifetime::frame(x, y, size, size);
     frame.draw(move |f| draw(name, f.x(), f.y(), size, color));
 }

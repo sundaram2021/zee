@@ -63,6 +63,31 @@ tree=$(realpath "$ZEE_DATA"/repo-*/*/hello.txt)
 grep -q 'local work' "$tree"
 test ! -e "$(dirname "$tree")/.env"
 echo "Verified local editing, first commit review and isolated worktree"
+# Opt in on an otherwise idle Linux desktop. Compare against a warmed-up
+# process to distinguish bounded font caches from leaks on every repaint.
+if [[ "${ZEE_STRESS_SETTINGS:-0}" = 1 ]]; then
+    for ((i=1; i<=150; i++)); do
+        xdotool key --delay 7 ctrl+comma
+        sleep .055
+        xdotool mousemove --window "$win" 825 134 click --delay 4 1
+        sleep .045
+        xdotool mousemove --window "$win" 925 134 click --delay 4 1
+        sleep .085
+        xdotool key --delay 7 Escape
+        sleep .065
+        if ((i % 15 == 0)); then
+            rss=$(awk '/VmRSS:/{print $2}' "/proc/$pid/status")
+            fds=$(ls "/proc/$pid/fd" | wc -l)
+            echo "Settings cycle $i, $rss KiB RSS, $fds file descriptors"
+            if ((i == 15)); then initial=$rss; handles=$fds; fi
+        fi
+    done
+    sleep .5
+    test "$rss" -lt "$((initial + 512))"
+    test "$fds" -le "$((handles + 1))"
+    test "$(ls "/proc/$pid/task" | wc -l)" = 1
+    if pgrep -P "$pid" >/dev/null; then echo "Child process remained"; exit 1; fi
+fi
 xdotool key ctrl+comma
 sleep .35
 click 716 135 # editor

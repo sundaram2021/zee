@@ -3,7 +3,6 @@ use super::*;
 use fltk::{
     button::Button,
     draw,
-    frame::Frame,
     text::{StyleTableEntry, TextDisplay, WrapMode},
 };
 pub const BG: Color = Color::from_rgbi(16);
@@ -32,7 +31,7 @@ pub fn confirm(text: &str, ok: &str) -> bool {
     dialog::choice2_default(text, "Cancel", ok, "") == Some(1)
 }
 pub fn rect(x: i32, y: i32, w: i32, h: i32, r: i32, c: Color) {
-    let mut f = Frame::new(x, y, w, h, None);
+    let mut f = lifetime::frame(x, y, w, h);
     f.draw(move |b| draw::draw_rbox(b.x(), b.y(), b.w(), b.h(), r, true, c));
 }
 pub fn fitted(text: &str, x: i32, y: i32, w: i32) {
@@ -47,7 +46,7 @@ pub fn fitted(text: &str, x: i32, y: i32, w: i32) {
     }
 }
 pub fn label(x: i32, y: i32, w: i32, h: i32, text: &str, size: i32, color: Color, font: Font) {
-    let mut f = Frame::new(x, y, w, h, None);
+    let mut f = lifetime::frame(x, y, w, h);
     let s = text.replace(['\n', '\r', '\0'], " ");
     f.draw(move |b| {
         draw::set_font(font, size);
@@ -63,7 +62,7 @@ pub fn label(x: i32, y: i32, w: i32, h: i32, text: &str, size: i32, color: Color
     });
 }
 pub fn logo(x: i32, y: i32, size: i32) {
-    let mut f = Frame::new(x, y, size, size, None);
+    let mut f = lifetime::frame(x, y, size, size);
     let mut img =
         fltk::image::PngImage::from_data(include_bytes!("../../assets/128x128.png")).unwrap();
     img.scale(size, size, true, true);
@@ -113,7 +112,7 @@ pub fn button(
         "Archive" => Some("Archive"),
         _ => None,
     };
-    let mut b = Button::new(x, y, w, h, None);
+    let mut b = lifetime::button(x, y, w, h);
     b.set_label(text);
     b.set_frame(FrameType::NoBox);
     b.set_color(bg);
@@ -165,7 +164,7 @@ pub fn style(color: Color, font: Font, size: i32) -> StyleTableEntry {
     StyleTableEntry { color, font, size }
 }
 pub fn display(x: i32, y: i32, w: i32, h: i32, buf: TextBuffer, wrap: bool) -> TextDisplay {
-    let mut d = TextDisplay::new(x, y, w, h, None);
+    let mut d = lifetime::display(x, y, w, h);
     d.set_frame(FrameType::FlatBox);
     d.set_color(BG);
     d.set_text_color(FG);

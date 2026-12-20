@@ -1,5 +1,4 @@
 use super::*;
-use fltk::{browser::HoldBrowser, button::Button};
 use std::{cell::Cell, rc::Rc};
 
 pub(super) enum Source {
@@ -171,8 +170,8 @@ impl Ui {
 }
 
 fn review(files: &[String]) -> bool {
-    let mut win = Window::default()
-        .with_size(640, 462)
+    let mark = lifetime::mark();
+    let mut win = lifetime::modal(0, 0, 640, 462)
         .with_label("First local commit")
         .center_screen();
     win.set_color(BG);
@@ -207,7 +206,7 @@ fn review(files: &[String]) -> bool {
         SUB,
         FONT,
     );
-    let mut list = HoldBrowser::new(24, 112, 592, 272, None);
+    let mut list = lifetime::browser(24, 112, 592, 272);
     list.set_color(SIDE);
     list.set_frame(FrameType::FlatBox);
     list.set_text_size(14);
@@ -217,7 +216,7 @@ fn review(files: &[String]) -> bool {
     }
     let accept = Rc::new(Cell::new(false));
     for (x, title, yes) in [(300, "Cancel", false), (460, "Commit locally", true)] {
-        let mut b = Button::new(x, 404, 156, 38, None);
+        let mut b = lifetime::button(x, 404, 156, 38);
         b.set_frame(FrameType::FlatBox);
         b.set_label(title);
         b.set_color(if yes { ACCENT } else { SOFT });
@@ -232,6 +231,7 @@ fn review(files: &[String]) -> bool {
     win.end();
     win.show();
     while win.shown() && app::wait() {}
+    lifetime::retire(mark);
     app::delete_widget(win);
     accept.get()
 }

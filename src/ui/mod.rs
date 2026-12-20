@@ -2,6 +2,7 @@ mod design;
 mod editor;
 use editor::{Editor, read_range, readonly};
 mod icons;
+mod lifetime;
 mod picker;
 mod preferences;
 mod projects;

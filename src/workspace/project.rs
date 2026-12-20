@@ -188,7 +188,17 @@ fn publish(src: &Path, dst: &Path) -> std::io::Result<()> {
     }
     #[cfg(windows)]
     {
-        fs::rename(src, dst)
+        use std::os::windows::ffi::OsStrExt;
+        let a: Vec<_> = src.as_os_str().encode_wide().chain([0]).collect();
+        let b: Vec<_> = dst.as_os_str().encode_wide().chain([0]).collect();
+        // SAFETY: Both paths are NUL-terminated and valid for the duration
+        // of the call. MoveFileW never requests replacement of a destination.
+        if unsafe { windows_sys::Win32::Storage::FileSystem::MoveFileW(a.as_ptr(), b.as_ptr()) }
+            == 0
+        {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(())
     }
 }
 

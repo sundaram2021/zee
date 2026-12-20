@@ -1,7 +1,7 @@
 //! Keyboard-first switching. File discovery runs only when requested, and
 //! the list is dropped with the dialog. Nothing continuously indexes a repo.
 use super::*;
-use fltk::{browser::HoldBrowser, input::Input};
+use fltk::browser::HoldBrowser;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -37,21 +37,21 @@ fn matches(rows: &[String], query: &str) -> Vec<usize> {
 }
 
 pub(super) fn select(title: &'static str, rows: Vec<String>) -> Option<String> {
-    let mut dialog = Window::default()
-        .with_size(610, 428)
+    let mark = lifetime::mark();
+    let mut dialog = lifetime::modal(0, 0, 610, 428)
         .with_label(title)
         .center_screen();
     dialog.make_modal(true);
     dialog.set_color(BG);
     icons::icon("Find", 20, 22, 20, SUB);
-    let mut input = Input::new(54, 14, 535, 36, None);
+    let mut input = lifetime::input(54, 14, 535, 36);
     input.set_frame(FrameType::FlatBox);
     input.set_color(BG);
     input.set_text_color(FG);
     input.set_text_size(17);
     input.set_cursor_color(ACCENT);
     rect(16, 62, 578, 1, 0, LINE);
-    let mut list = HoldBrowser::new(18, 78, 574, 286, None);
+    let mut list = lifetime::browser(18, 78, 574, 286);
     list.set_frame(FrameType::FlatBox);
     list.set_color(BG);
     list.set_selection_color(HIGHLIGHT);
@@ -133,6 +133,7 @@ pub(super) fn select(title: &'static str, rows: Vec<String>) -> Option<String> {
     dialog.show();
     let _ = input.take_focus();
     while dialog.shown() && app::wait() {}
+    lifetime::retire(mark);
     app::delete_widget(dialog);
     chosen.take()
 }

@@ -145,6 +145,8 @@ cargo build --release --locked
 xvfb-run -a -s "-screen 0 1600x1050x24" bash scripts/smoke.sh
 ~~~
 
+Set **ZEE_STRESS_SETTINGS=1** to add 150 Settings round trips to the desktop test. It checks memory growth after warm-up, open file descriptors, worker threads and child processes.
+
 The Linux interaction tests need Xvfb, xauth, xdotool, xwininfo and Python 3. It uses disposable projects and controlled provider and GitHub commands. It verifies lazy startup, Codex profile selection and sign-in, theme and font changes, the command and file pickers, two agent handoffs with unsent drafts, edits, commits, 40 tab round trips, a real local fast-forward and worktree removal. The second desktop run creates a plain folder, saves a file, reviews the first commit, changes agent settings, refuses unsafe cleanup and tests clone cancellation and automatic opening with a local Git fixture. The screenshots above use a test repository and simulated account responses. The Linux sampler reports Zee and its process tree separately. CPU is measured against one core, with child CPU accounted for when each process exits. The 20 ms samples can miss short-lived processes, and summed resident memory can count shared pages twice.
 
 Two live tests require explicit opt-in. Run them from the repository root.

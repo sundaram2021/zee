@@ -1,5 +1,5 @@
 use super::*;
-use fltk::{browser::HoldBrowser, draw, frame::Frame, text::WrapMode};
+use fltk::{browser::HoldBrowser, draw, text::WrapMode};
 const RAIL: i32 = 222;
 
 pub(super) fn paint(u: &mut Ui) {
@@ -14,6 +14,7 @@ pub(super) fn paint(u: &mut Ui) {
     u.viewer = None;
     u.composer = None;
     u.panels.clear();
+    lifetime::retire(0);
     u.win.clear();
     build_panel(u, pos);
 }
@@ -49,7 +50,7 @@ fn switch_panel(u: &mut Ui, page: Page) {
 fn build_panel(u: &mut Ui, pos: i32) {
     u.win.begin();
     let (w, h) = (u.win.w(), u.win.h());
-    let panel = fltk::group::Group::new(0, 0, w, h, None);
+    let panel = lifetime::panel(0, 0, w, h);
     if u.preferences {
         settings(u, w, h);
     } else if u.page == Page::Setup {
@@ -215,7 +216,7 @@ fn setup(u: &Ui, w: i32, h: i32) {
         SUB,
         FONT,
     );
-    let mut art = Frame::new(x, y + 305, 305, 152, None);
+    let mut art = lifetime::frame(x, y + 305, 305, 152);
     art.draw(|f| {
         let (x, y) = (f.x(), f.y());
         draw::set_draw_color(LINE);
@@ -501,7 +502,7 @@ fn settings(u: &Ui, w: i32, h: i32) {
 }
 
 fn browser(x: i32, y: i32, w: i32, h: i32, bg: Color) -> HoldBrowser {
-    let mut list = HoldBrowser::new(x, y, w, h, None);
+    let mut list = lifetime::browser(x, y, w, h);
     list.set_frame(FrameType::FlatBox);
     list.set_color(bg);
     list.set_selection_color(HIGHLIGHT);
@@ -975,7 +976,7 @@ fn chat(u: &mut Ui, x: i32, w: i32, h: i32) {
         SUB,
         FONT,
     );
-    let mut composer = TextEditor::new(x + 15, y + 34, w - 30, 56, None);
+    let mut composer = lifetime::editor(x + 15, y + 34, w - 30, 56);
     composer.set_frame(FrameType::FlatBox);
     composer.set_color(TILE);
     composer.set_selection_color(HIGHLIGHT);
@@ -1226,7 +1227,7 @@ fn code(u: &mut Ui, x: i32, w: i32, h: i32, pos: i32) {
         ON_ACCENT,
         Ui::save_editor,
     );
-    let mut ed = TextEditor::new(right, 130, ew, h - 183, None);
+    let mut ed = lifetime::editor(right, 130, ew, h - 183);
     ed.set_frame(FrameType::FlatBox);
     ed.set_color(BG);
     ed.set_text_color(FG);
