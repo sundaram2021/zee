@@ -56,3 +56,58 @@ jobs:
           name: zee-${{ matrix.os }}
           path: dist/*
           if-no-files-found: error
+
+  publish:
+    name: Publish Zee v0.5.0
+    needs: native
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      github.repository == 'sundaram2021/zee' &&
+      github.event.before == '57a32297a8e25350b9e260f994676043c9005b03' &&
+      github.event.head_commit.message == 'Release Zee v0.5.0'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Verify the five builds and seven packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          grep -Fx 'version = "0.5.0"' Cargo.toml
+          mkdir bundles
+          for platform in ubuntu-22.04 ubuntu-24.04-arm windows-2025 macos-15 macos-15-intel; do
+            gh run download "$GITHUB_RUN_ID" --name "zee-$platform" --dir bundles
+          done
+          cd bundles
+          cat *.sha256 | tr -d '\r' | LC_ALL=C sort -k2 > SHA256SUMS
+          sha256sum --strict --check SHA256SUMS
+          cut -c67- SHA256SUMS > files
+          diff -u - files <<'PACKAGES'
+          zee-darwin-aarch64.zip
+          zee-darwin-x86_64.zip
+          zee-linux-aarch64.tar.gz
+          zee-linux-x86_64.tar.gz
+          zee-windows-x86_64.zip
+          zee_0.5.0_amd64.deb
+          zee_0.5.0_arm64.deb
+          PACKAGES
+          for file in *.zip; do unzip -tq "$file"; done
+          for file in *.tar.gz; do tar -tzf "$file" | grep -Fx zee; done
+          for file in *.deb; do test "$(dpkg-deb -f "$file" Version)" = 0.5.0; done
+      - name: Publish the tested commit and its checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v0.5.0" --jq '[.[] | select(.ref == "refs/tags/v0.5.0")] | length')" = 0
+          mapfile -t packages < bundles/files
+          gh release create v0.5.0 --target "$GITHUB_SHA" --latest \
+            --title "Zee v0.5.0" --notes-file docs/releases/v0.5.0.md \
+            bundles/SHA256SUMS "${packages[@]/#/bundles/}"
