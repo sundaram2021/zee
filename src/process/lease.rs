@@ -1,0 +1,126 @@
+//! Supervise one private OpenCode server. Losing Zee's stdin pipe also
+//! terminates the server if the desktop process exits unexpectedly.
+use super::*;
+use std::{
+    io::{BufRead, BufReader},
+    sync::mpsc::{Receiver, RecvTimeoutError, Sender},
+    thread::JoinHandle,
+};
+
+enum State {
+    Running(Stop, u64, Option<Sender<()>>),
+    Idle(Option<Duration>),
+    Close,
+}
+
+pub struct Lease {
+    tx: Sender<State>,
+    worker: Option<JoinHandle<()>>,
+}
+
+impl Lease {
+    pub fn start(dir: &Path, password: &str, stop: &Stop, seconds: u64) -> Result<(Self, String)> {
+        ensure!(!stop.load(Ordering::Acquire), "Stopped");
+        let mut cmd = Command::new(executable("opencode")?);
+        scope_credentials(&mut cmd, "opencode");
+        isolate(&mut cmd);
+        let mut child = cmd
+            .current_dir(dir)
+            .args(["serve", "--stdio", "--hostname", "127.0.0.1", "--port", "0"])
+            .env("OPENCODE_PASSWORD", password)
+            .env("NO_COLOR", "1")
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .context("Unable to start OpenCode 2")?;
+        let pipe = child.stdout.take().context("Missing OpenCode pipe")?;
+        let (tx, rx) = mpsc::channel();
+        let (ready, wait) = mpsc::sync_channel(1);
+        thread::spawn(move || {
+            let mut reader = BufReader::new(pipe);
+            let mut line = String::new();
+            if reader.by_ref().take(4096).read_line(&mut line).is_ok() && line.ends_with('\n') {
+                let _ = ready.send(line);
+            }
+            drop(ready);
+            // Never forward the server's private diagnostics or password.
+            let _ = std::io::copy(&mut reader, &mut std::io::sink());
+        });
+        let initial = State::Running(stop.clone(), seconds, None);
+        let worker = thread::spawn(move || supervise(child, rx, initial));
+        let lease = Self {
+            tx,
+            worker: Some(worker),
+        };
+        let line = wait.recv_timeout(Duration::from_secs(20)).context(
+            "OpenCode failed to start. Install OpenCode 2 and check your configuration.",
+        )?;
+        Ok((lease, line))
+    }
+    pub fn resume(&self, stop: &Stop, seconds: u64) -> bool {
+        let (tx, rx) = mpsc::channel();
+        self.tx
+            .send(State::Running(stop.clone(), seconds, Some(tx)))
+            .is_ok()
+            && rx.recv_timeout(Duration::from_secs(2)).is_ok()
+    }
+    pub fn begin_close(&mut self) -> Option<JoinHandle<()>> {
+        let _ = self.tx.send(State::Close);
+        self.worker.take()
+    }
+
+    pub fn idle(&self, timeout: Option<Duration>) -> bool {
+        self.tx.send(State::Idle(timeout)).is_ok()
+    }
+}
+impl Drop for Lease {
+    fn drop(&mut self) {
+        if let Some(t) = self.begin_close() {
+            let _ = t.join();
+        }
+    }
+}
+fn supervise(mut child: Child, rx: Receiver<State>, mut state: State) {
+    let mut since = Instant::now();
+    loop {
+        let event = match &state {
+            State::Close => break,
+            State::Running(stop, seconds, _) => {
+                if stop.load(Ordering::Acquire) || since.elapsed().as_secs() >= *seconds {
+                    stop.store(true, Ordering::Release);
+                    terminate(&mut child);
+                    return;
+                }
+                match rx.recv_timeout(Duration::from_millis(100)) {
+                    Err(RecvTimeoutError::Timeout) => continue,
+                    msg => msg.ok(),
+                }
+            }
+            State::Idle(Some(limit)) => rx.recv_timeout(*limit).ok(),
+            State::Idle(None) => rx.recv().ok(),
+        };
+        let Some(next) = event else { break };
+        if let State::Running(_, _, Some(tx)) = &next {
+            if child.try_wait().ok().flatten().is_some() {
+                return;
+            }
+            let _ = tx.send(());
+        }
+        state = next;
+        since = Instant::now();
+    }
+    // EOF asks OpenCode to flush SQLite and shut down. Escalate only if stuck.
+    drop(child.stdin.take());
+    let deadline = Instant::now() + Duration::from_millis(1500);
+    let mut delay = 2;
+    while Instant::now() < deadline {
+        if child.try_wait().ok().flatten().is_some() {
+            return;
+        }
+        thread::sleep(Duration::from_millis(delay));
+        delay = (delay * 2).min(40);
+    }
+    terminate(&mut child);
+}

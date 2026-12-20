@@ -15,6 +15,7 @@ const ACTIONS: &[&str] = &[
     "Switch to OpenAI Codex",
     "Switch to Claude Code",
     "Switch to Antigravity",
+    "Switch to OpenCode",
     "Settings",
     "New project…",
     "Clone GitHub repository…",

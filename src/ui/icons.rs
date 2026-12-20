@@ -26,6 +26,7 @@ fn path(icon: &str) -> &'static str {
         "Claude Code" => {
             "M12 2v20M2 12h20M5 5l14 14m0-14L5 19M8 3l8 18M3 8l18 8M3 16l18-8M8 21l8-18"
         }
+        "OpenCode" => "M4 3h16v18H4z M9 8h6v8H9z M9 12h6",
         "Antigravity" => "M2 18C8 16 6 4 12 4s4 12 10 14M7 18q5-6 10 0",
         "New chat" => "M5 12h14M12 5v14",
         "Project" => "M2 7a2 2 0 012-2h5l3 3h8a2 2 0 012 2v8a2 2 0 01-2 2H4a2 2 0 01-2-2z",

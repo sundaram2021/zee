@@ -90,13 +90,22 @@ fn build_panel(u: &mut Ui, pos: i32) {
 }
 
 fn accounts(u: &Ui, x: i32, y: i32, w: i32) {
-    for (row, i) in [1usize, 2, 3, 0].into_iter().enumerate() {
+    for (row, i) in [1usize, 2, 3, 4, 0].into_iter().enumerate() {
         let p = i.checked_sub(1).map(|k| ALL[k]);
         let name = p.map(Provider::name).unwrap_or("GitHub");
         let selected = p == Some(u.provider);
         let state = u.accounts[i];
-        let py = y + row as i32 * 54;
+        let py = y + row as i32 * 45;
         let subtitle = match state {
+            Account::Unchecked if p == Some(Provider::OpenCode) => "Use your OpenCode 2 profile",
+            Account::Connected if p == Some(Provider::OpenCode) => {
+                if selected {
+                    "OpenCode 2 · Current agent"
+                } else {
+                    "OpenCode 2 installed"
+                }
+            }
+            Account::Missing if p == Some(Provider::OpenCode) => "Install OpenCode 2",
             Account::Unchecked => {
                 if p.is_some() {
                     "Check your CLI sign-in"
@@ -116,11 +125,11 @@ fn accounts(u: &Ui, x: i32, y: i32, w: i32) {
         if row > 0 {
             rect(x + 44, py, w - 44, 1, 0, LINE);
         }
-        icons::icon(name, x + 4, py + 16, 22, if selected { ACCENT } else { FG });
-        label(x + 44, py + 5, w - 175, 22, name, 14, FG, BOLD);
+        icons::icon(name, x + 4, py + 11, 22, if selected { ACCENT } else { FG });
+        label(x + 44, py + 1, w - 175, 22, name, 14, FG, BOLD);
         label(
             x + 44,
-            py + 27,
+            py + 21,
             w - 153,
             20,
             subtitle,
@@ -132,6 +141,20 @@ fn accounts(u: &Ui, x: i32, y: i32, w: i32) {
             },
             FONT,
         );
+        if p == Some(Provider::OpenCode) && !matches!(state, Account::Checking | Account::Missing) {
+            button(x + w - 177, py + 6, 82, 32, "Connect", TILE, FG, move |u| {
+                u.idle()?;
+                if crate::process::executable("opencode").is_err() {
+                    open_url(harness::account(p).3)?;
+                } else {
+                    harness::opencode::release_async();
+                    harness::login(p)?;
+                    u.notice = "Finish OpenCode login in your terminal.".into();
+                    u.redraw = true;
+                }
+                Ok(())
+            });
+        }
         let action = match state {
             Account::Missing => "Install",
             Account::SignIn => "Connect",
@@ -142,7 +165,7 @@ fn accounts(u: &Ui, x: i32, y: i32, w: i32) {
         };
         button(
             x + w - 88,
-            py + 11,
+            py + 6,
             88,
             32,
             action,
@@ -195,7 +218,7 @@ fn setup(u: &Ui, w: i32, h: i32) {
         Ui::toggle_settings,
     );
     label(x, y + 99, 326, 49, "One workspace.", 31, FG, BOLD);
-    label(x, y + 144, 326, 49, "Three agents.", 31, ACCENT, BOLD);
+    label(x, y + 144, 326, 49, "Four agents.", 31, ACCENT, BOLD);
     label(
         x,
         y + 216,
@@ -1001,12 +1024,13 @@ fn chat(u: &mut Ui, x: i32, w: i32, h: i32) {
     }
     u.composer = Some(composer);
     rect(x + 14, y + 95, w - 28, 1, 0, LINE);
+    let step = ((w - 133) / ALL.len() as i32).min(133);
     for (i, p) in ALL.into_iter().enumerate() {
         let selected = u.provider == p;
         button(
-            x + 12 + i as i32 * 133,
+            x + 12 + i as i32 * step,
             y + 106,
-            128,
+            step - 5,
             36,
             p.name(),
             if selected { TINT } else { TILE },

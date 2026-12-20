@@ -52,7 +52,7 @@ struct Ui {
     repo: Option<Repo>,
     chats: Vec<Chat>,
     selected: Option<usize>,
-    accounts: [Account; 4],
+    accounts: [Account; ALL.len() + 1],
     provider: Provider,
     page: Page,
     panels: Vec<(Page, fltk::group::Group)>,
@@ -91,6 +91,51 @@ struct Ui {
     failures: u32,
     rotation: usize,
     archive: bool,
+}
+// Worker threads must never show native dialogs. Only grant the exact
+// current request once, and fail closed if its context cannot be displayed.
+pub(crate) fn approve_opencode(data: &serde_json::Value, stop: &Stop) -> bool {
+    let Some(action) = data["action"].as_str() else {
+        return false;
+    };
+    let Some(resources) = data["resources"].as_array() else {
+        return false;
+    };
+    let details = format!(
+        "{action}\n{}",
+        resources
+            .iter()
+            .map(|r| r.to_string())
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+    if details.is_empty() || details.len() > 1500 || details.chars().any(|c| c == '\0') {
+        return false;
+    }
+    let cancelled = stop.clone();
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    post(move |u| {
+        let current = u
+            .stop
+            .as_ref()
+            .is_some_and(|s| std::sync::Arc::ptr_eq(s, &cancelled));
+        let allow = current
+            && !cancelled.load(Ordering::Acquire)
+            && confirm(
+                &format!("OpenCode requests permission\n\n{details}"),
+                "Allow once",
+            );
+        let _ = tx.send(allow);
+        Ok(())
+    });
+    while !stop.load(Ordering::Acquire) {
+        match rx.recv_timeout(Duration::from_millis(150)) {
+            Ok(v) => return v,
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return false,
+            _ => {}
+        }
+    }
+    false
 }
 pub fn run() -> Result<()> {
     let app = app::App::default().with_scheme(app::Scheme::Gtk);
@@ -207,7 +252,7 @@ pub fn run() -> Result<()> {
         repo: None,
         chats: vec![],
         selected: None,
-        accounts: [Account::Unchecked; 4],
+        accounts: [Account::Unchecked; ALL.len() + 1],
         provider: Provider::Codex,
         page: Page::Setup,
         panels: vec![],
@@ -294,6 +339,7 @@ pub fn run() -> Result<()> {
             paint(&mut u)
         }
     }
+    harness::opencode::release();
     Ok(())
 }
 
@@ -369,6 +415,11 @@ impl Ui {
     }
     fn save_settings(&mut self, next: Settings) -> Result<()> {
         workspace::save(&self.home.join("settings.json"), &next)?;
+        if self.settings.agents[Provider::OpenCode as usize].power
+            != next.agents[Provider::OpenCode as usize].power
+        {
+            harness::opencode::release_async();
+        }
         self.settings = next;
         theme::apply(self.settings.theme.dark(self.system_dark));
         self.detect_theme(true);
@@ -482,6 +533,7 @@ impl Ui {
         self.select_preserving_draft(i)
     }
     fn select_preserving_draft(&mut self, i: Option<usize>) -> Result<()> {
+        harness::opencode::release_async();
         self.selected = i;
         self.editor.reset();
         self.editor_cursor = 0;
@@ -637,6 +689,7 @@ impl Ui {
             self.repo()?.write(&c)?;
             self.chats[i] = c;
         }
+        harness::opencode::release_async();
         self.provider = p;
         self.notice.clear();
         self.redraw = true;

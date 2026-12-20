@@ -43,6 +43,7 @@ pub(super) fn clone(u: &mut Ui) -> Result<()> {
 
 impl Ui {
     pub(super) fn open_project(&mut self, source: Source, start: bool) {
+        harness::opencode::release_async();
         let home = self.home.clone();
         self.busy = true;
         self.page = Page::Setup;

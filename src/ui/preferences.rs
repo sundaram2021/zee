@@ -182,9 +182,9 @@ fn agents(u: &Ui, x: i32, y: i32) {
     for (i, p) in ALL.into_iter().enumerate() {
         let active = u.profile == i;
         button(
-            x + 254 * i as i32,
+            x + 189 * i as i32,
             y + 75,
-            238,
+            179,
             39,
             p.name(),
             if active { TINT } else { SIDE },
@@ -198,6 +198,7 @@ fn agents(u: &Ui, x: i32, y: i32) {
     }
     let i = u.profile;
     let s = &u.settings.agents[i];
+    let open = ALL[i] == Provider::OpenCode;
     let model = if s.model.is_empty() {
         "Provider default"
     } else {
@@ -211,7 +212,11 @@ fn agents(u: &Ui, x: i32, y: i32) {
     for (row, (name, info, value)) in [
         (
             "Model",
-            "Use a model ID or alias supported by your account.",
+            if open {
+                "Use provider/model or leave the OpenCode default."
+            } else {
+                "Use a model ID or alias supported by your account."
+            },
             model,
         ),
         (
@@ -256,12 +261,20 @@ fn agents(u: &Ui, x: i32, y: i32) {
             let p = ALL[i];
             match row {
                 0 => {
-                    let Some(name) =
-                        dialog::input_default("Model ID · clear for your CLI default", &opt.model)
-                    else {
+                    let Some(name) = dialog::input_default(
+                        if open {
+                            "OpenCode provider/model · clear for default"
+                        } else {
+                            "Model ID · clear for your CLI default"
+                        },
+                        &opt.model,
+                    ) else {
                         return Ok(());
                     };
                     opt.model = name.trim().into();
+                    if open && opt.model.is_empty() {
+                        opt.effort.clear();
+                    }
                 }
                 1 => {
                     let Some(choice) = picker::select(
@@ -287,26 +300,52 @@ fn agents(u: &Ui, x: i32, y: i32) {
         })
         .set_tooltip(value);
     }
-    label(
-        x,
-        y + 505,
-        590,
-        24,
-        "Availability depends on your model, account and CLI version.",
-        13,
-        SUB,
-        FONT,
-    );
-    label(
-        x,
-        y + 530,
-        590,
-        24,
-        "Applies to the next request. Provider permissions stay in force.",
-        13,
-        SUB,
-        FONT,
-    );
+    if open {
+        use harness::opencode::Power;
+        let (mode, desc) = match s.power {
+            Power::Eco => ("Eco", "Shut down after each reply."),
+            Power::Balanced => ("Balanced", "Keep warm for 30 seconds."),
+            Power::Performance => ("Performance", "Keep warm in this chat until you switch."),
+        };
+        label(x, y + 501, 330, 24, "OpenCode power", 15, FG, BOLD);
+        label(x, y + 525, 359, 22, desc, 13, SUB, FONT);
+        button(x + 362, y + 511, 226, 34, mode, TINT, ACCENT, move |u| {
+            let mut next = u.settings.clone();
+            next.agents[i].power = match picker::select(
+                "OpenCode power",
+                vec!["Eco".into(), "Balanced".into(), "Performance".into()],
+            )
+            .as_deref()
+            {
+                Some("Eco") => Power::Eco,
+                Some("Balanced") => Power::Balanced,
+                Some("Performance") => Power::Performance,
+                _ => return Ok(()),
+            };
+            u.save_settings(next)
+        });
+    } else {
+        label(
+            x,
+            y + 505,
+            590,
+            24,
+            "Availability depends on your model, account and CLI version.",
+            13,
+            SUB,
+            FONT,
+        );
+        label(
+            x,
+            y + 530,
+            590,
+            24,
+            "Applies to the next request. Provider permissions stay in force.",
+            13,
+            SUB,
+            FONT,
+        );
+    }
     button(
         x + 610,
         y + 511,

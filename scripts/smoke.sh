@@ -74,6 +74,7 @@ grep -q 'handoff received by Claude' "$ZEE_FIXTURE/google"
 grep -q 'found the entry point' "$ZEE_FIXTURE/google"
 echo '{"event":"result","result":{"status":"SUCCESS","response":"handoff received by Google"}}'
 C
+cp scripts/opencode_fixture.py "$base/bin/opencode"
 chmod +x "$base"/bin/*
 target/release/zee "$root" &
 pid=$!
@@ -165,7 +166,25 @@ handoff 459 'handoff received by Claude'
 handoff 590 'handoff received by Google'
 test "$(grep -c 'Please continue' "$ZEE_DATA"/repo-*/*.jsonl)" -eq 2
 test "$(git -C "$root" worktree list | wc -l)" -eq 2
-echo "Verified two handoffs and one shared worktree with CLI fixtures"
+test ! -f "$base/checked-opencode"
+handoff 717 'OpenCode received'
+test ! -e "$base/native.pid"
+grep -q 'handoff received by Google' "$base/native-prompt"
+grep -q 'handoff received by Claude' "$base/native-prompt"
+grep -q 'found the entry point' "$base/native-prompt"
+# Exercise one-time permissions through the native confirmation dialog.
+click_zee 340 650
+xdotool type --delay 8 'approve'
+xdotool key ctrl+Return
+sleep .8
+accept_dialog
+sleep .4
+test "$(grep -c 'OpenCode received' "$ZEE_DATA"/repo-*/*.jsonl)" = 2
+test ! -e "$base/native.pid"
+handoff 327 'I found the entry point'
+grep -q 'OpenCode received' "$base/received"
+test "$(git -C "$root" worktree list|wc -l)" = 2
+echo "Verified four agent handoffs, draft continuity, permission approval and Eco shutdown"
 click_zee 387 32
 click_zee 279 139 # parent
 click_zee 279 139 # src/

@@ -1,3 +1,4 @@
+pub mod opencode;
 use crate::{
     process::{self, Stop},
     workspace::{Chat, Repo},
@@ -18,14 +19,21 @@ pub enum Provider {
     Codex,
     Claude,
     Antigravity,
+    OpenCode,
 }
-pub const ALL: [Provider; 3] = [Provider::Codex, Provider::Claude, Provider::Antigravity];
+pub const ALL: [Provider; 4] = [
+    Provider::Codex,
+    Provider::Claude,
+    Provider::Antigravity,
+    Provider::OpenCode,
+];
 impl Provider {
     pub fn name(self) -> &'static str {
         match self {
             Self::Codex => "OpenAI Codex",
             Self::Claude => "Claude Code",
             Self::Antigravity => "Antigravity",
+            Self::OpenCode => "OpenCode",
         }
     }
     pub fn cli(self) -> &'static str {
@@ -33,6 +41,7 @@ impl Provider {
             Self::Codex => "codex",
             Self::Claude => "claude",
             Self::Antigravity => "agy",
+            Self::OpenCode => "opencode",
         }
     }
     pub fn efforts(self) -> &'static [&'static str] {
@@ -47,6 +56,9 @@ impl Provider {
                 "max",
                 "ultracode",
             ],
+            Self::OpenCode => &[
+                "default", "minimal", "low", "medium", "high", "xhigh", "max",
+            ],
             Self::Antigravity => &["default", "low", "medium", "high", "xhigh", "max"],
         }
     }
@@ -60,6 +72,7 @@ pub struct Options {
     pub plan: bool,
     pub extended: bool,
     pub duration: DurationLimit,
+    pub power: opencode::Power,
 }
 
 #[derive(Debug, Copy, Clone, Default, Serialize, Deserialize)]
@@ -84,11 +97,26 @@ impl Options {
             self.effort.is_empty() || p.efforts().contains(&self.effort.as_str()),
             "Invalid effort for this agent"
         );
+        if p == Provider::OpenCode {
+            ensure!(
+                self.model.is_empty()
+                    || self
+                        .model
+                        .split_once('/')
+                        .is_some_and(|(a, b)| !a.is_empty() && !b.is_empty()),
+                "Use provider/model for OpenCode"
+            );
+            ensure!(
+                !self.model.is_empty() || self.effort.is_empty() || self.effort == "default",
+                "Set an OpenCode model before choosing effort"
+            );
+        }
         Ok(())
     }
     fn args(&self, p: Provider) -> Result<Vec<String>> {
         self.validate(p)?;
         let mut args: Vec<String> = match p {
+            Provider::OpenCode => bail!("OpenCode uses the native server API"),
             Provider::Codex => vec![
                 "exec",
                 "--ephemeral",
@@ -180,6 +208,12 @@ pub fn account(
             "claude auth login",
             "https://code.claude.com/docs/en/setup",
         ),
+        Some(Provider::OpenCode) => (
+            "opencode",
+            &["--version"],
+            "opencode auth login --standalone",
+            "https://opencode.ai/docs/",
+        ),
         Some(Provider::Antigravity) => (
             "agy",
             &["login", "--status"],
@@ -204,6 +238,16 @@ pub fn check(p: Option<Provider>) -> Account {
     match process::run(&dir, exe, args, None, &Stop::default(), 15, |_| Ok(())) {
         Ok(out) => {
             let status = String::from_utf8_lossy(&out).to_lowercase();
+            if p == Some(Provider::OpenCode) {
+                return if status
+                    .split_whitespace()
+                    .any(|v| v.trim_start_matches('v').starts_with("2."))
+                {
+                    Account::Connected
+                } else {
+                    Account::Missing
+                };
+            }
             if serde_json::from_slice::<Value>(&out).is_ok_and(|v| v["loggedIn"] == false)
                 || status.contains("not logged in")
                 || status.contains("not authenticated")
@@ -423,12 +467,13 @@ impl Handoff {
             }
         }
     }
-    fn load(path: &Path, instruction: &str, budget: usize) -> Result<Self> {
+    fn load(path: &Path, instruction: &str, budget: usize, offset: u64) -> Result<Self> {
         let mut context = Self::default();
         if !path.try_exists()? {
             return Ok(context);
         }
         let mut reader = BufReader::new(File::open(path)?);
+        reader.seek(SeekFrom::Start(offset))?;
         let mut line = Vec::new();
         let mut pending: Option<Message> = None;
         while let Some(message) = read_message(&mut reader, &mut line)? {
@@ -460,7 +505,14 @@ impl Handoff {
 
 #[cfg(test)]
 pub fn prompt(repo: &Repo, c: &Chat, instruction: &str) -> Result<String> {
-    make_prompt(repo, c, instruction, &Options::default(), &repo.checked(c)?)
+    make_prompt(
+        repo,
+        c,
+        instruction,
+        &Options::default(),
+        &repo.checked(c)?,
+        0,
+    )
 }
 fn make_prompt(
     repo: &Repo,
@@ -468,6 +520,7 @@ fn make_prompt(
     instruction: &str,
     options: &Options,
     dir: &Path,
+    offset: u64,
 ) -> Result<String> {
     let prior = Handoff::load(
         &repo.log(c),
@@ -477,6 +530,7 @@ fn make_prompt(
         } else {
             96 * 1024
         },
+        offset,
     )?;
     let messages: Vec<_> = prior
         .goal
@@ -664,9 +718,15 @@ pub fn run_turn(
     );
     let dir = repo.checked(c)?;
     let p = c.provider;
-    let args = options.args(p)?;
-    let flags: Vec<_> = args.iter().map(String::as_str).collect();
-    let context = make_prompt(repo, c, instruction, options, &dir)?;
+    options.validate(p)?;
+    let mut native = if p == Provider::OpenCode {
+        Some(opencode::Session::open(repo, c, &dir, options, stop)?)
+    } else {
+        opencode::release();
+        None
+    };
+    let offset = native.as_ref().map_or(0, |s| s.offset);
+    let context = make_prompt(repo, c, instruction, options, &dir, offset)?;
     let input = match p {
         Provider::Antigravity => format!(
             "{}\n",
@@ -678,16 +738,24 @@ pub fn run_turn(
     append(&log, "You", instruction)?;
     let mut stream = Stream::default();
     let result = (|| {
-        process::run(
-            &dir,
-            p.cli(),
-            &flags,
-            Some(input.into_bytes()),
-            stop,
-            options.seconds(),
-            |part| stream.parse(p, part, &mut publish),
-        )?;
-        stream.parse(p, b"\n", &mut publish)?;
+        if let Some(session) = native.as_mut() {
+            ensure!(repo.checked(c)? == dir, "Worktree changed during startup");
+            session.prompt(&input, stop, |part| stream.push(part, &mut publish))?;
+            stream.finished = true;
+        } else {
+            let args = options.args(p)?;
+            let flags: Vec<_> = args.iter().map(String::as_str).collect();
+            process::run(
+                &dir,
+                p.cli(),
+                &flags,
+                Some(input.into_bytes()),
+                stop,
+                options.seconds(),
+                |part| stream.parse(p, part, &mut publish),
+            )?;
+            stream.parse(p, b"\n", &mut publish)?;
+        }
         ensure!(
             stream.finished && stream.nonblank,
             "Provider exited without a complete reply"
@@ -701,6 +769,11 @@ pub fn run_turn(
             format!("{} (interrupted)", p.name())
         };
         stream.persist(&log, &role)?;
+        if result.is_ok()
+            && let Some(session) = native.take()
+        {
+            session.save(&log, options)?;
+        }
     }
     if result.is_err() {
         append(
@@ -733,7 +806,11 @@ mod stream_tests {
             full.push_str(&msg.text);
         }
         assert_eq!(full, answer);
-        assert!(Handoff::load(&target, "continue", CHUNK)?.recent.is_empty());
+        assert!(
+            Handoff::load(&target, "continue", CHUNK, 0)?
+                .recent
+                .is_empty()
+        );
         Ok(())
     }
     #[test]
@@ -811,7 +888,15 @@ mod profiles {
                 plan: true,
                 extended: true,
                 duration: DurationLimit::Manual,
+                ..Options::default()
             };
+            if p == Provider::OpenCode {
+                assert!(opt.validate(p).is_err());
+                opt.model = "provider/model".into();
+                opt.validate(p)?;
+                assert!(opt.args(p).is_err());
+                continue;
+            }
             let args = opt.args(p)?.join(" ");
             assert!(args.contains("--model model-name") && args.contains("max"));
             assert!(!args.contains("bypass") && !args.contains("danger"));

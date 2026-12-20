@@ -28,12 +28,20 @@ impl Theme {
 #[serde(default)]
 pub(super) struct Settings {
     pub theme: Theme,
-    pub agents: [harness::Options; 3],
+    #[serde(deserialize_with = "read_agents")]
+    pub agents: [harness::Options; ALL.len()],
     pub editor_size: i32,
     pub restore: bool,
     pub auto_sync: bool,
     pub line_numbers: bool,
     pub wrap: bool,
+}
+// Existing settings have three slots in stable provider order.
+fn read_agents<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<[harness::Options; ALL.len()], D::Error> {
+    let mut saved = Vec::<harness::Options>::deserialize(d)?.into_iter();
+    Ok(std::array::from_fn(|_| saved.next().unwrap_or_default()))
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -196,6 +204,20 @@ mod tests {
         assert_eq!(Settings::load(dir.path()).editor_size, 22);
         fs::write(file, b"oops")?;
         assert_eq!(Settings::load(dir.path()).theme, Theme::System);
+        Ok(())
+    }
+    #[test]
+    fn three_agent_profiles_migrate_to_eco() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        fs::write(
+            dir.path().join("settings.json"),
+            r#"{"theme":"Dark","agents":[{"model":"custom"},{"plan":true},{"extended":true}]}"#,
+        )?;
+        let s = Settings::load(dir.path());
+        assert_eq!(s.theme, Theme::Dark);
+        assert_eq!(s.agents[0].model, "custom");
+        assert!(s.agents[1].plan && s.agents[2].extended);
+        assert_eq!(s.agents[3].power, harness::opencode::Power::Eco);
         Ok(())
     }
     #[test]

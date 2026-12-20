@@ -13,6 +13,36 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub mod lease;
+
+fn isolate(cmd: &mut Command) {
+    // Never let a parent hook or editor redirect Git away from this checkout.
+    for key in [
+        "GIT_DIR",
+        "GIT_INDEX_FILE",
+        "GIT_COMMON_DIR",
+        "GIT_WORK_TREE",
+        "GIT_PREFIX",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_CONFIG_COUNT",
+        "GIT_CONFIG_PARAMETERS",
+        "GH_REPO",
+    ] {
+        cmd.env_remove(key);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+}
+
 pub type Stop = Arc<AtomicBool>;
 
 pub fn executable(name: &str) -> Result<PathBuf> {
@@ -32,6 +62,7 @@ pub fn executable(name: &str) -> Result<PathBuf> {
             ".local/bin",
             ".cargo/bin",
             ".antigravity/bin",
+            ".opencode/bin",
             ".npm-global/bin",
             "AppData/Roaming/npm",
         ] {
@@ -86,7 +117,22 @@ pub fn call(dir: &Path, name: &str, args: &[&str]) -> Result<String> {
 // subprocesses. This is defense in depth. Tool permissions still come from
 // the CLI and operating system, and the user controls the rest of PATH.
 pub fn scope_credentials(cmd: &mut Command, name: &str) {
+    for key in [
+        "OPENCODE_PASSWORD",
+        "OPENCODE_SERVER_PASSWORD",
+        "OPENCODE_SERVER_USERNAME",
+    ] {
+        cmd.env_remove(key);
+    }
     for (owner, keys) in [
+        (
+            "opencode",
+            &[
+                "OPENCODE_API_KEY",
+                "OPENCODE_GO_API_KEY",
+                "OPENCODE_AUTH_CONTENT",
+            ][..],
+        ),
         (
             "codex",
             &[
@@ -198,31 +244,7 @@ pub fn run(
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_PAGER", "cat")
         .env("GH_PAGER", "cat");
-    // Never let a parent hook or editor redirect Git away from this checkout.
-    for key in [
-        "GIT_DIR",
-        "GIT_INDEX_FILE",
-        "GIT_COMMON_DIR",
-        "GIT_WORK_TREE",
-        "GIT_PREFIX",
-        "GIT_OBJECT_DIRECTORY",
-        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-        "GIT_CONFIG_COUNT",
-        "GIT_CONFIG_PARAMETERS",
-        "GH_REPO",
-    ] {
-        cmd.env_remove(key);
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        cmd.process_group(0);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x08000000);
-    }
+    isolate(&mut cmd);
     // Linux may still see a newly installed CLI or test executable as open
     // for writing. Retry only an OS refusal before the program has started.
     let mut attempts = 0;

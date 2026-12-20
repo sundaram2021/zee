@@ -96,6 +96,7 @@ pub fn button(
         "Open workspace" => Some("Next"),
         "OpenAI Codex" => Some("OpenAI Codex"),
         "Claude Code" => Some("Claude Code"),
+        "OpenCode" => Some("OpenCode"),
         "Antigravity" => Some("Antigravity"),
         "Commit all" => Some("Commit all"),
         "Push" => Some("Push"),

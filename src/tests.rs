@@ -570,6 +570,7 @@ fn account_checks_use_portable_cli_flags() {
         (Some(Codex), "login status"),
         (Some(Claude), "auth status"),
         (Some(Antigravity), "login --status"),
+        (Some(OpenCode), "--version"),
     ] {
         assert_eq!(harness::account(p).1.join(" "), expected);
     }
@@ -694,8 +695,11 @@ fn live_provider_handoff() -> Result<()> {
         println!("{} account: {state:?}", p.name());
         blocked |= state != harness::Account::Connected;
     }
-    anyhow::ensure!(!blocked, "Connect all three CLI accounts first");
-    for (i, p) in [Codex, Claude, Antigravity, Codex].into_iter().enumerate() {
+    anyhow::ensure!(!blocked, "Connect all four agents first");
+    for (i, p) in [Codex, Claude, Antigravity, OpenCode, Codex]
+        .into_iter()
+        .enumerate()
+    {
         c.provider = p;
         repo.write(&c)?;
         let restored = Repo::open(&repo.root, &d.path().join("data"))?;
@@ -722,7 +726,7 @@ fn live_provider_handoff() -> Result<()> {
         println!("{} passed turn {}", p.name(), i + 1);
         assert!(repo.status(chat)?.is_empty());
     }
-    assert_eq!(harness::history(&repo.log(&c))?.0.len(), 8);
+    assert_eq!(harness::history(&repo.log(&c))?.0.len(), 10);
     repo.finish(&mut c, None)?;
     assert!(!repo.tree(&c).exists());
     Ok(())
@@ -773,5 +777,158 @@ fn cleanup_recovers_missing_metadata_and_never_removes_unrelated_checkouts() -> 
     r.finish(&mut list[0], None)?;
     assert!(r.managed()?.is_empty());
     assert!(fake.is_dir() && other.join("file.rs").is_file());
+    Ok(())
+}
+
+#[test]
+#[ignore = "Run via scripts/opencode_check.py with an installed OpenCode 2 binary and loopback fixture"]
+fn native_opencode_loopback() -> Result<()> {
+    use harness::{
+        Options,
+        opencode::{self, Power},
+    };
+    let url = std::env::var("ZEE_TEST_MODEL")?;
+    anyhow::ensure!(url.starts_with("http://127.0.0.1:"));
+    let (d, r) = fixture()?;
+    let config = serde_json::json!({"model":"fixture/test","providers":{"fixture":{
+        "name":"Test","package":"@opencode/ai/providers/openai-compatible",
+        "env":["ZEE_FAKE_KEY"],"settings":{"baseURL":url},"models":{"test":{"name":"Test"}}}}});
+    fs::write(r.root.join("opencode.json"), serde_json::to_vec(&config)?)?;
+    call(&r.root, "git", &["add", "opencode.json"])?;
+    call(&r.root, "git", &["commit", "-qm", "loopback"])?;
+    assert_eq!(harness::check(Some(OpenCode)), harness::Account::Connected);
+    let mut c = r.create("fourth agent", OpenCode)?;
+    c.notes = "pinned-α".into();
+    r.write(&c)?;
+    let log = r.log(&c);
+    harness::append(&log, "You", "original goal")?;
+    harness::append(&log, "OpenAI Codex", "codex-42")?;
+    harness::append(&log, "Claude Code", "claude-31")?;
+    harness::append(&log, "Antigravity", "agy-87")?;
+    let link = r.data.join(format!("{}.opencode", c.id));
+    let mut id = String::new();
+    for i in 0..5 {
+        let restored = Repo::open(&r.root, &d.path().join("data"))?;
+        let chat = restored.chats()?.remove(0);
+        assert_eq!(restored.checked(&chat)?, r.tree(&c));
+        let mut answer = String::new();
+        let options = Options {
+            model: "fixture/test".into(),
+            power: match i {
+                2 | 3 => Power::Balanced,
+                4 => Power::Performance,
+                _ => Power::Eco,
+            },
+            ..Default::default()
+        };
+        let t = std::time::Instant::now();
+        harness::run_turn(
+            &restored,
+            &chat,
+            &format!("test-turn-{i}"),
+            &Stop::default(),
+            &options,
+            |s| answer.push_str(s),
+        )?;
+        println!(
+            "OpenCode turn {i} {:?}, {:?} elapsed",
+            options.power,
+            t.elapsed()
+        );
+        assert_eq!(answer, format!("verified-{i} ✓"));
+        let bookmark: serde_json::Value = serde_json::from_slice(&fs::read(&link)?)?;
+        if i == 0 {
+            id = bookmark["id"].as_str().unwrap().into();
+        }
+        assert_eq!(bookmark["id"], id);
+        assert_eq!(
+            fs::metadata(&log)?.len(),
+            bookmark["offset"].as_u64().unwrap()
+        );
+        if i == 0 {
+            harness::append(&log, "You", "next step")?;
+            harness::append(&log, "Claude Code", "intervening-56")?;
+        }
+    }
+    opencode::release();
+    c.provider = Antigravity;
+    let outgoing = harness::prompt(&r, &c, "continue")?;
+    for token in [
+        "pinned-α",
+        "codex-42",
+        "verified-0 ✓",
+        "verified-4 ✓",
+        "intervening-56",
+    ] {
+        assert!(outgoing.contains(token));
+    }
+    assert!(r.status(&c)?.is_empty());
+    r.finish(&mut c, None)?;
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn opencode_native_failures_stop_and_context_integrity() -> Result<()> {
+    use crate::process;
+    use std::{
+        os::unix::fs::PermissionsExt,
+        sync::atomic::Ordering,
+        time::{Duration, Instant},
+    };
+    let (d, repo) = fixture()?;
+    let script = d.path().join("opencode");
+    fs::write(&script, include_str!("../scripts/opencode_fixture.py"))?;
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o700))?;
+    process::TEST_BIN.with(|p| *p.borrow_mut() = Some(d.path().to_owned()));
+    let mut chat = repo.create("streaming", OpenCode)?;
+    chat.notes = "pinned work".into();
+    repo.write(&chat)?;
+    let link = repo.data.join(format!("{}.opencode", chat.id));
+    let turn = |message: &str, stop: &Stop| {
+        let mut answer = String::new();
+        harness::turn(&repo, &chat, message, stop, |s| answer.push_str(s)).map(|()| answer)
+    };
+    let first = turn("ready", &Stop::default())?;
+    assert_eq!(first, "OpenCode received ✓");
+    assert!(!d.path().join("native.pid").exists());
+    let data = d.path().join("session.json");
+    let mut wrong: serde_json::Value = serde_json::from_slice(&fs::read(&data)?)?;
+    wrong["location"]["directory"] = serde_json::json!(repo.root);
+    save(&data, &wrong)?;
+    assert!(turn("do not forward", &Stop::default()).is_err());
+    assert!(!fs::read_to_string(d.path().join("native-prompt"))?.contains("do not forward"));
+    fs::remove_file(&data)?;
+    assert_eq!(turn("recover", &Stop::default())?, first);
+    assert!(fs::read_to_string(d.path().join("native-prompt"))?.contains("ready"));
+    for kind in ["fail", "drop", "bad"] {
+        let e = turn(kind, &Stop::default()).unwrap_err();
+        assert!(!e.to_string().contains("sk-proj"));
+        assert!(!link.exists());
+    }
+    let stop = Stop::default();
+    let trigger = stop.clone();
+    let marker = d.path().join("native-prompt");
+    let start = Instant::now();
+    let t = thread::spawn(move || {
+        for _ in 0..100 {
+            if fs::read_to_string(&marker).is_ok_and(|s| s.ends_with("stall")) {
+                break;
+            }
+            thread::sleep(Duration::from_millis(25));
+        }
+        thread::sleep(Duration::from_millis(80));
+        trigger.store(true, Ordering::Release);
+    });
+    assert!(turn("stall", &stop).is_err());
+    t.join().unwrap();
+    assert!(start.elapsed() < Duration::from_secs(6));
+    assert_eq!(turn("again", &Stop::default())?, first);
+    let prompt = fs::read_to_string(d.path().join("native-prompt"))?;
+    assert!(prompt.contains("pinned work"));
+    for hidden in ["unfinished", "partial", "private", "unrelated", "sk-proj-"] {
+        assert!(!prompt.contains(hidden));
+    }
+    process::TEST_BIN.with(|p| *p.borrow_mut() = None);
     Ok(())
 }

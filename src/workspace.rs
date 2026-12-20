@@ -324,6 +324,7 @@ impl Repo {
     // Git ignores ignored files when removing worktrees. Check them explicitly.
     // Keep the branch as a recovery point even after the checkout is gone.
     pub fn finish(&self, c: &mut Chat, merged_head: Option<&str>) -> Result<()> {
+        crate::harness::opencode::release_for(&self.tree(c));
         ensure!(!self.local, "Not a worktree");
         let _guard = self.lock_worktrees()?;
         let dir = self.checked(c)?;
