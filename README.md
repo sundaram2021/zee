@@ -39,17 +39,21 @@ Ask Codex why a test fails. Switch to OpenCode and type **“Fix it and run the 
 
 ## Install
 
-Sign in to GitHub, open the latest successful run in [main branch builds](https://github.com/sundaram2021/zee/actions/workflows/ci.yml?query=branch%3Amain+event%3Apush) and scroll to **Artifacts**. Download and extract the archive for your platform.
+Choose your download for [Zee v0.5.0](https://github.com/sundaram2021/zee/releases/tag/v0.5.0). No GitHub sign-in is required to download a release.
 
-| Platform | Artifact | Open or install |
+| Platform | Download | Getting started |
 | --- | --- | --- |
-| Windows x64 | `zee-windows-2025` | Extract the portable ZIP and run `Zee.exe` |
-| macOS Apple silicon | `zee-macos-15` | Extract the app ZIP and move `Zee.app` to Applications |
-| macOS Intel | `zee-macos-15-intel` | Extract the app ZIP and move `Zee.app` to Applications |
-| Linux x64 | `zee-ubuntu-22.04` | Use the `.deb` on Debian or Ubuntu, or extract the tarball and run `./zee` |
-| Linux ARM64 | `zee-ubuntu-24.04-arm` | Choose the ARM64 Debian package or tarball |
+| Windows x64 | [Portable ZIP](https://github.com/sundaram2021/zee/releases/download/v0.5.0/zee-windows-x86_64.zip) | Extract the ZIP and run `Zee.exe` |
+| macOS Apple silicon | [App ZIP](https://github.com/sundaram2021/zee/releases/download/v0.5.0/zee-darwin-aarch64.zip) | Extract the ZIP and move `Zee.app` to Applications |
+| macOS Intel | [App ZIP](https://github.com/sundaram2021/zee/releases/download/v0.5.0/zee-darwin-x86_64.zip) | Extract the ZIP and move `Zee.app` to Applications |
+| Linux x64 | [Debian package](https://github.com/sundaram2021/zee/releases/download/v0.5.0/zee_0.5.0_amd64.deb) · [Tarball](https://github.com/sundaram2021/zee/releases/download/v0.5.0/zee-linux-x86_64.tar.gz) | Install the `.deb` or extract the tarball and run `./zee` |
+| Linux ARM64 | [Debian package](https://github.com/sundaram2021/zee/releases/download/v0.5.0/zee_0.5.0_arm64.deb) · [Tarball](https://github.com/sundaram2021/zee/releases/download/v0.5.0/zee-linux-aarch64.tar.gz) | Install the `.deb` or extract the tarball and run `./zee` |
 
-These are development builds. Windows packages are unsigned and macOS builds are ad hoc signed without notarization. Linux requires X11 or XWayland. You can also [build from source](CONTRIBUTING.md#build-from-source).
+[SHA-256 checksums](https://github.com/sundaram2021/zee/releases/download/v0.5.0/SHA256SUMS) · [Build from source](CONTRIBUTING.md#build-from-source) · [Development builds](https://github.com/sundaram2021/zee/actions/workflows/ci.yml?query=branch%3Amain+event%3Apush)
+
+Windows packages are unsigned. macOS apps are ad hoc signed without notarization. Linux requires X11 or XWayland.
+
+**Upgrading from a preview?** Install the native app manually. It leaves your older `~/.zee` data in place and starts with a new [local history](docs/guide.md#privacy-and-local-data).
 
 ## Your first chat
 
