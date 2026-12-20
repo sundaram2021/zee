@@ -11,9 +11,44 @@ pub(super) fn paint(u: &mut Ui) {
         .map(|w| w.insert_position())
         .unwrap_or_default();
     u.viewer = None;
+    u.composer = None;
+    u.panels.clear();
     u.win.clear();
+    build_panel(u, pos);
+}
+
+// Keep at most a chat and an editor while toggling tabs. A model change or
+// resize invalidates both, so old projects never keep widgets alive.
+fn switch_panel(u: &mut Ui, page: Page) {
+    u.page = page;
+    let mut hit = false;
+    for (tab, panel) in &mut u.panels {
+        if page == *tab {
+            panel.show();
+            hit = true;
+        } else {
+            panel.hide();
+        }
+    }
+    if hit {
+        let target = if page == Page::Chat {
+            &mut u.composer
+        } else {
+            &mut u.editor.widget
+        };
+        if let Some(editor) = target {
+            let _ = editor.take_focus();
+        }
+        u.win.redraw();
+    } else {
+        build_panel(u, 0);
+    }
+}
+
+fn build_panel(u: &mut Ui, pos: i32) {
     u.win.begin();
     let (w, h) = (u.win.w(), u.win.h());
+    let panel = fltk::group::Group::new(0, 0, w, h, None);
     if u.page == Page::Setup {
         setup(u, w, h);
     } else {
@@ -43,6 +78,8 @@ pub(super) fn paint(u: &mut Ui) {
         };
         label(w - 138, h - 31, 134, 30, state, 12, col, FONT);
     }
+    panel.end();
+    u.panels.push((u.page, panel));
     u.win.end();
     u.win.redraw();
 }
@@ -215,6 +252,7 @@ fn browser(x: i32, y: i32, w: i32, h: i32, bg: Color) -> HoldBrowser {
     list.set_color(bg);
     list.set_selection_color(LINE);
     list.set_text_size(15);
+    list.set_has_scrollbar(fltk::browser::BrowserScrollbar::Vertical);
     list.set_format_char('\x1f');
     list
 }
@@ -303,11 +341,22 @@ fn nav(u: &Ui, w: i32, h: i32) {
             if selected { SOFT } else { BG },
             if selected { FG } else { SUB },
             move |u| {
+                if u.busy && u.stop.is_none() {
+                    return Ok(());
+                }
                 if page == Page::Changes {
                     return u.review();
                 }
-                if page == Page::Code {
+                if page == Page::Code && !u.panels.iter().any(|(p, _)| *p == Page::Code) {
                     u.repo()?.checked(&u.active()?)?;
+                }
+                if !u.redraw
+                    && !u.busy
+                    && matches!(u.page, Page::Chat | Page::Code)
+                    && matches!(page, Page::Chat | Page::Code)
+                {
+                    switch_panel(u, page);
+                    return Ok(());
                 }
                 u.page = page;
                 u.redraw = true;
@@ -354,6 +403,10 @@ fn chat(u: &mut Ui, x: i32, w: i32, h: i32) {
         });
         button(x + w - 94, 83, 94, 34, "Finish", TILE, SUB, |u| {
             let mut c = u.active()?;
+            ensure!(
+                u.draft.length() == 0,
+                "Clear the unsent message before finishing"
+            );
             if confirm(
                 "Remove this clean worktree and archive the chat? The local branch and messages will be kept.",
                 "Finish",
@@ -464,7 +517,12 @@ fn chat(u: &mut Ui, x: i32, w: i32, h: i32) {
         }
         false
     });
-    let _ = composer.take_focus();
+    if u.busy && u.stop.is_none() {
+        composer.deactivate();
+    } else {
+        let _ = composer.take_focus();
+    }
+    u.composer = Some(composer);
     rect(x + 14, y + 95, w - 28, 1, 0, LINE);
     for (i, p) in ALL.into_iter().enumerate() {
         let selected = u.provider == p;
@@ -637,37 +695,19 @@ fn code(u: &mut Ui, x: i32, w: i32, h: i32, pos: i32) {
     });
     ed.set_insert_position(pos.min(u.editor.buf.length()));
     ed.show_insert_position();
-    let _ = ed.take_focus();
+    if u.busy {
+        ed.deactivate();
+    } else {
+        let _ = ed.take_focus();
+    }
     u.editor.widget = Some(ed);
 }
 
 fn load(u: &mut Ui, rel: PathBuf, text: Option<String>) {
-    let mut buf = TextBuffer::default();
-    let mut colors = TextBuffer::default();
-    buf.set_tab_distance(4);
-    let source = text.as_deref().unwrap_or_default();
-    buf.set_text(source);
-    if source.len() <= 128 * 1024 {
-        colors.set_text(&syntax(source));
-        let mut style = colors.clone();
-        buf.add_modify_callback2(move |b, _, added, removed, _, _| {
-            if added > 0 || removed > 0 {
-                if b.length() <= 128 * 1024 {
-                    style.set_text(&syntax(&b.text()));
-                } else {
-                    style.set_text(&"A".repeat(b.length() as usize));
-                }
-            }
-        });
-    }
-    u.editor = Editor {
-        buf,
-        style: colors,
-        dir: u.editor.dir.clone(),
-        rel,
-        original: text,
-        widget: None,
-    };
+    u.editor.buf.set_text(text.as_deref().unwrap_or_default());
+    u.editor.original = text;
+    u.editor.rel = rel;
+    u.editor.widget = None;
     u.redraw = true;
 }
 
@@ -685,8 +725,8 @@ fn changes(u: &Ui, x: i32, w: i32, h: i32) {
     );
     button(x + w - 115, 80, 115, 34, "Refresh", TILE, FG, Ui::review);
     label(x, 119, w, 26, &c.branch(), 13, SUB, MONO);
-    let mut buf = TextBuffer::default();
-    let mut colors = TextBuffer::default();
+    let mut buf = u.preview.clone();
+    let mut colors = u.preview_style.clone();
     let content = &u.diff[..u.diff.floor_char_boundary(u.diff.len().min(512 * 1024))];
     let mut marks = String::with_capacity(content.len());
     for line in content.split_inclusive('\n') {
@@ -860,7 +900,7 @@ fn github_view(u: &Ui, x: i32, w: i32, h: i32) {
             FONT,
         );
     }
-    let mut buf = TextBuffer::default();
+    let mut buf = u.preview.clone();
     buf.set_text(&d.text.replace('\0', "�"));
     display(rx, 198, rw, h - 310, buf, true);
     button(rx, h - 91, 103, 36, "Comment", TILE, FG, move |u| {

@@ -73,6 +73,16 @@ xdotool windowsize "$win" 960 620
 sleep .5
 xdotool windowsize "$win" 1240 800
 sleep .5
+# Switch between editor and chat repeatedly. The loaded file and widget
+# buffers should be reused and the process should stabilize after warmup.
+for i in $(seq 1 40); do
+    xdotool mousemove --window "$win" 386 32 click --delay 5 1 mousemove --window "$win" 279 32 click --delay 5 1
+    sleep .06
+    if (( i == 10 )); then before=$(awk '/VmRSS:/{print $2}' "/proc/$pid/status"); fi
+done
+after=$(awk '/VmRSS:/{print $2}' "/proc/$pid/status")
+echo "Resident memory after 10 and 40 round trips in KiB: $before $after"
+test "$after" -lt "$((before + 2048))"
 python3 - "$pid" <<'PY'
 import sys, time, os
 from pathlib import Path

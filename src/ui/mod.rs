@@ -46,9 +46,64 @@ struct Editor {
     style: TextBuffer,
     widget: Option<TextEditor>,
 }
+// FLTK gives each display a reference to its backing buffer. Keep one buffer
+// per role for the window lifetime, including across tab and file changes.
+fn read_range(buf: &TextBuffer, start: i32, end: i32) -> String {
+    let bytes: Vec<_> = (start..end).map(|n| buf.byte_at(n)).collect();
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+fn readonly() -> TextBuffer {
+    let mut b = TextBuffer::default();
+    b.can_undo(false);
+    b
+}
+
 impl Editor {
+    fn new() -> Self {
+        let mut editor = Self {
+            style: readonly(),
+            ..Self::default()
+        };
+        editor.buf.set_tab_distance(4);
+        let mut styles = editor.style.clone();
+        editor
+            .buf
+            .add_modify_callback2(move |buf, offset, added, deleted, _, _| {
+                if added == 0 && deleted == 0 {
+                    return;
+                }
+                let left = buf.line_start(offset);
+                let right = buf.line_end(offset + added);
+                let end = right - added + deleted;
+                let marks = if buf.length() <= 128 * 1024 {
+                    syntax(&read_range(buf, left, right))
+                } else {
+                    "A".repeat((right - left) as usize)
+                };
+                styles.replace(left, end, &marks);
+            });
+        editor
+    }
+    fn reset(&mut self) {
+        self.rel.clear();
+        self.dir.clear();
+        self.original = None;
+        self.buf.set_text("");
+        self.widget = None;
+    }
     fn dirty(&self) -> bool {
-        !self.rel.as_os_str().is_empty() && self.original.as_deref() != Some(&self.buf.text())
+        if self.rel.as_os_str().is_empty() {
+            return false;
+        }
+        let Some(original) = self.original.as_ref() else {
+            return true;
+        };
+        original.len() != self.buf.length() as usize
+            || original
+                .bytes()
+                .enumerate()
+                .any(|(pos, byte)| self.buf.byte_at(pos as i32) != byte)
     }
 }
 struct Ui {
@@ -60,6 +115,8 @@ struct Ui {
     accounts: [Account; 4],
     provider: Provider,
     page: Page,
+    panels: Vec<(Page, fltk::group::Group)>,
+    composer: Option<TextEditor>,
     redraw: bool,
     notice: String,
     draft: TextBuffer,
@@ -68,6 +125,8 @@ struct Ui {
     viewer: Option<fltk::text::TextDisplay>,
     editor: Editor,
     diff: String,
+    preview: TextBuffer,
+    preview_style: TextBuffer,
     stop: Option<Stop>,
     busy: bool,
     items: Vec<Item>,
@@ -166,14 +225,18 @@ pub fn run() -> Result<()> {
         accounts: [Account::Checking; 4],
         provider: Provider::Codex,
         page: Page::Setup,
+        panels: vec![],
+        composer: None,
         redraw: true,
         notice: String::new(),
         draft: TextBuffer::default(),
-        transcript: TextBuffer::default(),
-        transcript_style: TextBuffer::default(),
+        transcript: readonly(),
+        transcript_style: readonly(),
         viewer: None,
-        editor: Editor::default(),
+        editor: Editor::new(),
         diff: String::new(),
+        preview: readonly(),
+        preview_style: readonly(),
         stop: None,
         busy: false,
         items: vec![],
@@ -314,11 +377,12 @@ impl Ui {
     }
     fn select(&mut self, i: Option<usize>) -> Result<()> {
         self.selected = i;
-        self.editor = Editor::default();
+        self.editor.reset();
         self.diff.clear();
         self.draft.set_text("");
-        self.transcript = TextBuffer::default();
-        self.transcript_style = TextBuffer::default();
+        self.viewer = None;
+        self.transcript.set_text("");
+        self.transcript_style.set_text("");
         if let Some(index) = i {
             let c = &self.chats[index];
             self.provider = c.provider;
@@ -356,14 +420,38 @@ impl Ui {
         }
     }
     fn new_chat(&mut self) -> Result<()> {
+        if self.page == Page::Setup {
+            return Ok(());
+        }
         if !self.ready_to_leave()? {
             return Ok(());
         }
+        self.prepare_chat(None)
+    }
+    fn prepare_chat(&mut self, input: Option<String>) -> Result<()> {
         let r = self.repo()?;
-        self.archive = false;
-        let c = r.create("New chat", self.provider)?;
-        self.chats.insert(0, c);
-        self.select(Some(0))
+        let p = self.provider;
+        self.busy = true;
+        self.notice = "Creating isolated worktree".into();
+        self.redraw = true;
+        thread::spawn(move || {
+            let created = r.create("New chat", p);
+            post(move |u| {
+                u.busy = false;
+                u.redraw = true;
+                u.notice.clear();
+                let chat = created?;
+                u.archive = false;
+                u.chats.insert(0, chat);
+                u.select(Some(0))?;
+                if let Some(input) = input {
+                    u.draft.set_text(&input);
+                    u.send()?;
+                }
+                Ok(())
+            });
+        });
+        Ok(())
     }
     fn switch(&mut self, p: Provider) -> Result<()> {
         self.idle()?;
@@ -397,16 +485,14 @@ impl Ui {
         if self.page != Page::Chat {
             return Ok(());
         }
-        let input = self.draft.text();
+        let input = read_range(&self.draft, 0, self.draft.length().min(32769));
         ensure!(
             !input.trim().is_empty() && input.len() <= 32768,
             "Enter a message up to 32 KiB"
         );
         let repo = self.repo()?;
         if self.selected.is_none() {
-            let c = repo.create("New chat", self.provider)?;
-            self.chats.insert(0, c);
-            self.selected = Some(0);
+            return self.prepare_chat(Some(input));
         }
         let mut c = self.active()?;
         if c.title == "New chat" {
@@ -420,6 +506,9 @@ impl Ui {
                 .collect();
             repo.write(&c)?;
             self.chats[self.selected.unwrap()] = c.clone();
+        }
+        if self.transcript.length() > 512 * 1024 {
+            self.select(self.selected)?;
         }
         self.draft.set_text("");
         self.line("You", &input);
@@ -491,7 +580,7 @@ impl Ui {
                 if u.chat().is_ok_and(|c| c.done) {
                     u.page = Page::Chat;
                     u.archive = true;
-                    u.editor = Editor::default();
+                    u.editor.reset();
                 }
                 u.poll(true);
                 u.notice = result?;
@@ -517,7 +606,7 @@ impl Ui {
             return Ok(());
         }
         let dir = self.repo()?.checked(&self.active()?)?;
-        let text = self.editor.buf.text();
+        let text = read_range(&self.editor.buf, 0, self.editor.buf.length());
         workspace::write_file(
             &dir,
             &self.editor.rel,
@@ -530,6 +619,9 @@ impl Ui {
         Ok(())
     }
     fn find(&mut self) -> Result<()> {
+        if self.page != Page::Code {
+            return Ok(());
+        }
         if let Some(w) = &mut self.editor.widget
             && let Some(query) = ask("Find in file", "")
         {
@@ -604,6 +696,7 @@ impl Ui {
                     return Ok(());
                 }
                 u.sync = false;
+                let first = u.last.is_none();
                 u.last = Some(Instant::now());
                 let prev = u.sync_error.clone();
                 let mut changed = false;
@@ -630,7 +723,7 @@ impl Ui {
                         }
                     }
                 }
-                if u.page == Page::GitHub && (changed || prev != u.sync_error) {
+                if (first || prev != u.sync_error) || (u.page == Page::GitHub && changed) {
                     u.redraw = true;
                 }
                 if !u.busy
@@ -644,7 +737,7 @@ impl Ui {
                         if u.selected == Some(i) {
                             u.page = Page::Chat;
                             u.archive = true;
-                            u.editor = Editor::default();
+                            u.editor.reset();
                         }
                         u.redraw = true;
                     }
@@ -655,5 +748,26 @@ impl Ui {
                 Ok(())
             });
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn editor_recolors_changed_lines_and_resets_between_files() {
+        let mut editor = Editor::new();
+        editor.buf.set_text("fn test() {\n    // comment\n}\n");
+        editor.buf.insert(12, "let x = \"🦀\";\n");
+        editor.buf.remove(0, 3);
+        editor.buf.replace(2, 8, "hello\n你好\n");
+        let expected = syntax(&read_range(&editor.buf, 0, editor.buf.length()));
+        assert_eq!(
+            read_range(&editor.style, 0, editor.style.length()),
+            expected
+        );
+        editor.reset();
+        assert_eq!(editor.buf.length(), 0);
+        assert_eq!(editor.style.length(), 0);
     }
 }

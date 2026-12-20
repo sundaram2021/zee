@@ -35,6 +35,9 @@ jobs:
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
       - run: cargo build --release --locked
+      - name: Launch native desktop on macOS and Windows
+        if: runner.os != 'Linux'
+        run: python scripts/launch.py
       - name: Desktop interaction and idle measurements
         if: runner.os == 'Linux'
         run: xvfb-run -a -s "-screen 0 1600x1050x24" bash scripts/smoke.sh

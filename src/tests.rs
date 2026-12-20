@@ -388,4 +388,85 @@ esac
         assert!(github::submit(&r, Action::Merge(2, "stale".into())).is_err());
         Ok(())
     }
+    #[test]
+    fn pull_request_push_link_and_confirm_merge() -> Result<()> {
+        let (d, mut repo) = fixture()?;
+        let bare = d.path().join("origin.git");
+        call(d.path(), "git", &["init", "--bare", "origin.git"])?;
+        call(
+            &repo.root,
+            "git",
+            &[
+                "remote",
+                "add",
+                "origin",
+                "https://github.com/org/project.git",
+            ],
+        )?;
+        repo.github = Some("org/project".into());
+        let mut c = repo.create("change", Claude)?;
+        assert!(github::open_pr(&repo, &mut c, "empty".into(), String::new()).is_err());
+        fs::write(repo.tree(&c).join("file.rs"), "a change")?;
+        assert!(github::open_pr(&repo, &mut c, "dirty".into(), String::new()).is_err());
+        repo.commit(&c, "new")?;
+        let sha = repo.head(&c)?;
+        // The only push destination in this test is the disposable local bare repo.
+        let real = process::executable("git")?;
+        stub(
+            d.path(),
+            "git",
+            &format!(
+                r#"
+if [ "$1" = push ]; then
+    test "$2" = origin
+    exec "{}" push "$(dirname "$0")/origin.git" "$3"
+fi
+exec "{}" "$@""#,
+                real.display(),
+                real.display()
+            ),
+        )?;
+        let response = serde_json::json!({
+            "number":17,"merged":true,"base":{"ref":"main"},
+            "head":{"ref":c.branch(),"sha":sha,"repo":{"full_name":"org/project"}}
+        });
+        stub(
+            d.path(),
+            "gh",
+            &format!(
+                r#"
+case "$6" in
+    */pulls) test "$5" = POST; grep -q '"base":"main"'; echo '{{"number":17}}';;
+    */pulls/17) echo '{response}';;
+    *) exit 1;;
+esac"#
+            ),
+        )?;
+        assert_eq!(
+            github::open_pr(&repo, &mut c, "example".into(), "test".into())?,
+            17
+        );
+        assert_eq!(repo.chats()?[0].pr, Some(17));
+        assert_eq!(call(&bare, "git", &["rev-parse", &c.branch()])?, sha);
+        assert!(github::open_pr(&repo, &mut c, "duplicate".into(), String::new()).is_err());
+        let confirmed = github::landed(&repo, &c)?.unwrap();
+        assert_eq!(confirmed, sha);
+        let mut foreign = response;
+        foreign["head"]["repo"]["full_name"] = "fork/project".into();
+        stub(d.path(), "gh", &format!("echo '{foreign}'"))?;
+        assert!(github::landed(&repo, &c)?.is_none());
+        repo.finish(&mut c, Some(&confirmed))?;
+        assert!(!repo.tree(&c).exists());
+        Ok(())
+    }
+    #[test]
+    fn keeps_large_outputs_bounded_and_drains_stderr() -> Result<()> {
+        let d = tempdir()?;
+        stub(d.path(), "noisy", "head -c 500000 /dev/zero >&2; echo done")?;
+        assert_eq!(call(d.path(), "noisy", &[])?, "done");
+        stub(d.path(), "noisy", "head -c 9000000 /dev/zero")?;
+        let failure = call(d.path(), "noisy", &[]).unwrap_err();
+        assert!(failure.to_string().contains("safety limit"));
+        Ok(())
+    }
 }
