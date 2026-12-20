@@ -727,3 +727,51 @@ fn live_provider_handoff() -> Result<()> {
     assert!(!repo.tree(&c).exists());
     Ok(())
 }
+
+#[test]
+fn cleanup_recovers_missing_metadata_and_never_removes_unrelated_checkouts() -> Result<()> {
+    let (dir, r) = fixture()?;
+    let c = r.create("test", Codex)?;
+    let other = dir.path().join("external");
+    call(
+        &r.root,
+        "git",
+        &["worktree", "add", "-b", "personal", other.to_str().unwrap()],
+    )?;
+    let fake = r.data.join("a".repeat(32));
+    fs::create_dir(&fake)?;
+    fs::remove_file(r.data.join(format!("{}.chat", c.id)))?;
+    let mut list = r.managed()?;
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].id, c.id);
+    let tree = r.tree(&c);
+    call(
+        &tree,
+        "git",
+        &["update-index", "--assume-unchanged", "file.rs"],
+    )?;
+    fs::write(tree.join("file.rs"), "do not lose")?;
+    assert!(r.finish(&mut list[0], None).is_err());
+    assert_eq!(fs::read_to_string(tree.join("file.rs"))?, "do not lose");
+    call(
+        &tree,
+        "git",
+        &["update-index", "--no-assume-unchanged", "file.rs"],
+    )?;
+    call(&tree, "git", &["restore", "file.rs"])?;
+    call(
+        &r.root,
+        "git",
+        &["worktree", "lock", tree.to_str().unwrap()],
+    )?;
+    assert!(r.finish(&mut list[0], None).is_err());
+    call(
+        &r.root,
+        "git",
+        &["worktree", "unlock", tree.to_str().unwrap()],
+    )?;
+    r.finish(&mut list[0], None)?;
+    assert!(r.managed()?.is_empty());
+    assert!(fake.is_dir() && other.join("file.rs").is_file());
+    Ok(())
+}

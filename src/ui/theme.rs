@@ -24,17 +24,27 @@ impl Theme {
         }
     }
 }
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub(super) struct Settings {
     pub theme: Theme,
+    pub agents: [harness::Options; 3],
     pub editor_size: i32,
+    pub restore: bool,
+    pub auto_sync: bool,
+    pub line_numbers: bool,
+    pub wrap: bool,
 }
 impl Default for Settings {
     fn default() -> Self {
         Self {
             theme: Theme::System,
+            agents: Default::default(),
             editor_size: 15,
+            restore: true,
+            auto_sync: true,
+            line_numbers: true,
+            wrap: false,
         }
     }
 }
@@ -175,6 +185,7 @@ mod tests {
             &Settings {
                 theme: Theme::Dark,
                 editor_size: 18,
+                ..Default::default()
             },
         )?;
         let saved = Settings::load(dir.path());

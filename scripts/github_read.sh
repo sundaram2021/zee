@@ -73,3 +73,30 @@ sort "$base/events" | uniq -c
 echo end > "$base/phase"
 wait "$meter"
 meter=""
+
+# Exercise Zee's real clone and automatic project selection without a write
+# token. No interaction with a cloned project or with an AI service.
+kill "$pid"
+wait "$pid" || true
+pid=""
+export ZEE_DATA="$base/clone-state"
+unset GH_TOKEN GITHUB_TOKEN
+mkdir "$base/clone-parent"
+target/release/zee --clone sundaram2021/zee "$base/clone-parent" &
+pid=$!
+for _ in $(seq 1 300); do
+    kill -0 "$pid"
+    if [[ -s "$ZEE_DATA/last.json" ]];then break;fi
+    sleep .2
+done
+python3 - "$base/clone-parent/zee" "$ZEE_DATA/last.json" <<'PY'
+from pathlib import Path
+import json,sys
+root=Path(sys.argv[1]).resolve()
+assert (root / 'Cargo.toml').is_file()
+assert root == Path(json.loads(Path(sys.argv[2]).read_text()))
+assert list(root.parent.iterdir())==[root]
+PY
+git -C "$base/clone-parent/zee" rev-parse --verify HEAD
+test -z "$(git -C "$base/clone-parent/zee" status --porcelain)"
+echo "Cloned Zee from GitHub, opened it automatically and verified a clean checkout."

@@ -16,6 +16,8 @@ const ACTIONS: &[&str] = &[
     "Switch to Claude Code",
     "Switch to Antigravity",
     "Settings",
+    "New project…",
+    "Clone GitHub repository…",
     "Open another project…",
 ];
 
@@ -34,7 +36,7 @@ fn matches(rows: &[String], query: &str) -> Vec<usize> {
     results
 }
 
-fn select(title: &'static str, rows: Vec<String>) -> Option<String> {
+pub(super) fn select(title: &'static str, rows: Vec<String>) -> Option<String> {
     let mut dialog = Window::default()
         .with_size(610, 428)
         .with_label(title)
@@ -154,6 +156,8 @@ pub(super) fn commands(u: &mut Ui) -> Result<()> {
         "Review changes" => views::navigate(u, Page::Changes),
         "Open GitHub" => views::navigate(u, Page::GitHub),
         "Settings" => u.toggle_settings(),
+        "New project…" => projects::create(u),
+        "Clone GitHub repository…" => projects::clone(u),
         "Open another project…" => {
             u.page = Page::Setup;
             u.redraw = true;
@@ -173,20 +177,23 @@ pub(super) fn files(u: &mut Ui) -> Result<()> {
     }
     u.idle()?;
     u.saved()?;
-    if u.active().is_err() {
+    if !u.is_local() && u.active().is_err() {
         if u.selected.is_none() || u.ready_to_leave()? {
             u.prepare_chat(None, Page::Code, true)?;
         }
         return Ok(());
     }
     let repo = u.repo()?;
-    let c = u.active()?;
+    let c = u.active().ok();
     u.busy = true;
     u.notice = "Finding files…".into();
     u.redraw = true;
     thread::spawn(move || {
         let result = (|| -> Result<Vec<String>> {
-            let root = repo.checked(&c)?;
+            if repo.local {
+                return workspace::local_files(&repo.root);
+            }
+            let root = repo.checked(c.as_ref().context("No current chat")?)?;
             let names = crate::process::call(
                 &root,
                 "git",
@@ -219,7 +226,7 @@ pub(super) fn files(u: &mut Ui) -> Result<()> {
                 return Ok(());
             }
             if let Some(name) = select("Open file", rows) {
-                let root = repo.checked(&c)?;
+                let root = u.editor_root()?;
                 let rel = PathBuf::from(name);
                 let text = workspace::read_file(&root, &rel)?;
                 u.editor.dir = rel.parent().unwrap_or(Path::new("")).to_owned();

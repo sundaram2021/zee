@@ -1,5 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
-  <rect x="16" y="16" width="480" height="480" rx="112" fill="#ff914d"/>
-  <path d="M128 136h256v64L232 312h152v64H128v-64l152-112H128z" fill="#171b24"/>
-  <path d="M320 136h64v64l-64 47z" fill="#fff4df"/>
+  <defs>
+    <linearGradient id="tile" x2=".5" y2="1">
+      <stop stop-color="#28232a"/><stop offset="1" stop-color="#100e15"/>
+    </linearGradient>
+    <linearGradient id="fold" x1=".25" y1=".5" x2=".85" y2=".75">
+      <stop stop-color="#bd2800"/><stop offset="1" stop-color="#e34b05"/>
+    </linearGradient>
+  </defs>
+  <rect x="26" y="26" width="460" height="460" rx="111" fill="url(#tile)" stroke="#3b343a" stroke-width="2"/>
+  <path d="M120 120H392V174L211 338H392V392H120V338L299 174H120Z" fill="#ff7601"/>
+  <path fill="url(#fold)" d="M299 174H392L343 218ZM120 338L168 294L212 338Z"/>
 </svg>

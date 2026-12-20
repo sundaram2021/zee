@@ -1,5 +1,10 @@
-use crate::{harness::Provider, process::call};
+use crate::{
+    harness::Provider,
+    process::{self, Stop, call},
+};
+mod project;
 use anyhow::{Context, Result, ensure};
+pub use project::{clone_github, local_files, new_project};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -33,6 +38,7 @@ pub struct Repo {
     pub root: PathBuf,
     pub data: PathBuf,
     pub github: Option<String>,
+    pub local: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -80,16 +86,20 @@ pub fn github_repo(url: &str) -> Option<String> {
 
 impl Repo {
     pub fn open(dir: &Path, home: &Path) -> Result<Self> {
-        let root = fs::canonicalize(
-            git(dir, &["rev-parse", "--show-toplevel"])
-                .context("Select a Git repository with at least one commit")?,
-        )?;
-        git(&root, &["rev-parse", "--verify", "HEAD"]).context("Create an initial commit first")?;
-        private(home)?;
+        let root = dir
+            .canonicalize()
+            .context("Choose an existing project folder")?;
         ensure!(
-            !home.canonicalize()?.starts_with(&root),
-            "Zee data must live outside the project"
+            root.is_dir() && root.parent().is_some(),
+            "Choose a project directory"
         );
+        private(home)?;
+        let storage = home.canonicalize()?;
+        ensure!(
+            !storage.starts_with(&root) && !root.starts_with(&storage),
+            "Keep projects and Zee data in separate folders"
+        );
+        let local = project::local_only(&root)?;
         use std::hash::{DefaultHasher, Hash, Hasher};
         let mut hash = DefaultHasher::new();
         root.hash(&mut hash);
@@ -104,17 +114,33 @@ impl Repo {
         } else {
             save(&marker, &root)?;
         }
-        let github = git(&root, &["remote", "get-url", "origin"])
-            .ok()
-            .and_then(|url| github_repo(&url));
-        Ok(Self { root, data, github })
+        let github = if local {
+            None
+        } else {
+            git(&root, &["config", "--get", "remote.origin.url"])
+                .ok()
+                .and_then(|url| github_repo(&url))
+        };
+        Ok(Self {
+            root,
+            data,
+            github,
+            local,
+        })
     }
 
     pub fn chats(&self) -> Result<Vec<Chat>> {
         let mut chats = vec![];
+        if self.local {
+            return Ok(chats);
+        }
         for entry in fs::read_dir(&self.data)? {
             let path = entry?.path();
             if path.extension().is_some_and(|ext| ext == "chat") {
+                ensure!(
+                    !path.is_symlink() && path.metadata()?.len() < 1 << 20,
+                    "Invalid chat metadata"
+                );
                 let c: Chat = serde_json::from_slice(&fs::read(&path)?)?;
                 ensure!(valid_id(&c.id) && path == self.meta(&c), "Invalid chat id");
                 chats.push(c);
@@ -155,6 +181,7 @@ impl Repo {
     }
     pub fn create(&self, title: &str, provider: Provider) -> Result<Chat> {
         use std::time::{SystemTime, UNIX_EPOCH};
+        ensure!(!self.local, "Initialize Git before creating a worktree");
         let _guard = self.lock_worktrees()?;
         let c = Chat {
             id: format!(
@@ -191,10 +218,17 @@ impl Repo {
         Ok(c)
     }
     pub fn checked(&self, c: &Chat) -> Result<PathBuf> {
-        ensure!(!c.done && valid_id(&c.id), "Chat is archived or invalid");
+        ensure!(
+            !self.local && !c.done && valid_id(&c.id),
+            "Chat is archived or invalid"
+        );
         let dir = self.tree(c);
         ensure!(
-            !dir.is_symlink() && dir.is_dir() && dir.join(".git").is_file(),
+            !self.data.is_symlink()
+                && !dir.is_symlink()
+                && dir.is_dir()
+                && !dir.join(".git").is_symlink()
+                && dir.join(".git").is_file(),
             "Missing or replaced worktree"
         );
         ensure!(
@@ -290,8 +324,18 @@ impl Repo {
     // Git ignores ignored files when removing worktrees. Check them explicitly.
     // Keep the branch as a recovery point even after the checkout is gone.
     pub fn finish(&self, c: &mut Chat, merged_head: Option<&str>) -> Result<()> {
+        ensure!(!self.local, "Not a worktree");
         let _guard = self.lock_worktrees()?;
         let dir = self.checked(c)?;
+        ensure!(
+            !git(&dir, &["ls-files", "-v", "-z"])?
+                .split_terminator('\0')
+                .any(|s| s
+                    .as_bytes()
+                    .first()
+                    .is_some_and(|b| b.is_ascii_lowercase() || *b == b'S')),
+            "Hidden index changes may be present. Restore normal tracking before cleanup."
+        );
         let before = git(&dir, &["rev-parse", "HEAD"])?;
         if let Some(sha) = merged_head {
             ensure!(sha == before, "New commits since merge, keeping checkout");
@@ -381,4 +425,57 @@ pub fn write_file(root: &Path, rel: &Path, previous: Option<&str>, text: &str) -
         tmp.persist_noclobber(path)?;
     }
     Ok(())
+}
+
+impl Repo {
+    // Include a completed or missing chat record only when a checkout still
+    // exists and Git confirms both the exact branch and repository identity.
+    pub fn managed(&self) -> Result<Vec<Chat>> {
+        if self.local {
+            return Ok(Vec::new());
+        }
+        let mut chats = std::collections::BTreeMap::new();
+        for c in self.chats()? {
+            chats.insert(c.id.clone(), c);
+        }
+        let mut list = Vec::new();
+        for entry in fs::read_dir(&self.data)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let Some(id) = name.to_str().filter(|x| valid_id(x)) else {
+                continue;
+            };
+            if !entry.file_type()?.is_dir() {
+                continue;
+            }
+            if let Some(chat) = chats.remove(id) {
+                if !chat.done {
+                    list.push(chat);
+                    continue;
+                }
+                let mut recovered = chat;
+                recovered.done = false;
+                if self.checked(&recovered).is_ok() {
+                    list.push(recovered)
+                }
+            } else {
+                let mut c = Chat {
+                    id: id.into(),
+                    title: "Recovered checkout".into(),
+                    provider: Provider::Codex,
+                    base: String::new(),
+                    start: String::new(),
+                    notes: String::new(),
+                    pr: None,
+                    done: false,
+                };
+                if let Ok(head) = self.head(&c) {
+                    c.start = head;
+                    list.push(c);
+                }
+            }
+        }
+        list.sort_by(|a, b| b.id.cmp(&a.id));
+        Ok(list)
+    }
 }

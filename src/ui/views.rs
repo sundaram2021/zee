@@ -88,20 +88,6 @@ fn build_panel(u: &mut Ui, pos: i32) {
     u.win.redraw();
 }
 
-fn pick_project(u: &mut Ui) -> Result<()> {
-    if !u.ready_to_leave()? {
-        return Ok(());
-    }
-    let mut pick = dialog::NativeFileChooser::new(dialog::NativeFileChooserType::BrowseDir);
-    pick.set_title("Select a trusted Git repository");
-    pick.show();
-    let dir = pick.filename();
-    if !dir.as_os_str().is_empty() {
-        u.open(&dir)?;
-    }
-    Ok(())
-}
-
 fn accounts(u: &Ui, x: i32, y: i32, w: i32) {
     for (row, i) in [1usize, 2, 3, 0].into_iter().enumerate() {
         let p = i.checked_sub(1).map(|k| ALL[k]);
@@ -271,38 +257,53 @@ fn setup(u: &Ui, w: i32, h: i32) {
     let rx = x + 392;
     let rw = 488;
     label(rx, y + 1, 420, 40, "Set up your workspace", 24, FG, BOLD);
-    label(
-        rx,
-        y + 44,
-        rw,
-        24,
-        "Start with a trusted Git repository.",
-        14,
-        SUB,
-        FONT,
-    );
-    rect(rx, y + 86, rw, 70, 11, LINE);
-    rect(rx + 1, y + 87, rw - 2, 68, 10, TILE);
-    icons::icon("Project", rx + 17, y + 110, 22, SUB);
     let dir = u.repo.as_ref().map(|r| r.root.as_path());
-    let name = dir
-        .and_then(Path::file_name)
-        .and_then(|n| n.to_str())
-        .unwrap_or("Local repository");
-    label(rx + 53, y + 97, rw - 172, 24, name, 15, FG, BOLD);
+    if !u.busy {
+        button(
+            rx,
+            y + 57,
+            149,
+            40,
+            "New project",
+            TILE,
+            FG,
+            projects::create,
+        );
+        button(
+            rx + 157,
+            y + 57,
+            151,
+            40,
+            "Open folder",
+            TILE,
+            FG,
+            projects::open,
+        );
+        button(
+            rx + 316,
+            y + 57,
+            172,
+            40,
+            "Clone GitHub",
+            TILE,
+            FG,
+            projects::clone,
+        );
+    }
+    rect(rx, y + 110, rw, 49, 8, SIDE);
+    icons::icon("Project", rx + 13, y + 125, 19, SUB);
     let path = dir
         .map(|d| d.display().to_string())
-        .unwrap_or_else(|| "Choose an existing Git folder".into());
-    label(rx + 53, y + 122, rw - 172, 20, &path, 12, SUB, FONT);
-    button(
-        rx + rw - 104,
-        y + 104,
-        88,
-        34,
-        if dir.is_some() { "Change" } else { "Browse" },
-        SOFT,
-        FG,
-        pick_project,
+        .unwrap_or_else(|| "Choose a trusted folder or GitHub repository".into());
+    label(
+        rx + 43,
+        y + 118,
+        rw - 56,
+        32,
+        if u.busy { &u.notice } else { &path },
+        13,
+        if u.busy { ACCENT } else { SUB },
+        FONT,
     );
     label(rx, y + 176, 180, 27, "Accounts", 16, FG, BOLD);
     label(
@@ -310,7 +311,7 @@ fn setup(u: &Ui, w: i32, h: i32) {
         y + 176,
         rw - 177,
         27,
-        "Check one agent to start. GitHub is optional.",
+        "Check an agent or start with the editor.",
         13,
         SUB,
         FONT,
@@ -325,26 +326,38 @@ fn setup(u: &Ui, w: i32, h: i32) {
             &u.notice
         };
     label(rx, y + 438, rw, 26, msg, 13, SUB, FONT);
-    button(
-        rx,
-        y + 483,
-        rw,
-        46,
-        if dir.is_some() {
-            "Open workspace"
-        } else {
-            "Choose folder"
-        },
-        ACCENT,
-        ON_ACCENT,
-        move |u| {
-            if u.repo.is_some() {
-                u.start()
-            } else {
-                pick_project(u)
+    if u.opening.is_some() {
+        button(rx, y + 483, rw, 46, "Cancel clone", SOFT, FG, |u| {
+            if let Some(stop) = &u.opening {
+                stop.store(true, Ordering::Release);
+                u.notice = "Cancelling…".into();
+                u.redraw = true;
             }
-        },
-    );
+            Ok(())
+        });
+    } else if !u.busy {
+        button(
+            rx,
+            y + 483,
+            rw,
+            46,
+            if dir.is_some() {
+                "Open workspace"
+            } else {
+                "Choose folder"
+            },
+            ACCENT,
+            ON_ACCENT,
+            |u| {
+                u.idle()?;
+                if u.repo.is_some() {
+                    u.start()
+                } else {
+                    projects::open(u)
+                }
+            },
+        );
+    }
 }
 
 fn settings(u: &Ui, w: i32, h: i32) {
@@ -353,7 +366,9 @@ fn settings(u: &Ui, w: i32, h: i32) {
     rect(0, 0, w, h, 0, BG);
     button(x - 4, y, 84, 34, "Back", SIDE, FG, Ui::toggle_settings);
     label(x + 105, y - 2, 340, 38, "Settings", 23, FG, BOLD);
-    label(x + 619, y, 129, 34, "Saved on device", 13, SUB, FONT);
+    if preferences::body(u, x, y) {
+        return;
+    }
     rect(x, y + 52, 748, 1, 0, LINE);
     label(x, y + 70, 184, 30, "Appearance", 16, FG, BOLD);
     label(x, y + 102, 182, 22, "Choose a theme.", 13, SUB, FONT);
@@ -367,7 +382,7 @@ fn settings(u: &Ui, w: i32, h: i32) {
         let mut b = button(px, y + 75, 173, 99, theme.name(), TILE, FG, move |u| {
             u.save_settings(Settings {
                 theme,
-                ..u.settings
+                ..u.settings.clone()
             })
         });
         b.draw(move |b| {
@@ -423,7 +438,7 @@ fn settings(u: &Ui, w: i32, h: i32) {
             move |u| {
                 u.save_settings(Settings {
                     editor_size: (u.settings.editor_size + d).clamp(12, 22),
-                    ..u.settings
+                    ..u.settings.clone()
                 })
             },
         );
@@ -503,7 +518,7 @@ pub(super) fn navigate(u: &mut Ui, page: Page) -> Result<()> {
         u.preferences = false;
         u.redraw = true;
     }
-    if matches!(page, Page::Code | Page::Changes) && u.active().is_err() {
+    if (page == Page::Changes || page == Page::Code && !u.is_local()) && u.active().is_err() {
         if u.selected.is_some() && !u.ready_to_leave()? {
             return Ok(());
         }
@@ -513,7 +528,7 @@ pub(super) fn navigate(u: &mut Ui, page: Page) -> Result<()> {
         return u.review();
     }
     if page == Page::Code && !u.panels.iter().any(|(p, _)| *p == Page::Code) {
-        u.repo()?.checked(&u.active()?)?;
+        u.editor_root()?;
     }
     if !u.redraw
         && !u.busy
@@ -752,7 +767,9 @@ fn nav(u: &Ui, w: i32, h: i32) {
             "Ctrl + K"
         });
     }
-    if let Ok(chat) = u.chat() {
+    if u.is_local() {
+        label(w - 200, 14, 186, 34, "Local folder", 13, SUB, FONT);
+    } else if let Ok(chat) = u.chat() {
         icons::icon("Changes", w - 221, 23, 16, SUB);
         let status = if chat.done {
             "Archived".into()
@@ -928,12 +945,22 @@ fn chat(u: &mut Ui, x: i32, w: i32, h: i32) {
     }
     rect(x, y, w, 155, 13, LINE);
     rect(x + 1, y + 1, w - 2, 153, 12, TILE);
-    let hint = if chat.as_ref().is_some_and(|c| !c.notes.is_empty()) {
+    let profile = &u.settings.agents[u.provider as usize];
+    let hint = if profile.plan {
+        "Plan only"
+    } else if chat.as_ref().is_some_and(|c| !c.notes.is_empty()) {
         "Pinned notes included"
     } else {
         "Message your agent"
     };
-    label(x + 17, y + 7, w - 200, 23, hint, 12, SUB, BOLD);
+    let mut status = hint.to_owned();
+    if !profile.model.is_empty() {
+        status.push_str(&format!("   ·   {}", profile.model));
+    }
+    if !profile.effort.is_empty() && profile.effort != "default" {
+        status.push_str(&format!("   ·   {} effort", profile.effort));
+    }
+    label(x + 17, y + 7, w - 200, 23, &status, 12, SUB, BOLD);
     label(
         x + w - 183,
         y + 7,
@@ -1017,24 +1044,41 @@ fn chat(u: &mut Ui, x: i32, w: i32, h: i32) {
 }
 
 fn code(u: &mut Ui, x: i32, w: i32, h: i32, pos: i32) {
-    let Ok(c) = u.active() else { return };
-    let root = u.repo.as_ref().unwrap().tree(&c);
+    let Some(repo) = u.repo.as_ref() else { return };
+    let root = if repo.local {
+        repo.root.clone()
+    } else if let Ok(c) = u.active() {
+        repo.tree(&c)
+    } else {
+        return;
+    };
     let dir = root.join(&u.editor.dir);
     let left = 216;
     let right = x + left + 20;
     let ew = w - left - 20;
-    button(x, 80, 119, 34, "Open file", TILE, FG, picker::files).set_tooltip(
+    button(x, 80, 66, 34, "Open", TILE, FG, picker::files).set_tooltip(
         if cfg!(target_os = "macos") {
             "Cmd + P"
         } else {
             "Ctrl + P"
         },
     );
-    button(x + 126, 80, 80, 34, "+ File", TILE, FG, |u| {
+    button(x + 71, 80, 75, 34, "+ Folder", TILE, FG, |u| {
+        u.idle()?;
+        if let Some(name) = ask("Folder name", "") {
+            let root = u.editor_root()?;
+            let rel = u.editor.dir.join(name);
+            fs::create_dir(workspace::safe_path(&root, &rel)?)?;
+            u.editor.dir = rel;
+            u.redraw = true;
+        }
+        Ok(())
+    });
+    let create = |u: &mut Ui| {
         u.idle()?;
         u.saved()?;
         if let Some(path) = ask("New file path, relative to this folder", "") {
-            let root = u.repo()?.checked(&u.active()?)?;
+            let root = u.editor_root()?;
             let rel = u.editor.dir.join(path);
             ensure!(
                 !workspace::safe_path(&root, &rel)?.try_exists()?,
@@ -1043,7 +1087,8 @@ fn code(u: &mut Ui, x: i32, w: i32, h: i32, pos: i32) {
             load(u, rel, None);
         }
         Ok(())
-    });
+    };
+    button(x + 151, 80, 55, 34, "+ File", TILE, FG, create);
     let mut files = browser(x, 128, left - 8, h - 185, BG);
     let mut entries = vec![];
     if !u.editor.dir.as_os_str().is_empty() {
@@ -1086,10 +1131,11 @@ fn code(u: &mut Ui, x: i32, w: i32, h: i32, pos: i32) {
             }
         }
     }
+    let empty = entries.is_empty();
     files.set_callback(move |b| {
         if let Some((folder, rel)) = entries.get(b.value().wrapping_sub(1) as usize).cloned() {
             post(move |u| {
-                let root = u.repo()?.checked(&u.active()?)?;
+                let root = u.editor_root()?;
                 if folder {
                     if !rel.as_os_str().is_empty() {
                         workspace::safe_path(&root, &rel)?;
@@ -1107,6 +1153,33 @@ fn code(u: &mut Ui, x: i32, w: i32, h: i32, pos: i32) {
     });
     rect(right - 15, 79, 1, h - 135, 0, LINE);
     if u.editor.rel.as_os_str().is_empty() {
+        if empty && repo.local {
+            let left = right + (ew - 334) / 2;
+            let top = h / 2 - 86;
+            logo(left, top, 40);
+            label(left, top + 58, 332, 32, "Start with a file", 23, FG, BOLD);
+            label(
+                left,
+                top + 96,
+                336,
+                26,
+                "Edit locally. Set up Git with your first chat.",
+                14,
+                SUB,
+                FONT,
+            );
+            button(
+                left,
+                top + 140,
+                138,
+                38,
+                "New file",
+                ACCENT,
+                ON_ACCENT,
+                create,
+            );
+            return;
+        }
         label(
             right + 14,
             84,
@@ -1136,7 +1209,7 @@ fn code(u: &mut Ui, x: i32, w: i32, h: i32, pos: i32) {
     button(x + w - 236, 80, 70, 34, "Reload", TILE, FG, |u| {
         if !u.editor.dirty() || confirm("Discard unsaved edits and reload from disk?", "Reload") {
             let rel = u.editor.rel.clone();
-            let root = u.repo()?.checked(&u.active()?)?;
+            let root = u.editor_root()?;
             let text = workspace::read_file(&root, &rel)?;
             load(u, rel, Some(text));
         }
@@ -1162,7 +1235,10 @@ fn code(u: &mut Ui, x: i32, w: i32, h: i32, pos: i32) {
     ed.set_text_size(u.settings.editor_size);
     ed.set_selection_color(HIGHLIGHT);
     ed.set_buffer(u.editor.buf.clone());
-    ed.set_linenumber_width(54);
+    if u.settings.wrap {
+        ed.wrap_mode(WrapMode::AtBounds, 0);
+    }
+    ed.set_linenumber_width(if u.settings.line_numbers { 54 } else { 0 });
     ed.set_linenumber_format("%d  ");
     ed.set_linenumber_bgcolor(BG);
     ed.set_linenumber_fgcolor(SUB);

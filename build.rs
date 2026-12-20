@@ -1,0 +1,40 @@
+// Link a Windows icon without adding runtime code or a dependency on a GUI framework.
+use std::{env, path::PathBuf, process::Command};
+fn main() {
+    println!("cargo:rerun-if-changed=assets/icon.ico");
+    if !cfg!(windows) || env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
+        return;
+    }
+    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    let rc = out.join("zee.rc");
+    std::fs::write(&rc, "1 ICON \"assets/icon.ico\"\n").unwrap();
+    let msvc = env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc");
+    let obj = out.join(if msvc { "zee.res" } else { "zee-icon.o" });
+    let mut command = if msvc {
+        let sdk = PathBuf::from(env::var_os("ProgramFiles(x86)").unwrap_or_default())
+            .join("Windows Kits/10/bin");
+        let tool = std::fs::read_dir(sdk)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path().join("x64/rc.exe"))
+            .filter(|p| p.is_file())
+            .max()
+            .unwrap_or_else(|| "rc.exe".into());
+        let mut c = Command::new(tool);
+        c.args(["/nologo", "/fo"]).arg(&obj).arg(&rc);
+        c
+    } else {
+        let mut c = Command::new("windres");
+        c.arg(&rc).arg(&obj);
+        c
+    };
+    assert!(
+        command
+            .status()
+            .expect("Install Windows SDK resource compiler")
+            .success(),
+        "Icon compiler failed"
+    );
+    println!("cargo:rustc-link-arg-bin=zee={}", obj.display());
+}

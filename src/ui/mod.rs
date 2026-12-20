@@ -3,6 +3,8 @@ mod editor;
 use editor::{Editor, read_range, readonly};
 mod icons;
 mod picker;
+mod preferences;
+mod projects;
 mod theme;
 mod views;
 use crate::{
@@ -66,6 +68,7 @@ struct Ui {
     preview: TextBuffer,
     preview_style: TextBuffer,
     stop: Option<Stop>,
+    opening: Option<Stop>,
     busy: bool,
     items: Vec<Item>,
     detail: Option<Detail>,
@@ -74,6 +77,10 @@ struct Ui {
     refresh_pending: bool,
     settings: Settings,
     preferences: bool,
+    section: preferences::Section,
+    profile: usize,
+    managed: Vec<Chat>,
+    tree_page: usize,
     system_dark: bool,
     checking_theme: bool,
     theme_checked: Option<Instant>,
@@ -216,6 +223,7 @@ pub fn run() -> Result<()> {
         preview: readonly(),
         preview_style: readonly(),
         stop: None,
+        opening: None,
         busy: false,
         items: vec![],
         detail: None,
@@ -224,6 +232,10 @@ pub fn run() -> Result<()> {
         refresh_pending: false,
         settings,
         preferences: false,
+        section: Default::default(),
+        profile: 0,
+        managed: vec![],
+        tree_page: 0,
         system_dark: false,
         checking_theme: false,
         theme_checked: None,
@@ -234,22 +246,32 @@ pub fn run() -> Result<()> {
         rotation: 0,
         archive: false,
     };
-    let arg = std::env::args_os().nth(1).map(PathBuf::from);
-    let previous = fs::read(u.home.join("last.json"))
-        .ok()
-        .and_then(|b| serde_json::from_slice::<PathBuf>(&b).ok());
-    let returning = arg.is_none();
-    if let Some(p) = arg.or(previous) {
-        match u.open(&p) {
-            Ok(()) if returning => u.page = Page::Chat,
-            Ok(()) => {}
-            Err(err) => u.notice = format!("{err:#}"),
-        }
+    let mut args = std::env::args_os().skip(1);
+    let arg = args.next();
+    if matches!(
+        arg.as_deref().and_then(|a| a.to_str()),
+        Some("--clone" | "--new")
+    ) {
+        let value = args.next().and_then(|a| a.into_string().ok()).context(
+            "Use zee --clone owner/repo parent-directory or zee --new name parent-directory",
+        )?;
+        let parent = PathBuf::from(args.next().context("Choose a destination parent folder")?);
+        ensure!(args.next().is_none(), "Unexpected additional arguments");
+        let src = if arg.as_deref() == Some(std::ffi::OsStr::new("--clone")) {
+            projects::Source::Clone(parent, value)
+        } else {
+            projects::Source::New(parent, value)
+        };
+        u.open_project(src, true);
+    } else if let Some(path) = arg {
+        u.open_project(projects::Source::Folder(path.into()), false);
+    } else if u.settings.restore
+        && let Ok(bytes) = fs::read(u.home.join("last.json"))
+        && let Ok(path) = serde_json::from_slice::<PathBuf>(&bytes)
+    {
+        u.open_project(projects::Source::Folder(path), true);
     }
     u.detect_theme(true);
-    if u.page != Page::Setup {
-        u.start_github();
-    }
     paint(&mut u);
     u.win.show();
     app::add_timeout3(4., |h| {
@@ -335,6 +357,9 @@ impl Ui {
     fn toggle_settings(&mut self) -> Result<()> {
         self.idle()?;
         self.preferences = !self.preferences;
+        self.profile = self.provider as usize;
+        self.section = Default::default();
+        self.managed = Vec::new();
         self.redraw = true;
         if self.preferences {
             self.detect_theme(true);
@@ -344,7 +369,7 @@ impl Ui {
     fn save_settings(&mut self, next: Settings) -> Result<()> {
         workspace::save(&self.home.join("settings.json"), &next)?;
         self.settings = next;
-        theme::apply(next.theme.dark(self.system_dark));
+        theme::apply(self.settings.theme.dark(self.system_dark));
         self.detect_theme(true);
         self.redraw = true;
         Ok(())
@@ -412,6 +437,7 @@ impl Ui {
                 u.redraw = true;
                 if state != Account::Connected {
                     u.preferences = true;
+                    u.section = Default::default();
                     u.notice = format!(
                         "{} needs setup. Your draft is saved in this window.",
                         p.name()
@@ -422,9 +448,7 @@ impl Ui {
             });
         });
     }
-    fn open(&mut self, path: &Path) -> Result<()> {
-        let repo = Repo::open(path, &self.home)?;
-        let chats = repo.chats()?;
+    fn install(&mut self, repo: Repo, chats: Vec<Chat>) -> Result<()> {
         self.epoch += 1;
         self.sync = false;
         self.refresh_pending = false;
@@ -446,7 +470,7 @@ impl Ui {
     fn start(&mut self) -> Result<()> {
         let r = self.repo()?;
         workspace::save(&self.home.join("last.json"), &r.root)?;
-        self.page = Page::Chat;
+        self.page = if r.local { Page::Code } else { Page::Chat };
         self.redraw = true;
         self.start_github();
         self.poll(true);
@@ -498,6 +522,16 @@ impl Ui {
     fn fragment(&mut self, s: &str) {
         let s = s.replace('\0', "�");
         self.transcript_style.append(&"A".repeat(s.len()));
+        // Keep the live text and style buffers bounded, including during a
+        // single long turn. Never split a UTF-8 sequence when clipping.
+        if self.transcript.length() > 768 * 1024 {
+            let mut end = self.transcript.length() - 384 * 1024;
+            while self.transcript.byte_at(end) & 0xc0 == 0x80 {
+                end += 1;
+            }
+            self.transcript_style.remove(0, end);
+            self.transcript.remove(0, end);
+        }
         self.transcript.append(&s);
         if let Some(d) = &mut self.viewer {
             d.set_insert_position(self.transcript.length());
@@ -508,6 +542,9 @@ impl Ui {
         if self.preferences || self.page == Page::Setup {
             return Ok(());
         }
+        if self.is_local() {
+            self.saved()?;
+        }
         if !self.ready_to_leave()? {
             return Ok(());
         }
@@ -516,6 +553,9 @@ impl Ui {
     fn prepare_chat(&mut self, input: Option<String>, page: Page, find_file: bool) -> Result<()> {
         self.idle()?;
         let r = self.repo()?;
+        if r.local {
+            return self.begin_git(input, page);
+        }
         let p = self.provider;
         self.busy = true;
         self.notice = "Creating isolated worktree".into();
@@ -646,22 +686,31 @@ impl Ui {
         self.busy = true;
         self.redraw = true;
         self.notice = format!("{} is working", c.provider.name());
+        let options = self.settings.agents[c.provider as usize].clone();
         let stop = Stop::default();
         self.stop = Some(stop.clone());
         thread::spawn(move || {
             let mut text = String::new();
             let flush = |text: &mut String| {
                 let part = std::mem::take(text);
+                let ack = (part.len() >= 128 * 1024).then(|| std::sync::mpsc::sync_channel(1));
+                let (tx, rx) = ack.unzip();
                 post(move |u| {
                     u.fragment(&part);
+                    if let Some(tx) = tx {
+                        let _ = tx.send(());
+                    }
                     Ok(())
                 });
+                if let Some(rx) = rx {
+                    let _ = rx.recv_timeout(Duration::from_secs(2));
+                }
                 Instant::now()
             };
             let mut tick = Instant::now();
-            let outcome = harness::turn(&repo, &c, &input, &stop, |part| {
+            let outcome = harness::run_turn(&repo, &c, &input, &stop, &options, |part| {
                 text.push_str(part);
-                if tick.elapsed() > Duration::from_millis(50) {
+                if text.len() >= 128 * 1024 || tick.elapsed() > Duration::from_millis(50) {
                     tick = flush(&mut text);
                 }
             });
@@ -738,7 +787,7 @@ impl Ui {
         if !self.editor.dirty() {
             return Ok(());
         }
-        let dir = self.repo()?.checked(&self.active()?)?;
+        let dir = self.editor_root()?;
         let text = read_range(&self.editor.buf, 0, self.editor.buf.length());
         workspace::write_file(
             &dir,
@@ -778,7 +827,8 @@ impl Ui {
             self.refresh_pending |= force;
             return;
         }
-        if self.accounts[0] != Account::Connected
+        if (!self.settings.auto_sync && !force)
+            || self.accounts[0] != Account::Connected
             || repo.github.is_none()
             || self.page == Page::Setup
         {
@@ -868,6 +918,7 @@ impl Ui {
                     u.redraw = true;
                 }
                 if !u.busy
+                    && !(u.preferences && u.section == preferences::Section::Worktrees)
                     && let Some((id, sha)) = landed
                     && let Some(i) = u.chats.iter().position(|c| c.id == id && !c.done)
                     && (u.selected != Some(i) || (!u.editor.dirty() && u.draft.length() == 0))

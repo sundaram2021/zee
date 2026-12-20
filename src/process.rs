@@ -77,9 +77,77 @@ pub fn call(dir: &Path, name: &str, args: &[&str]) -> Result<String> {
         if name == "gh" { 25 } else { 90 },
         |_| Ok(()),
     )?;
-    Ok(String::from_utf8(output)?
-        .trim_end_matches(['\r', '\n'])
-        .to_owned())
+    let mut text = String::from_utf8(output)?;
+    text.truncate(text.trim_end_matches(['\r', '\n']).len());
+    Ok(text)
+}
+
+// Keep the common provider and GitHub login variables out of unrelated
+// subprocesses. This is defense in depth. Tool permissions still come from
+// the CLI and operating system, and the user controls the rest of PATH.
+pub fn scope_credentials(cmd: &mut Command, name: &str) {
+    for (owner, keys) in [
+        (
+            "codex",
+            &[
+                "OPENAI_API_KEY",
+                "CODEX_API_KEY",
+                "OPENAI_ADMIN_KEY",
+                "OPENAI_ACCESS_TOKEN",
+            ][..],
+        ),
+        (
+            "claude",
+            &[
+                "ANTHROPIC_API_KEY",
+                "ANTHROPIC_AUTH_TOKEN",
+                "CLAUDE_CODE_OAUTH_TOKEN",
+            ],
+        ),
+        (
+            "agy",
+            &["GEMINI_API_KEY", "GOOGLE_API_KEY", "ANTIGRAVITY_API_KEY"],
+        ),
+        (
+            "gh",
+            &[
+                "GH_TOKEN",
+                "GITHUB_TOKEN",
+                "GH_ENTERPRISE_TOKEN",
+                "GITHUB_ENTERPRISE_TOKEN",
+            ],
+        ),
+    ] {
+        if owner != name && !(owner == "gh" && name == "git") {
+            for key in keys {
+                cmd.env_remove(key);
+            }
+        }
+    }
+}
+fn diagnostic(errors: &[u8]) -> String {
+    let message = String::from_utf8_lossy(errors);
+    let lower = message.to_ascii_lowercase();
+    if [
+        "authorization:",
+        "access_token=",
+        "api_key=",
+        "password=",
+        "github_pat_",
+        "ghp_",
+        "gho_",
+        "ghs_",
+        "sk-ant-",
+        "sk-proj-",
+        "bearer ",
+    ]
+    .iter()
+    .any(|s| lower.contains(s))
+        || (lower.contains("://") && lower.contains('@'))
+    {
+        return "Credential-bearing diagnostic hidden. Check CLI authentication.".into();
+    }
+    message.trim().chars().take(600).collect()
 }
 
 pub fn run(
@@ -106,6 +174,16 @@ pub fn run(
     if name == "claude" && std::env::var_os("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC").is_none() {
         cmd.env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1");
     }
+    scope_credentials(&mut cmd, name);
+    if name == "git" && (args.contains(&"clone") || args.contains(&"--get-url")) {
+        if let Some(parent) = dir.parent() {
+            cmd.env("GIT_CEILING_DIRECTORIES", parent);
+        }
+        cmd.env(
+            "GIT_SSH_COMMAND",
+            "ssh -o BatchMode=yes -o StrictHostKeyChecking=yes",
+        );
+    }
     cmd.args(args)
         .current_dir(dir)
         .stdin(if input.is_some() {
@@ -127,6 +205,10 @@ pub fn run(
         "GIT_COMMON_DIR",
         "GIT_WORK_TREE",
         "GIT_PREFIX",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_CONFIG_COUNT",
+        "GIT_CONFIG_PARAMETERS",
         "GH_REPO",
     ] {
         cmd.env_remove(key);
@@ -234,11 +316,7 @@ pub fn run(
         }
     };
     if !status.success() {
-        let msg = String::from_utf8_lossy(&errors);
-        bail!(
-            "{name} {status}  {}",
-            msg.trim().chars().take(600).collect::<String>()
-        );
+        bail!("{name} {status}  {}", diagnostic(&errors));
     }
     if let Some(w) = writer {
         w.join()
@@ -250,4 +328,37 @@ pub fn run(
 #[cfg(test)]
 thread_local! {
     pub static TEST_BIN:std::cell::RefCell<Option<PathBuf>>=const {std::cell::RefCell::new(None)};
+}
+
+#[cfg(test)]
+mod hygiene {
+    use super::*;
+    #[test]
+    fn filters_unrelated_provider_credentials_and_private_diagnostics() {
+        let keys = [
+            "GH_TOKEN",
+            "OPENAI_API_KEY",
+            "ANTHROPIC_API_KEY",
+            "GEMINI_API_KEY",
+        ];
+        for (i, name) in ["gh", "codex", "claude", "agy"].into_iter().enumerate() {
+            let mut cmd = Command::new(name);
+            for key in keys {
+                cmd.env(key, "fixture");
+            }
+            scope_credentials(&mut cmd, name);
+            let kept: Vec<_> = cmd
+                .get_envs()
+                .filter_map(|(k, v)| v.map(|_| k.to_str().unwrap()))
+                .collect();
+            assert_eq!(kept, vec![keys[i]]);
+        }
+        for msg in [
+            "Authorization: Bearer private",
+            "https://user:private@github.com/x",
+            "ghp_private",
+        ] {
+            assert!(!diagnostic(msg.as_bytes()).contains("private"));
+        }
+    }
 }

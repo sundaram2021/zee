@@ -229,3 +229,7 @@ kill -0 "$pid"
 echo end > "$base/phase"
 wait "$meter"
 meter=""
+kill "$pid"
+wait "$pid" || true
+pid=""
+bash scripts/projects.sh
