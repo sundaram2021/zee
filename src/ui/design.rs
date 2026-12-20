@@ -23,12 +23,12 @@ pub const BOLD: Font = Font::HelveticaBold;
 pub const FONT: Font = Font::Helvetica;
 pub const MONO: Font = Font::Courier;
 pub fn ask(label: &str, initial: &str) -> Option<String> {
-    dialog::input_default(label, initial)
+    sheet::input(label, initial)
         .map(|s| s.trim().to_owned())
         .filter(|s| !s.is_empty())
 }
 pub fn confirm(text: &str, ok: &str) -> bool {
-    dialog::choice2_default(text, "Cancel", ok, "") == Some(1)
+    sheet::confirm(text, ok)
 }
 pub fn rect(x: i32, y: i32, w: i32, h: i32, r: i32, c: Color) {
     let mut f = lifetime::frame(x, y, w, h);
@@ -117,6 +117,7 @@ pub fn button(
     b.set_label(text);
     b.set_frame(FrameType::NoBox);
     b.set_color(bg);
+    b.super_draw(false);
     b.draw(move |b| {
         let over = app::belowmouse::<fltk::widget::Widget>()
             .is_some_and(|widget| widget.as_widget_ptr() == b.as_widget_ptr());
@@ -131,7 +132,7 @@ pub fn button(
         if b.has_focus() {
             draw::draw_rbox(b.x(), b.y(), b.w(), b.h(), 7, false, ACCENT);
         }
-        if bg == TILE {
+        if bg == TILE && mark.is_none() {
             draw::draw_rbox(b.x(), b.y(), b.w(), b.h(), 7, false, LINE);
         }
         draw::set_font(if fg == SUB { FONT } else { BOLD }, 13);

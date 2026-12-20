@@ -14,6 +14,7 @@ use std::{
 };
 
 pub mod lease;
+pub mod rpc;
 
 fn isolate(cmd: &mut Command) {
     // Never let a parent hook or editor redirect Git away from this checkout.
@@ -52,6 +53,11 @@ pub fn executable(name: &str) -> Result<PathBuf> {
     {
         return Ok(path);
     }
+    if name == "agy"
+        && let Some(path) = crate::harness::google::installed()
+    {
+        return Ok(path);
+    }
     let mut paths: Vec<_> = std::env::var_os("PATH")
         .iter()
         .flat_map(std::env::split_paths)
@@ -64,6 +70,13 @@ pub fn executable(name: &str) -> Result<PathBuf> {
             ".antigravity/bin",
             ".opencode/bin",
             ".npm-global/bin",
+            ".bun/bin",
+            ".local/share/pnpm",
+            "scoop/shims",
+            "AppData/Local/pnpm",
+            "AppData/Local/Microsoft/WinGet/Links",
+            "AppData/Local/Programs/OpenCode",
+            "AppData/Local/OpenCode",
             "AppData/Roaming/npm",
         ] {
             paths.push(home.join(dir));
@@ -77,6 +90,35 @@ pub fn executable(name: &str) -> Result<PathBuf> {
         std::env::temp_dir(),
     )
     .with_context(|| format!("Install {name} and add it to PATH, then check accounts again"))?;
+    // The npm-generated .cmd shim may be outside the desktop PATH.
+    // Use the adjacent native executable shipped by the verified package.
+    #[cfg(windows)]
+    if name == "opencode"
+        && path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("cmd"))
+        && let Some(parent) = path.parent()
+    {
+        for pkg in ["@opencode/cli", "opencode-ai"] {
+            let root = parent.join("node_modules").join(pkg);
+            let bin = root.join("bin/opencode.exe");
+            if bin.is_file()
+                && !bin.is_symlink()
+                && std::fs::read(root.join("package.json"))
+                    .ok()
+                    .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+                    .is_some_and(|m| {
+                        m["name"] == pkg
+                            && matches!(
+                                m["bin"]["opencode"].as_str(),
+                                Some("./bin/opencode.exe" | "bin/opencode.exe")
+                            )
+                    })
+            {
+                return Ok(bin);
+            }
+        }
+    }
     Ok(path)
 }
 
@@ -171,7 +213,7 @@ pub fn scope_credentials(cmd: &mut Command, name: &str) {
         }
     }
 }
-fn diagnostic(errors: &[u8]) -> String {
+pub fn diagnostic(errors: &[u8]) -> String {
     let message = String::from_utf8_lossy(errors);
     let lower = message.to_ascii_lowercase();
     if [

@@ -1,4 +1,6 @@
 pub mod activity;
+mod codex;
+pub mod google;
 use activity::{Activity, Step};
 pub mod opencode;
 use crate::{
@@ -187,6 +189,8 @@ pub enum Account {
     Missing,
     SignIn,
     Connected,
+    Configured,
+    Legacy,
 }
 
 pub fn account(
@@ -213,7 +217,7 @@ pub fn account(
         Some(Provider::OpenCode) => (
             "opencode",
             &["--version"],
-            "opencode auth login --standalone",
+            "opencode auth login",
             "https://opencode.ai/docs/",
         ),
         Some(Provider::Antigravity) => (
@@ -232,6 +236,16 @@ pub fn account(
 }
 
 pub fn check(p: Option<Provider>) -> Account {
+    probe(p, true)
+}
+
+pub fn opencode_for_login() -> Account {
+    // Only check the version. Launching another auth process here slows down
+    // Connect and can contend with the interactive provider picker.
+    probe(Some(Provider::OpenCode), false)
+}
+
+fn probe(p: Option<Provider>, check_credentials: bool) -> Account {
     let (exe, args, _, _) = account(p);
     if process::executable(exe).is_err() {
         return Account::Missing;
@@ -241,13 +255,32 @@ pub fn check(p: Option<Provider>) -> Account {
         Ok(out) => {
             let status = String::from_utf8_lossy(&out).to_lowercase();
             if p == Some(Provider::OpenCode) {
-                return if status
+                if !status
                     .split_whitespace()
                     .any(|v| v.trim_start_matches('v').starts_with("2."))
                 {
-                    Account::Connected
-                } else {
-                    Account::Missing
+                    return Account::Legacy;
+                }
+                if !check_credentials {
+                    return Account::Unchecked;
+                }
+                let accounts = process::run(
+                    &dir,
+                    exe,
+                    &["auth", "list", "--format", "json", "--standalone"],
+                    None,
+                    &Stop::default(),
+                    20,
+                    |_| Ok(()),
+                );
+                return match accounts
+                    .ok()
+                    .and_then(|raw| serde_json::from_slice::<Value>(&raw).ok())
+                {
+                    Some(Value::Array(a)) if !a.is_empty() => Account::Connected,
+                    // Config files, anonymous models and environment keys work without a login.
+                    Some(Value::Array(_)) => Account::Configured,
+                    _ => Account::SignIn,
                 };
             }
             if serde_json::from_slice::<Value>(&out).is_ok_and(|v| v["loggedIn"] == false)
@@ -264,9 +297,54 @@ pub fn check(p: Option<Provider>) -> Account {
     }
 }
 
+#[cfg(windows)]
+fn configure_console(shell: &mut Command, program: &Path, flags: &str) {
+    use std::os::windows::process::CommandExt;
+    // Expand a quoted environment value only once. No user input is
+    // interpolated into the fixed flags. The child owns a real console.
+    let raw = program.as_os_str().to_string_lossy();
+    shell
+        .env(
+            "ZEE_SIGNIN_PROGRAM",
+            raw.strip_prefix(r"\\?\").unwrap_or(&raw),
+        )
+        .raw_arg(format!(
+            r#"/d /v:off /s /c ""%ZEE_SIGNIN_PROGRAM%" {flags} || pause""#
+        ));
+}
+
+#[cfg(all(windows, test))]
+#[test]
+fn windows_sign_in_supports_spaces_and_metacharacters() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path().join("Zee & tools!");
+    std::fs::create_dir(&dir)?;
+    let shim = dir.join("opencode.cmd");
+    std::fs::write(&shim, "@echo off\r\necho %*\r\n")?;
+    let mut cmd = Command::new("cmd.exe");
+    configure_console(&mut cmd, &shim.canonicalize()?, "auth login --standalone");
+    let result = cmd.current_dir(temp.path()).output()?;
+    assert!(result.status.success());
+    assert_eq!(
+        String::from_utf8(result.stdout)?.trim(),
+        "auth login --standalone"
+    );
+    Ok(())
+}
+
 // Only hard-coded commands are passed to a terminal. Credentials stay with each CLI.
-pub fn login(p: Option<Provider>) -> Result<()> {
-    let (_, _, cmd, _) = account(p);
+pub fn login(p: Option<Provider>, legacy: bool) -> Result<()> {
+    let (exe, _, cmd, _) = account(p);
+    let (_, flags) = cmd.split_once(' ').context("Missing login arguments")?;
+    let flags = if p == Some(Provider::OpenCode) && !legacy {
+        "auth login --standalone"
+    } else {
+        flags
+    };
+    let program = process::executable(exe)?;
+    #[cfg(windows)]
+    let program = program.canonicalize().unwrap_or(program);
+
     let cwd = dirs::home_dir().context("Home directory missing")?;
     let profile = if p == Some(Provider::Codex) {
         crate::profile::codex()?
@@ -278,14 +356,14 @@ pub fn login(p: Option<Provider>) -> Result<()> {
         // Pass paths as AppleScript arguments, never executable source.
         Command::new("osascript").current_dir(cwd)
             .args(["-e",r#"on run argv
-                set commandText to item 1 of argv
+                set commandText to quoted form of (item 3 of argv) & " " & (item 1 of argv)
                 if item 2 of argv is not "" then
                     set h to quoted form of (item 2 of argv)
                     set commandText to "env CODEX_HOME=" & h & " CODEX_SQLITE_HOME=" & h & " CODEX_LOG_DIR=" & h & " " & commandText
                 end if
                 tell application "Terminal" to do script commandText
                 tell application "Terminal" to activate
-            end run"#,cmd]).arg(profile.unwrap_or(Path::new(""))).spawn()?;
+            end run"#,flags]).arg(profile.unwrap_or(Path::new(""))).arg(&program).spawn()?;
     }
     #[cfg(windows)]
     {
@@ -295,16 +373,11 @@ pub fn login(p: Option<Provider>) -> Result<()> {
         if let Some(dir) = profile {
             crate::profile::configure(&mut shell, dir);
         }
-        shell
-            .current_dir(cwd)
-            .creation_flags(0x10)
-            .args(["/d", "/k", cmd])
-            .spawn()?;
+        configure_console(&mut shell, &program, flags);
+        shell.current_dir(cwd).creation_flags(0x10).spawn()?;
     }
     #[cfg(target_os = "linux")]
     {
-        let (exe, flags) = cmd.split_once(' ').context("Missing sign-in flags")?;
-        let program = process::executable(exe)?;
         for (term, arg) in [
             ("x-terminal-emulator", "-e"),
             ("gnome-terminal", "--"),
@@ -332,7 +405,7 @@ pub fn login(p: Option<Provider>) -> Result<()> {
                 return Ok(());
             }
         }
-        bail!("In a terminal, run {cmd}");
+        bail!("Open a terminal and run {exe} {flags}");
     }
     #[cfg(not(target_os = "linux"))]
     Ok(())
@@ -759,7 +832,26 @@ pub fn run_turn(
         None
     };
     let offset = native.as_ref().map_or(0, |s| s.offset);
-    let context = make_prompt(repo, c, instruction, options, &dir, offset)?;
+    // Overlap the local Git snapshot and history read with Codex initialization.
+    // Never fall back after sending a prompt. Old installs can opt into exec.
+    let (context, codex) = if p == Provider::Codex && std::env::var_os("ZEE_CODEX_EXEC").is_none() {
+        activity.mark(Step::Connecting);
+        std::thread::scope(|scope| -> Result<_> {
+            let build = scope.spawn(|| make_prompt(repo, c, instruction, options, &dir, offset));
+            let session = codex::Session::open(&dir, options, stop)?;
+            Ok((
+                build
+                    .join()
+                    .map_err(|_| anyhow::anyhow!("Could not prepare chat"))??,
+                Some(session),
+            ))
+        })?
+    } else {
+        (
+            make_prompt(repo, c, instruction, options, &dir, offset)?,
+            None,
+        )
+    };
     let input = match p {
         Provider::Antigravity => format!(
             "{}\n",
@@ -774,7 +866,13 @@ pub fn run_turn(
         ..Stream::default()
     };
     let result = (|| {
-        if let Some(session) = native.as_mut() {
+        if let Some(session) = codex.as_ref() {
+            ensure!(repo.checked(c)? == dir, "Worktree changed during startup");
+            session.prompt(&input, options, activity, |part| {
+                stream.push(part, &mut publish)
+            })?;
+            stream.finished = true;
+        } else if let Some(session) = native.as_mut() {
             ensure!(repo.checked(c)? == dir, "Worktree changed during startup");
             session.prompt(&input, stop, activity, |part| {
                 stream.push(part, &mut publish)

@@ -19,14 +19,11 @@
 Ask Codex why a test fails. Switch to OpenCode and type **“Fix it and run the tests.”** Both agents work on the same branch, in the same chat. Your original checkout stays untouched until you merge.
 
 <a href="https://github.com/sundaram2021/zee/raw/refs/heads/main/docs/zee.mp4">
-  <picture>
-    <source media="(prefers-reduced-motion: reduce)" srcset="docs/activity.png">
-    <img src="docs/tour.webp" width="100%" alt="Zee desktop tour. Codex diagnoses an extra word in a word counter, OpenCode fixes it and runs three checks, and the developer reviews and merges the change.">
-  </picture>
+  <img src="docs/activity.png" width="100%" alt="A Zee chat showing the steps Codex took to find the entry point, read files and run tests.">
 </a>
 
 <p align="center">
-  <sub>Recorded in Zee with scripted model replies, a real OpenCode process and a local Git repository.</sub><br>
+  <sub>Current desktop with a scripted Codex reply. The video shows the v0.5.0 interface with a real OpenCode process and scripted replies.</sub><br>
   <a href="https://github.com/sundaram2021/zee/raw/refs/heads/main/docs/zee.mp4">Full video with sound · MP4 · 1.8 MB</a> · <a href="docs/guide.md#walkthrough">Text walkthrough</a>
 </p>
 
@@ -34,10 +31,12 @@ Ask Codex why a test fails. Switch to OpenCode and type **“Fix it and run the 
 
 - **One Git worktree per chat.** Start a second task without stashing the first one. Zee removes clean worktrees after a local merge and keeps the conversation in Archive.
 - **You control the handoff.** Confirm before sharing chat history and pinned notes with another provider. Your draft and files stay in place. [What transfers?](docs/guide.md#switch-agents)
-- **See what the agent is doing.** Expand the activity row to follow searches, file edits, commands and elapsed time. Stop a turn or write your next prompt while it runs.
+- **See what the agent is doing.** Expand the row under each reply’s agent name to follow searches, file edits, commands and elapsed time. Stop a turn or write your next prompt while it runs.
 - **Review and merge in one window.** Edit files, inspect diffs, open pull requests, manage issues and labels, comment and merge. [GitHub setup](docs/guide.md#github)
 
 ## Install
+
+> The new chat interface, Codex streaming and Google sign-in are in the [latest main builds](https://github.com/sundaram2021/zee/actions/workflows/ci.yml?query=branch%3Amain+event%3Apush). The v0.5.0 packages below predate these changes.
 
 Choose your download for [Zee v0.5.0](https://github.com/sundaram2021/zee/releases/tag/v0.5.0). No GitHub sign-in is required to download a release.
 
@@ -57,9 +56,9 @@ Windows packages are unsigned. macOS apps are ad hoc signed without notarization
 
 ## Your first chat
 
-1. Install [Git](https://git-scm.com/downloads) and one agent CLI. Choose [Codex](https://developers.openai.com/codex/cli/), [Claude Code](https://code.claude.com/docs/en/setup), [Antigravity](https://antigravity.google/docs/install/?tab=cli) or [OpenCode 2](https://opencode.ai/docs/).
+1. Install [Git](https://git-scm.com/downloads). For Antigravity, use **Sign in with Google** in Zee. For other agents, install [Codex](https://developers.openai.com/codex/cli/), [Claude Code](https://code.claude.com/docs/en/setup) or [OpenCode 2](https://opencode.ai/docs/).
 2. Choose **New project**, **Open folder** or **Clone GitHub**. A clone opens automatically. Empty folders work too. Zee asks before initializing Git for your first chat.
-3. Click **Check** beside the agent. If it needs a login, choose **Connect**, finish signing in, then click **Check** again.
+3. Choose **Check** if you already signed in. **Connect** opens your agent’s sign-in flow. For OpenCode, select a provider in the terminal, finish signing in and return to Zee.
 4. Choose **Open workspace**, type a message in **Chat** and press **Ctrl+Enter** to send. Use **Cmd+Enter** on macOS. Choose another agent below the message box to continue the same task.
 
 > [!IMPORTANT]

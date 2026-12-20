@@ -7,6 +7,7 @@ thread_local! { static GLYPHS:RefCell<Glyphs>=RefCell::new(HashMap::new()); }
 
 fn path(icon: &str) -> &'static str {
     match icon {
+        "Copy" => "M9 8h11v13H9z M5 16H3V3h11v2",
         "File" => "M5 2h9l5 5v15H5z M14 2v6h5 M8 13h8M8 17h6",
         "Issue" => "M12 2a10 10 0 100 20 10 10 0 100-20 M12 10a2 2 0 100 4 2 2 0 100-4",
         "Chat" => "M4 4h16a2 2 0 012 2v10a2 2 0 01-2 2H9l-6 4V6a2 2 0 012-2z M7 9h10M7 13h6",

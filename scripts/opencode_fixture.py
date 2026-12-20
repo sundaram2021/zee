@@ -12,6 +12,9 @@ import threading
 import time
 
 root = Path(os.environ.get("ZEE_FIXTURE", Path(__file__).parent))
+if sys.argv[1:] == ["auth", "list", "--format", "json", "--standalone"]:
+    print('[{"id":"fixture"}]')
+    sys.exit(0)
 if sys.argv[1:] == ["--version"]:
     (root / "checked-opencode").touch()
     print("opencode v2.6.6")

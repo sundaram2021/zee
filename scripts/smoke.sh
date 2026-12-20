@@ -32,24 +32,7 @@ test "$1" = "-e" || exit 1
 shift
 exec "$@"
 SH
-cat >"$base/bin/codex" <<'SH'
-#!/bin/sh
-set -eu
-printf '%s\n' "$CODEX_HOME" >> "$ZEE_FIXTURE/homes"
-if [ "$CODEX_HOME" != "$ZEE_FIXTURE/original" ]; then
-    test "$CODEX_HOME" = "$CODEX_SQLITE_HOME"
-    test "$CODEX_HOME" = "$CODEX_LOG_DIR"
-fi
-case "$*" in
-  "login status") test -f "$CODEX_HOME/fixture-login"; exit;;
-  login) touch "$CODEX_HOME/fixture-login"; exit;;
-  "exec --ephemeral --json --sandbox workspace-write -") ;;
-  *) exit 2;;
-esac
-cat > "$ZEE_FIXTURE/received"
-echo '{"type":"item.completed","item":{"type":"agent_message","text":"I found the entry point in src/main.rs. The program currently prints a greeting."}}'
-echo '{"type":"turn.completed"}'
-SH
+cp scripts/codex_fixture.py "$base/bin/codex"
 cat >"$base/bin/gh" <<'SH'
 #!/bin/sh
 case "$*" in
@@ -140,7 +123,7 @@ sleep .3
 xdotool key Return
 sleep .45
 xdotool windowfocus "$win"
-click_zee 1160 725
+click_zee 1120 725
 sleep .8
 grep -q 'Walk me through' "$base/received"
 test "$(sort -u "$base/homes")" = "$home"
@@ -150,7 +133,7 @@ test ! -e "$base/checked-agy"
 echo "Verified lazy startup, one Codex profile for sign-in and chat, commands, settings, edits and drafts"
 grep -q 'I found the entry point' "$ZEE_DATA"/repo-*/*.jsonl
 accept_dialog() {
-    dialog_id=$(xwininfo -root -tree | awk '/\(has no name\)/ && /[0-9]+x[0-9]+[+]/ { print $1; exit }')
+    dialog_id=$(xwininfo -root -tree | awk '/Zee .*Review/ && /[0-9]+x[0-9]+[+]/ { print $1; exit }')
     test -n "$dialog_id"
     xdotool windowfocus "$dialog_id" key Return
     sleep .5
@@ -194,10 +177,10 @@ for _ in {1..80}; do
     sleep .1
 done
 grep -q 'live activity' "$base/native-prompt"
-click_zee 1180 565
+click_zee 509 463
 click_zee 345 650
 xdotool type --delay 6 'keep my draft '
-click_zee 1180 565
+click_zee 509 463
 for _ in {1..80}; do
     if [[ ! -e "$base/native.pid" ]]; then break; fi
     sleep .1

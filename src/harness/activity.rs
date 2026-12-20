@@ -54,12 +54,29 @@ impl Trail {
     pub fn entries(&self) -> &[Entry] {
         &self.recent[..self.len]
     }
+    // The summary already displays the outcome. Give the space to actual work.
+    pub fn details(&self) -> &[Entry] {
+        let entries = self.entries();
+        if self.end.is_some() {
+            &entries[..entries.len() - 1]
+        } else {
+            entries
+        }
+    }
     pub fn current(&self) -> &Entry {
         &self.recent[self.len - 1]
     }
     // Keep snapshots inline so painting never allocates a history buffer
     // or holds the event lock while calling the window toolkit.
     fn push(&mut self, entry: Entry) {
+        // Keep the live waiting indicator, but make room for actual actions in history.
+        if self.tools > 0
+            && self.len > 0
+            && self.current().step == Step::Waiting
+            && !matches!(entry.step, Step::Waiting)
+        {
+            self.len -= 1;
+        }
         if self.len == CAPACITY {
             self.recent.copy_within(1.., 0);
         } else {
@@ -91,6 +108,7 @@ impl Default for Activity {
 }
 
 impl Activity {
+    #[cfg(test)]
     pub fn depth(&self) -> usize {
         self.0.lock().unwrap().len
     }
@@ -134,6 +152,41 @@ impl Activity {
 
     pub(super) fn tool(&self, name: &str) {
         self.record(classify(name), true, None)
+    }
+    pub(super) fn codex_item(&self, item: &Value, kind: &str, done: bool) {
+        use Step::*;
+        match kind {
+            "agentMessage" => self.mark(Writing),
+            "reasoning" => self.mark(Thinking),
+            "plan" => self.mark(Planning),
+            "contextCompaction" => self.mark(Compacting),
+            "commandExecution"
+            | "fileChange"
+            | "webSearch"
+            | "mcpToolCall"
+            | "dynamicToolCall"
+            | "collabAgentToolCall"
+                if done =>
+            {
+                self.mark(
+                    if item["status"] == "failed"
+                        || item["exitCode"].as_i64().is_some_and(|n| n != 0)
+                    {
+                        ToolFailed
+                    } else {
+                        Waiting
+                    },
+                );
+            }
+            "commandExecution" => self.record(shell(&item["command"]), true, None),
+            "fileChange" => self.tool("edit"),
+            "webSearch" => self.tool("websearch"),
+            "mcpToolCall" | "dynamicToolCall" => {
+                self.tool(item["tool"].as_str().unwrap_or_default())
+            }
+            "collabAgentToolCall" => self.tool("subagent"),
+            _ => (),
+        }
     }
     pub(super) fn cli(&self, p: Provider, kind: &str, v: &Value) {
         use Step::*;

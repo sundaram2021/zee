@@ -330,6 +330,74 @@ mod cli {
         Ok(())
     }
     #[test]
+    fn opencode_login_is_not_a_version_check() -> Result<()> {
+        use harness::Account;
+        let dir = tempdir()?;
+        for (version, answer, state) in [
+            ("opencode v2.6.6", "[]", Account::Configured),
+            ("opencode v2.6.6", r#"[{"id":"local"}]"#, Account::Connected),
+            ("2.6.6", "not JSON", Account::SignIn),
+            ("1.19.6", "[]", Account::Legacy),
+        ] {
+            stub(
+                dir.path(),
+                "opencode",
+                &format!(
+                    r#"
+case "$*" in
+    --version) echo '{version}';;
+    'auth list --format json --standalone') echo '{answer}';;
+    *) exit 1;;
+esac"#
+                ),
+            )?;
+            assert_eq!(harness::check(Some(OpenCode)), state);
+        }
+        Ok(())
+    }
+    #[test]
+    fn interrupted_codex_never_replays_or_commits_partial_text() -> Result<()> {
+        let (d, r) = fixture()?;
+        let chat = r.create("chat", Codex)?;
+        stub(
+            d.path(),
+            "codex",
+            r#"
+test "$*" = "app-server"
+read -r _
+echo '{"id":1,"result":{}}'
+read -r _
+read -r _
+echo '{"id":2,"result":{"thread":{"id":"chat"}}}'
+read -r _
+echo once >> turn_count
+echo '{"id":3,"result":{"turn":{"id":"t"}}}'
+echo '{"method":"item/agentMessage/delta","params":{"threadId":"unrelated","turnId":"t","itemId":"m","delta":"wrong"}}'
+echo '{"method":"item/agentMessage/delta","params":{"threadId":"chat","turnId":"other","itemId":"m","delta":"wrong"}}'
+echo '{"method":"item/reasoning/summaryTextDelta","params":{"threadId":"chat","turnId":"t","delta":"private"}}'
+echo '{"method":"item/agentMessage/delta","params":{"threadId":"chat","turnId":"t","itemId":"m","delta":"partial"}}'
+echo '{"method":"turn/completed","params":{"threadId":"chat","turn":{"id":"t","status":"failed"}}}'
+"#,
+        )?;
+        let mut output = String::new();
+        assert!(
+            harness::turn(&r, &chat, "explain", &Stop::default(), |s| output
+                .push_str(s))
+            .is_err()
+        );
+        assert_eq!(
+            fs::read_to_string(r.tree(&chat).join("turn_count"))?,
+            "once\n"
+        );
+        assert_eq!(output, "partial");
+        let log = fs::read_to_string(r.log(&chat))?;
+        assert!(
+            log.contains("(interrupted)") && !log.contains("private") && !log.contains("wrong")
+        );
+        assert!(!harness::prompt(&r, &chat, "try again")?.contains("partial"));
+        Ok(())
+    }
+    #[test]
     fn real_pipes_across_all_providers() -> Result<()> {
         let (d, r) = fixture()?;
         let mut c = r.create("chat", Codex)?;
@@ -337,11 +405,20 @@ mod cli {
             d.path(),
             "codex",
             r#"
-test "$*" = 'exec --ephemeral --json --sandbox workspace-write -'
-grep -q 'first task'
+test "$*" = 'app-server'
+read -r init
+echo '{"id":1,"result":{}}'
+read -r ready
+read -r thread
+echo "$thread"|grep -q workspace-write
+echo '{"id":2,"result":{"thread":{"id":"chat"}}}'
+read -r prompt
+echo "$prompt"|grep -q 'first task'
 echo edited > file.rs
-echo '{"type":"item.completed","item":{"type":"agent_message","text":"Codex reply"}}'
-echo '{"type":"turn.completed"}'"#,
+echo '{"id":3,"result":{"turn":{"id":"t"}}}'
+echo '{"method":"item/agentMessage/delta","params":{"threadId":"chat","turnId":"t","itemId":"m","delta":"Codex "}}'
+echo '{"method":"item/completed","params":{"threadId":"chat","turnId":"t","item":{"type":"agentMessage","id":"m","text":"Codex reply"}}}'
+echo '{"method":"turn/completed","params":{"threadId":"chat","turn":{"id":"t","status":"completed"}}}' "#,
         )?;
         stub(
             d.path(),
@@ -383,10 +460,10 @@ echo '{"event":"result","result":{"status":"SUCCESS","response":"final"}}'"#,
         let (d, r) = fixture()?;
         let c = r.create("chat", Codex)?;
         for body in [
-            "cat >/dev/null;exit 1",
-            "cat >/dev/null;echo 'not json'",
-            "cat >/dev/null;echo '{\"type\":\"turn.completed\"}'",
-            "cat >/dev/null;echo '{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"partial\"}}'",
+            "read -r _;exit 1",
+            "read -r _;echo 'not json'",
+            "read -r _;echo '{\"type\":\"turn.completed\"}'",
+            "read -r _;echo '{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"partial\"}}'",
         ] {
             stub(d.path(), "codex", body)?;
             assert!(harness::turn(&r, &c, "do it", &Stop::default(), |_| {}).is_err());
@@ -854,7 +931,10 @@ fn native_opencode_loopback() -> Result<()> {
     fs::write(r.root.join("opencode.json"), serde_json::to_vec(&config)?)?;
     call(&r.root, "git", &["add", "opencode.json"])?;
     call(&r.root, "git", &["commit", "-qm", "loopback"])?;
-    assert_eq!(harness::check(Some(OpenCode)), harness::Account::Connected);
+    assert!(matches!(
+        harness::check(Some(OpenCode)),
+        harness::Account::Configured | harness::Account::Connected
+    ));
     let mut c = r.create("fourth agent", OpenCode)?;
     c.notes = "pinned-α".into();
     r.write(&c)?;
@@ -1043,5 +1123,26 @@ fn opencode_native_failures_stop_and_context_integrity() -> Result<()> {
         assert!(!prompt.contains(hidden));
     }
     process::TEST_BIN.with(|p| *p.borrow_mut() = None);
+    Ok(())
+}
+
+#[test]
+#[ignore = "Run through scripts/codex_check.py using the real Codex CLI and a local Responses stream"]
+fn local_codex_stream() -> Result<()> {
+    let (_d, r) = fixture()?;
+    let c = r.create("stream", Codex)?;
+    let mut answer = String::new();
+    let mut first = None;
+    let start = std::time::Instant::now();
+    harness::turn(&r, &c, "test-chat-284", &Stop::default(), |s| {
+        first.get_or_insert(start.elapsed());
+        answer.push_str(s);
+    })?;
+    assert_eq!(answer.trim(), "First token ✓");
+    println!(
+        "FIRST_MS={} TOTAL_MS={}",
+        first.unwrap().as_millis(),
+        start.elapsed().as_millis()
+    );
     Ok(())
 }

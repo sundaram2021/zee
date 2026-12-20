@@ -12,6 +12,6 @@ mod workspace;
 fn main() {
     if let Err(e) = ui::run() {
         eprintln!("{e:#}");
-        fltk::dialog::alert_default(&format!("{e:#}"));
+        ui::startup_error(&format!("{e:#}"));
     }
 }

@@ -2,6 +2,7 @@ mod activity;
 use harness::activity::Step;
 mod design;
 mod editor;
+mod sheet;
 use editor::{Editor, read_range, readonly};
 mod icons;
 mod lifetime;
@@ -19,7 +20,7 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use design::*;
 use fltk::{
-    app, dialog,
+    app,
     enums::*,
     prelude::*,
     text::{TextBuffer, TextEditor},
@@ -55,6 +56,9 @@ struct Ui {
     chats: Vec<Chat>,
     selected: Option<usize>,
     accounts: [Account; ALL.len() + 1],
+    signing_in: Option<Stop>,
+    close_after_sign_in: bool,
+    recheck: Option<usize>,
     provider: Provider,
     page: Page,
     panels: Vec<(Page, fltk::group::Group)>,
@@ -62,10 +66,7 @@ struct Ui {
     redraw: bool,
     notice: String,
     draft: TextBuffer,
-    transcript: TextBuffer,
-    transcript_style: TextBuffer,
     activity: activity::View,
-    viewer: Option<fltk::text::TextDisplay>,
     editor: Editor,
     editor_cursor: i32,
     diff: String,
@@ -140,9 +141,19 @@ pub(crate) fn approve_opencode(data: &serde_json::Value, stop: &Stop) -> bool {
     }
     false
 }
+pub fn startup_error(error: &str) {
+    sheet::error(error)
+}
 pub fn run() -> Result<()> {
     let app = app::App::default().with_scheme(app::Scheme::Gtk);
-    app::set_scrollbar_size(10);
+    theme::apply(false);
+    app::set_scrollbar_size(7);
+    #[cfg(windows)]
+    {
+        Font::set_font(FONT, " Segoe UI");
+        Font::set_font(BOLD, " Segoe UI Semibold");
+        Font::set_font(MONO, " Consolas");
+    }
     app::set_visible_focus(true);
     let (_, rx) = app::channel::<Task>();
     let home = crate::profile::data_home()?;
@@ -172,6 +183,13 @@ pub fn run() -> Result<()> {
     }
     win.set_callback(|_| {
         post(|u| {
+            if let Some(stop) = &u.signing_in {
+                stop.store(true, Ordering::Release);
+                u.notice = "Cancelling sign-in…".into();
+                u.redraw = true;
+                u.close_after_sign_in = true;
+                return Ok(());
+            }
             if u.ready_to_leave()? {
                 u.win.hide();
             }
@@ -192,6 +210,12 @@ pub fn run() -> Result<()> {
         if matches!(ev, Event::Focus | Event::Show) {
             post(|u| {
                 u.detect_theme(false);
+                if !u.busy
+                    && (u.preferences || u.page == Page::Setup)
+                    && let Some(i) = u.recheck.take()
+                {
+                    u.check_account(i);
+                }
                 Ok(())
             });
         }
@@ -256,6 +280,9 @@ pub fn run() -> Result<()> {
         chats: vec![],
         selected: None,
         accounts: [Account::Unchecked; ALL.len() + 1],
+        signing_in: None,
+        close_after_sign_in: false,
+        recheck: None,
         provider: Provider::Codex,
         page: Page::Setup,
         panels: vec![],
@@ -263,10 +290,7 @@ pub fn run() -> Result<()> {
         redraw: true,
         notice: String::new(),
         draft: TextBuffer::default(),
-        transcript: readonly(),
-        transcript_style: readonly(),
         activity: activity::View::default(),
-        viewer: None,
         editor: Editor::new(),
         editor_cursor: 0,
         diff: String::new(),
@@ -338,7 +362,7 @@ pub fn run() -> Result<()> {
             if !u.win.shown() {
                 break;
             }
-            u.activity.tick(&mut u.viewer);
+            u.activity.tick();
         } else if !app.wait() {
             break;
         }
@@ -346,7 +370,6 @@ pub fn run() -> Result<()> {
             if let Err(e) = task(&mut u) {
                 u.notice = format!("{e:#}");
                 u.redraw = true;
-                dialog::alert_default(&u.notice);
             }
         }
         if u.redraw && u.win.shown() {
@@ -375,7 +398,11 @@ impl Ui {
     fn idle(&self) -> Result<()> {
         ensure!(
             !self.busy,
-            "Wait for this operation to finish or stop the active turn"
+            if self.stop.is_some() {
+                "Stop the reply first, or keep writing your next message."
+            } else {
+                "Finishing the current operation…"
+            }
         );
         Ok(())
     }
@@ -447,6 +474,94 @@ impl Ui {
             self.check_account(0);
         }
     }
+    fn google_sign_in(&mut self) -> Result<()> {
+        if let Some(stop) = &self.signing_in {
+            stop.store(true, Ordering::Release);
+            self.notice = "Cancelling sign-in…".into();
+            self.redraw = true;
+            return Ok(());
+        }
+        self.idle()?;
+        if harness::google::installed().is_none()
+            && !confirm(
+                "Zee will download Google's Antigravity runtime and verify it before opening your browser. Google’s terms apply. No separate installation is needed.",
+                "Continue",
+            )
+        {
+            return Ok(());
+        }
+        let index = Provider::Antigravity as usize + 1;
+        self.accounts[index] = Account::Checking;
+        let stop = Stop::default();
+        self.signing_in = Some(stop.clone());
+        self.notice = "Preparing Antigravity…".into();
+        self.redraw = true;
+        thread::spawn(move || {
+            let result = harness::google::connect(&stop, || {
+                post(|u| {
+                    u.notice = "Finish signing in with Google in your browser.".into();
+                    u.redraw = true;
+                    Ok(())
+                })
+            });
+            post(move |u| {
+                u.redraw = true;
+                u.signing_in = None;
+                if std::mem::take(&mut u.close_after_sign_in) && u.ready_to_leave()? {
+                    u.win.hide();
+                    return Ok(());
+                }
+                u.accounts[index] = Account::Unchecked;
+                if stop.load(Ordering::Acquire) {
+                    u.notice = "Google sign-in cancelled".into();
+                    return Ok(());
+                }
+                result?;
+                u.accounts[index] = Account::Connected;
+                u.notice = "Google account connected".into();
+                if !u.busy
+                    && (u.preferences || u.page == Page::Setup)
+                    && !u.chat().is_ok_and(|c| c.done)
+                {
+                    u.switch(Provider::Antigravity)?;
+                }
+                Ok(())
+            });
+        });
+        Ok(())
+    }
+    fn connect_opencode(&mut self) -> Result<()> {
+        self.idle()?;
+        let i = Provider::OpenCode as usize + 1;
+        if self.accounts[i] == Account::Checking {
+            return Ok(());
+        }
+        harness::opencode::release_async();
+        self.accounts[i] = Account::Checking;
+        self.notice = "Checking OpenCode…".into();
+        self.redraw = true;
+        thread::spawn(move || {
+            let p = Some(Provider::OpenCode);
+            let state = harness::opencode_for_login();
+            post(move |u| {
+                u.accounts[i] = state;
+                u.redraw = true;
+                if state == Account::Missing {
+                    u.notice = "Install OpenCode 2 and select Check.".into();
+                    return open_url(harness::account(p).3);
+                }
+                if u.busy || (!u.preferences && u.page != Page::Setup) {
+                    return Ok(());
+                }
+                harness::login(p, state == Account::Legacy)?;
+                u.recheck = Some(i);
+                u.notice =
+                    "Choose a provider in the terminal. Return here and select Check.".into();
+                Ok(())
+            })
+        });
+        Ok(())
+    }
     fn check_account(&mut self, index: usize) {
         if self.accounts[index] == Account::Checking {
             return;
@@ -467,6 +582,9 @@ impl Ui {
                         u.items.clear();
                         u.detail = None;
                     }
+                } else if state == Account::Configured {
+                    u.notice =
+                        "No saved OpenCode login. Choose Connect or use a configured model.".into();
                 } else if let Some(p) = provider
                     && state == Account::Connected
                     && !u.busy
@@ -474,6 +592,7 @@ impl Ui {
                     && !u.chat().is_ok_and(|c| c.done)
                 {
                     u.switch(p)?;
+                    u.notice = format!("{} connected", p.name());
                 }
                 Ok(())
             })
@@ -501,7 +620,7 @@ impl Ui {
                 u.accounts[slot] = state;
                 u.notice.clear();
                 u.redraw = true;
-                if state != Account::Connected {
+                if !matches!(state, Account::Connected | Account::Configured) {
                     u.preferences = true;
                     u.section = Default::default();
                     u.notice = format!(
@@ -559,9 +678,6 @@ impl Ui {
     }
     fn reload_transcript(&mut self) -> Result<()> {
         self.activity = activity::View::default();
-        self.viewer = None;
-        self.transcript.set_text("");
-        self.transcript_style.set_text("");
         if let Some(index) = self.selected {
             let c = &self.chats[index];
             self.provider = c.provider;
@@ -579,36 +695,10 @@ impl Ui {
         Ok(())
     }
     fn line(&mut self, role: &str, text: &str) {
-        let title = format!("{}\n", role);
-        self.transcript_style
-            .append(&(if role == "You" { "B" } else { "C" }).repeat(title.len()));
-        self.transcript.append(&title);
-        if !text.is_empty() {
-            self.fragment(&format!("{text}\n\n"));
-        }
+        self.activity.line(role, text)
     }
     fn fragment(&mut self, s: &str) {
-        let s = if s.contains('\0') {
-            std::borrow::Cow::Owned(s.replace('\0', "�"))
-        } else {
-            std::borrow::Cow::Borrowed(s)
-        };
-        self.transcript_style.append(&"A".repeat(s.len()));
-        // Keep the live text and style buffers bounded, including during a
-        // single long turn. Never split a UTF-8 sequence when clipping.
-        if self.transcript.length() > 768 * 1024 {
-            let mut end = self.transcript.length() - 384 * 1024;
-            while self.transcript.byte_at(end) & 0xc0 == 0x80 {
-                end += 1;
-            }
-            self.transcript_style.remove(0, end);
-            self.transcript.remove(0, end);
-        }
-        self.transcript.append(&s);
-        if let Some(d) = &mut self.viewer {
-            d.set_insert_position(self.transcript.length());
-            d.show_insert_position();
-        }
+        self.activity.append(s)
     }
     fn new_chat(&mut self) -> Result<()> {
         if self.preferences || self.page == Page::Setup {
@@ -664,7 +754,10 @@ impl Ui {
     }
     fn require_account(&self, p: Provider) -> Result<()> {
         match self.accounts[p as usize + 1] {
-            Account::Connected => Ok(()),
+            Account::Connected | Account::Configured => Ok(()),
+            Account::Legacy => {
+                anyhow::bail!("OpenCode 1 detected. Upgrade to OpenCode 2 for native chat.")
+            }
             Account::Unchecked | Account::Checking => {
                 anyhow::bail!("Checking {}. Try again in a moment.", p.name())
             }
@@ -682,7 +775,7 @@ impl Ui {
         self.idle()?;
         if matches!(
             self.accounts[p as usize + 1],
-            Account::Unchecked | Account::SignIn | Account::Missing
+            Account::Unchecked | Account::SignIn | Account::Missing | Account::Legacy
         ) {
             self.check_on_demand(p, move |u| u.switch(p));
             return Ok(());
@@ -692,7 +785,7 @@ impl Ui {
             return Ok(());
         }
         if let Some(i) = self.selected {
-            if (self.transcript.length() > 0 || !self.chats[i].notes.is_empty())
+            if (self.activity.len() > 0 || !self.chats[i].notes.is_empty())
                 && !confirm(
                     &format!(
                         "Send shared chat history and pinned notes to {} with your next message?",
@@ -709,14 +802,15 @@ impl Ui {
             self.chats[i] = c;
         }
         harness::opencode::release_async();
-        self.activity = activity::View::default();
         self.provider = p;
         self.notice.clear();
         self.redraw = true;
         Ok(())
     }
     fn send(&mut self) -> Result<()> {
-        self.idle()?;
+        if self.busy {
+            return Ok(());
+        }
         self.saved()?;
         if self.preferences || self.page != Page::Chat {
             return Ok(());
@@ -728,7 +822,7 @@ impl Ui {
         );
         if matches!(
             self.accounts[self.provider as usize + 1],
-            Account::Unchecked | Account::SignIn | Account::Missing
+            Account::Unchecked | Account::SignIn | Account::Missing | Account::Legacy
         ) {
             self.check_on_demand(self.provider, Ui::send);
             return Ok(());
@@ -740,18 +834,30 @@ impl Ui {
         }
         let mut c = self.active()?;
         if c.title == "New chat" {
-            c.title = input
-                .trim()
-                .lines()
-                .next()
-                .unwrap_or("")
-                .chars()
-                .take(64)
-                .collect();
+            let first = input.trim().lines().next().unwrap_or_default();
+            c.title = match first {
+                "Explain the architecture, entry points and how to run this project." => {
+                    "Project overview".into()
+                }
+                "Review this codebase for a concrete bug. Show the evidence and a fix." => {
+                    "Bug review".into()
+                }
+                "Find a missing test for an important behavior, add it and run the relevant tests." => {
+                    "Test coverage".into()
+                }
+                _ if first.chars().count() > 64 => {
+                    let short = first.chars().take(63).collect::<String>();
+                    let prefix = short.rsplit_once(' ').map_or(short.as_str(), |(a, _)| {
+                        if a.len() > 30 { a } else { &short }
+                    });
+                    format!("{prefix}…")
+                }
+                _ => first.into(),
+            };
             repo.write(&c)?;
             self.chats[self.selected.unwrap()] = c.clone();
         }
-        if self.transcript.length() > 512 * 1024 {
+        if self.activity.len() > 512 * 1024 {
             self.reload_transcript()?;
         }
         self.draft.set_text("");
@@ -759,45 +865,44 @@ impl Ui {
         self.line(c.provider.name(), "");
         self.busy = true;
         self.redraw = true;
-        self.notice = format!("{} is working", c.provider.name());
+        self.notice.clear();
         let options = self.settings.agents[c.provider as usize].clone();
         let stop = Stop::default();
         self.stop = Some(stop.clone());
         let progress = self.activity.begin();
         thread::spawn(move || {
-            let mut text = String::new();
-            let flush = |text: &mut String| {
-                let part = std::mem::take(text);
-                let ack = (part.len() >= 128 * 1024).then(|| std::sync::mpsc::sync_channel(1));
-                let (tx, rx) = ack.unzip();
-                post(move |u| {
-                    u.fragment(&part);
-                    if let Some(tx) = tx {
-                        let _ = tx.send(());
-                    }
-                    Ok(())
-                });
-                if let Some(rx) = rx {
-                    let _ = rx.recv_timeout(Duration::from_secs(2));
-                }
-                Instant::now()
-            };
-            let mut tick = None;
+            // Coalesce bursts until the UI consumes them. Unlike time-gated
+            // buffering, the last delta before a long tool call always paints.
+            use std::sync::{Arc, Condvar, Mutex};
+            let pending = Arc::new((Mutex::new(String::new()), Condvar::new()));
             let outcome =
                 harness::run_turn(&repo, &c, &input, &stop, &options, &progress, |part| {
-                    text.push_str(part);
-                    if !text.is_empty()
-                        && (text.len() >= 128 * 1024
-                            || tick.is_none_or(|at: Instant| {
-                                at.elapsed() >= Duration::from_millis(33)
-                            }))
-                    {
-                        tick = Some(flush(&mut text));
+                    if part.is_empty() {
+                        return;
+                    }
+                    let mut buf = pending.0.lock().unwrap();
+                    while buf.len() >= 128 * 1024 {
+                        if stop.load(Ordering::Acquire) {
+                            return;
+                        }
+                        buf = pending
+                            .1
+                            .wait_timeout(buf, Duration::from_millis(100))
+                            .unwrap()
+                            .0;
+                    }
+                    let wake = buf.is_empty();
+                    buf.push_str(part);
+                    if wake {
+                        let next = pending.clone();
+                        post(move |u| {
+                            let delta = std::mem::take(&mut *next.0.lock().unwrap());
+                            next.1.notify_one();
+                            u.fragment(&delta);
+                            Ok(())
+                        });
                     }
                 });
-            if !text.is_empty() {
-                flush(&mut text);
-            }
             post(move |u| {
                 u.busy = false;
                 let stopped = stop.load(Ordering::Acquire);
@@ -816,20 +921,12 @@ impl Ui {
                     } else {
                         format!("{e:#}")
                     };
-                    // A cancelled stream can stop in the middle of a word.
-                    // Keep the local status distinct from the agent's text.
-                    if u.transcript.length() > 0
-                        && u.transcript.byte_at(u.transcript.length() - 1) != b'\n'
-                    {
-                        u.fragment("\n\n");
-                    }
                     u.line("Status", &u.notice.clone());
-                    if u.draft.length() == 0 {
+                    if !stopped && u.draft.length() == 0 {
                         u.draft.set_text(&input);
                     }
                 } else {
-                    u.notice = "Reply complete".into();
-                    u.fragment("\n\n");
+                    u.notice.clear();
                 }
                 u.diff.clear();
                 Ok(())

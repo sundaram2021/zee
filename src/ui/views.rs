@@ -11,7 +11,6 @@ pub(super) fn paint(u: &mut Ui) {
         .map(|w| w.insert_position())
         .unwrap_or(u.editor_cursor);
     u.editor_cursor = pos;
-    u.viewer = None;
     u.activity.widget = None;
     u.composer = None;
     u.panels.clear();
@@ -69,7 +68,11 @@ fn build_panel(u: &mut Ui, pos: i32) {
         }
         rect(RAIL, h - 32, w - RAIL, 1, 0, LINE);
         let msg = if u.notice.is_empty() {
-            "Ready"
+            if u.stop.is_some() {
+                "Working in the chat worktree"
+            } else {
+                "Ready"
+            }
         } else {
             &u.notice
         };
@@ -98,12 +101,18 @@ fn accounts(u: &Ui, x: i32, y: i32, w: i32) {
         let state = u.accounts[i];
         let py = y + row as i32 * 45;
         let subtitle = match state {
-            Account::Unchecked if p == Some(Provider::OpenCode) => "Use your OpenCode 2 profile",
+            Account::Configured => "No saved login · Use config or connect",
+            Account::Legacy => "OpenCode 1 · Upgrade for native chat",
+            Account::Unchecked if p == Some(Provider::Antigravity) => "Google account",
+            Account::Missing | Account::SignIn if p == Some(Provider::Antigravity) => {
+                "Google sign-in available"
+            }
+            Account::Unchecked if p == Some(Provider::OpenCode) => "Use your OpenCode profile",
             Account::Connected if p == Some(Provider::OpenCode) => {
                 if selected {
                     "OpenCode 2 · Current agent"
                 } else {
-                    "OpenCode 2 installed"
+                    "Connected to OpenCode"
                 }
             }
             Account::Missing if p == Some(Provider::OpenCode) => "Install OpenCode 2",
@@ -131,7 +140,11 @@ fn accounts(u: &Ui, x: i32, y: i32, w: i32) {
         label(
             x + 44,
             py + 21,
-            w - 153,
+            if p == Some(Provider::Antigravity) {
+                w - 291
+            } else {
+                w - 235
+            },
             20,
             subtitle,
             12,
@@ -142,21 +155,54 @@ fn accounts(u: &Ui, x: i32, y: i32, w: i32) {
             },
             FONT,
         );
+        if p == Some(Provider::Antigravity) && state != Account::Connected {
+            if u.signing_in.is_some() {
+                button(
+                    x + w - 110,
+                    py + 6,
+                    110,
+                    32,
+                    "Cancel",
+                    SOFT,
+                    FG,
+                    Ui::google_sign_in,
+                );
+            } else if state != Account::Checking {
+                button(
+                    x + w - 240,
+                    py + 6,
+                    158,
+                    32,
+                    "Sign in with Google",
+                    TINT,
+                    ACCENT,
+                    Ui::google_sign_in,
+                );
+                button(x + w - 76, py + 6, 76, 32, "Check", SOFT, FG, move |u| {
+                    u.idle()?;
+                    u.check_account(i);
+                    Ok(())
+                });
+            }
+            continue;
+        }
         if p == Some(Provider::OpenCode) && !matches!(state, Account::Checking | Account::Missing) {
-            button(x + w - 177, py + 6, 82, 32, "Connect", TILE, FG, move |u| {
-                u.idle()?;
-                if crate::process::executable("opencode").is_err() {
-                    open_url(harness::account(p).3)?;
-                } else {
-                    harness::opencode::release_async();
-                    harness::login(p)?;
-                    u.notice = "Finish OpenCode login in your terminal.".into();
-                    u.redraw = true;
-                }
-                Ok(())
-            });
+            button(
+                x + w - 185,
+                py + 6,
+                90,
+                32,
+                "Connect",
+                TINT,
+                ACCENT,
+                Ui::connect_opencode,
+            );
         }
         let action = match state {
+            Account::Legacy => "Upgrade",
+            Account::Configured if !selected => "Select",
+            Account::Configured => "Recheck",
+            Account::SignIn if p == Some(Provider::OpenCode) => "Recheck",
             Account::Missing => "Install",
             Account::SignIn => "Connect",
             Account::Unchecked => "Check",
@@ -174,22 +220,25 @@ fn accounts(u: &Ui, x: i32, y: i32, w: i32) {
             if state == Account::SignIn { ACCENT } else { FG },
             move |u| {
                 u.idle()?;
-                if u.accounts.contains(&Account::Checking) {
+                if u.accounts[i] == Account::Checking {
                     return Ok(());
                 }
                 match state {
-                    Account::Missing => {
+                    Account::Legacy | Account::Missing => {
                         open_url(harness::account(p).3)?;
                         u.accounts[i] = Account::Unchecked;
                         u.redraw = true;
                     }
+                    Account::SignIn if p == Some(Provider::OpenCode) => u.check_account(i),
                     Account::SignIn => {
-                        harness::login(p)?;
+                        harness::login(p, false)?;
                         u.accounts[i] = Account::Unchecked;
                         u.notice = "Finish sign-in, then choose Check.".into();
                         u.redraw = true;
                     }
-                    Account::Connected if p.is_some() && !selected => u.switch(ALL[i - 1])?,
+                    Account::Connected | Account::Configured if p.is_some() && !selected => {
+                        u.switch(ALL[i - 1])?
+                    }
                     _ => {
                         u.notice.clear();
                         u.check_account(i);
@@ -203,156 +252,141 @@ fn accounts(u: &Ui, x: i32, y: i32, w: i32) {
 fn setup(u: &Ui, w: i32, h: i32) {
     let x = (w - 880) / 2;
     let y = (h - 534) / 2;
+    let rx = x + 392;
+    let rw = 488;
+    let dir = u.repo.as_ref().map(|r| r.root.as_path());
     rect(0, 0, w, h, 0, BG);
-    rect(0, 0, x + 338, h, 0, SIDE);
-    rect(x + 338, 0, 1, h, 0, LINE);
-    logo(x, y + 8, 37);
-    label(x + 49, y + 6, 158, 40, "Zee", 23, FG, BOLD);
+    logo(x, y + 7, 36);
+    label(x + 47, y + 4, 144, 42, "Zee", 23, FG, BOLD);
     button(
-        x + 194,
+        x + 761,
         y + 9,
-        108,
+        119,
         34,
         "Settings",
-        SIDE,
+        BG,
         SUB,
         Ui::toggle_settings,
     );
-    label(x, y + 99, 326, 49, "One workspace.", 31, FG, BOLD);
-    label(x, y + 144, 326, 49, "Four agents.", 31, ACCENT, BOLD);
+    rect(x, y + 66, 880, 1, 0, LINE);
+    label(x, y + 95, 328, 40, "Open a project", 23, FG, BOLD);
     label(
         x,
-        y + 216,
-        322,
+        y + 136,
+        336,
         24,
-        "Switch agents in the same chat.",
-        15,
+        "Start with a folder or a GitHub repository.",
+        14,
         SUB,
         FONT,
     );
-    label(
-        x,
-        y + 243,
-        322,
-        24,
-        "Keep your branch, notes and changes.",
-        15,
-        SUB,
-        FONT,
-    );
-    let mut art = lifetime::frame(x, y + 305, 305, 152);
-    art.draw(|f| {
-        let (x, y) = (f.x(), f.y());
-        draw::set_draw_color(LINE);
-        for i in 0..21 {
-            for j in 0..11 {
-                draw::draw_point(x + 7 + i * 14, y + 6 + j * 14);
-            }
-        }
-        let branch = |from: i32, mid: i32, color: Color| {
-            draw::set_draw_color(color);
-            draw::set_line_style(draw::LineStyle::Solid, 2);
-            draw::draw_line(x + 20, y + from, x + mid, y + from);
-            draw::draw_line(x + mid, y + from, x + mid + 56, y + 76);
-            draw::draw_line(x + mid + 56, y + 76, x + 282, y + 76);
-            draw::set_line_style(draw::LineStyle::Solid, 0);
-            for (a, b) in [(20, from), (mid, from), (mid + 56, 76), (282, 76)] {
-                draw::set_draw_color(color);
-                draw::draw_circle_fill(x + a - 5, y + b - 5, 10, color);
-                draw::draw_circle_fill(x + a - 3, y + b - 3, 6, SIDE);
-            }
-        };
-        branch(20, 77, SUB);
-        branch(132, 147, SUB);
-        branch(76, 77, ACCENT);
-        draw::draw_circle_fill(x + 198, y + 71, 10, ACCENT);
-        draw::draw_circle_fill(x + 200, y + 73, 6, SIDE);
-    });
-    icons::icon("Shield", x, y + 507, 16, SUB);
-    label(
-        x + 23,
-        y + 502,
-        295,
-        25,
-        "Your chats are stored on this device.",
-        12,
-        SUB,
-        FONT,
-    );
-    let rx = x + 392;
-    let rw = 488;
-    label(rx, y + 1, 420, 40, "Set up your workspace", 24, FG, BOLD);
-    let dir = u.repo.as_ref().map(|r| r.root.as_path());
-    if !u.busy {
-        button(
-            rx,
-            y + 57,
-            149,
-            40,
-            "New project",
-            TILE,
-            FG,
-            projects::create,
-        );
-        button(
-            rx + 157,
-            y + 57,
-            151,
-            40,
+    rect(x + 354, y + 106, 1, 335, 0, LINE);
+    for (i, (icon, title, subtitle)) in [
+        (
+            "Project",
             "Open folder",
-            TILE,
-            FG,
-            projects::open,
-        );
-        button(
-            rx + 316,
-            y + 57,
-            172,
-            40,
+            "Use an existing folder, even if it’s empty",
+        ),
+        ("New chat", "New project", "Create a folder on this device"),
+        (
+            "GitHub",
             "Clone GitHub",
-            TILE,
+            "Download a repository and open it here",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut b = button(
+            x - 5,
+            y + 187 + i as i32 * 82,
+            333,
+            70,
+            title,
+            BG,
             FG,
-            projects::clone,
+            move |u| match i {
+                0 => projects::open(u),
+                1 => projects::create(u),
+                _ => projects::clone(u),
+            },
         );
+        if u.busy {
+            b.deactivate()
+        }
+        b.draw(move |b| {
+            let (x, y) = (b.x(), b.y());
+            let over = b.has_focus()
+                || b.value()
+                || app::belowmouse::<fltk::widget::Widget>()
+                    .is_some_and(|v| v.as_widget_ptr() == b.as_widget_ptr());
+            draw::draw_rbox(x, y, b.w(), b.h(), 11, true, if over { SOFT } else { BG });
+            draw::draw_rbox(
+                x + 6,
+                y + 12,
+                44,
+                44,
+                11,
+                true,
+                if over { BG } else { TILE },
+            );
+            icons::draw(icon, x + 17, y + 23, 22, if over { ACCENT } else { FG });
+            draw::set_draw_color(FG);
+            draw::set_font(BOLD, 15);
+            draw::draw_text(title, x + 62, y + 28);
+            draw::set_draw_color(SUB);
+            draw::set_font(FONT, 12);
+            fitted(subtitle, x + 62, y + 49, 267);
+            if over {
+                icons::draw("Next", x + b.w() - 27, y + 13, 16, ACCENT)
+            }
+        });
     }
-    rect(rx, y + 110, rw, 49, 8, SIDE);
-    icons::icon("Project", rx + 13, y + 125, 19, SUB);
-    let path = dir
-        .map(|d| d.display().to_string())
-        .unwrap_or_else(|| "Choose a trusted folder or GitHub repository".into());
+    label(rx, y + 95, rw, 40, "Connect your tools", 23, FG, BOLD);
     label(
-        rx + 43,
-        y + 118,
-        rw - 56,
-        32,
-        if u.busy { &u.notice } else { &path },
-        13,
-        if u.busy { ACCENT } else { SUB },
-        FONT,
-    );
-    label(rx, y + 176, 180, 27, "Accounts", 16, FG, BOLD);
-    label(
-        rx + 177,
-        y + 176,
-        rw - 177,
-        27,
-        "Check an agent or start with the editor.",
-        13,
+        rx,
+        y + 136,
+        rw,
+        24,
+        "Choose an agent now or sign in later from Settings.",
+        14,
         SUB,
         FONT,
     );
     accounts(u, rx, y + 212, rw);
-    let msg =
-        if u.accounts[1] == Account::SignIn && crate::profile::codex().ok().flatten().is_some() {
-            "Connect once to use a private, writable Codex profile in Zee."
-        } else if u.notice.is_empty() {
-            "You can also open the editor without signing in."
+    rect(x, y + 464, 880, 1, 0, LINE);
+    let note = if !u.notice.is_empty() {
+        u.notice.clone()
+    } else if let Some(dir) = dir {
+        dir.display().to_string()
+    } else {
+        "Chats stay on this device. You can edit files without signing in.".into()
+    };
+    icons::icon(
+        if u.busy {
+            "Refresh"
+        } else if dir.is_some() {
+            "Project"
         } else {
-            &u.notice
-        };
-    label(rx, y + 438, rw, 26, msg, 13, SUB, FONT);
+            "Shield"
+        },
+        x,
+        y + 499,
+        17,
+        SUB,
+    );
+    label(
+        x + 26,
+        y + 486,
+        585,
+        42,
+        &note,
+        13,
+        if u.busy { ACCENT } else { SUB },
+        FONT,
+    );
     if u.opening.is_some() {
-        button(rx, y + 483, rw, 46, "Cancel clone", SOFT, FG, |u| {
+        button(x + 631, y + 483, 249, 46, "Cancel clone", SOFT, FG, |u| {
             if let Some(stop) = &u.opening {
                 stop.store(true, Ordering::Release);
                 u.notice = "Cancelling…".into();
@@ -360,28 +394,11 @@ fn setup(u: &Ui, w: i32, h: i32) {
             }
             Ok(())
         });
-    } else if !u.busy {
-        button(
-            rx,
-            y + 483,
-            rw,
-            46,
-            if dir.is_some() {
-                "Open workspace"
-            } else {
-                "Choose folder"
-            },
-            ACCENT,
-            ON_ACCENT,
-            |u| {
-                u.idle()?;
-                if u.repo.is_some() {
-                    u.start()
-                } else {
-                    projects::open(u)
-                }
-            },
-        );
+    } else if !u.busy && dir.is_some() {
+        button(x + 631, y + 483, 249, 46, "Open workspace", FG, BG, |u| {
+            u.idle()?;
+            u.start()
+        });
     }
 }
 
@@ -514,7 +531,7 @@ fn settings(u: &Ui, w: i32, h: i32) {
             748,
             34,
             if u.notice.is_empty() {
-                "Sign in through your provider’s CLI. Zee does not store your passwords."
+                "Sign in with your provider. Zee never asks for your password."
             } else {
                 &u.notice
             },
@@ -610,7 +627,7 @@ fn nav(u: &Ui, w: i32, h: i32) {
         draw::draw_line(b.x() + 174, b.y() + 17, b.x() + 178, b.y() + 21);
         draw::draw_line(b.x() + 178, b.y() + 21, b.x() + 182, b.y() + 17);
     });
-    button(14, 113, 194, 37, "New chat", FG, BG, Ui::new_chat).set_tooltip("New isolated chat");
+    button(14, 113, 194, 37, "New chat", SOFT, FG, Ui::new_chat).set_tooltip("New isolated chat");
     label(
         19,
         172,
@@ -758,7 +775,7 @@ fn nav(u: &Ui, w: i32, h: i32) {
             100,
             36,
             name,
-            BG,
+            if active { SOFT } else { BG },
             if active { FG } else { SUB },
             move |u| navigate(u, page),
         );
@@ -771,9 +788,6 @@ fn nav(u: &Ui, w: i32, h: i32) {
             },
             i + 1
         ));
-        if active {
-            rect(x + 13, 60, 74, 2, 0, ACCENT);
-        }
     }
     if w >= 1060 {
         button(
@@ -907,13 +921,13 @@ fn chat(u: &mut Ui, x: i32, w: i32, h: i32) {
         .as_ref()
         .map(|c| c.title.as_str())
         .unwrap_or("New chat");
-    label(x, 83, w - 236, 33, title, 20, FG, BOLD);
-    if chat.is_some() && !done {
+    label(x, 83, w - 236, 33, title, 17, FG, BOLD);
+    if chat.is_some() && !done && !u.busy {
         button(x + w - 216, 83, 112, 34, "Pin notes", TILE, SUB, |u| {
             u.idle()?;
             let mut c = u.active()?;
             if let Some(notes) =
-                dialog::input_default("Always include these instructions with this chat", &c.notes)
+                sheet::input("Always include these instructions with this chat", &c.notes)
             {
                 ensure!(notes.len() <= 8192, "Keep notes under 8 KiB");
                 c.notes = notes;
@@ -941,81 +955,72 @@ fn chat(u: &mut Ui, x: i32, w: i32, h: i32) {
             Ok(())
         });
     }
-    let y = h - 205;
-    if u.transcript.length() == 0 {
+    let y = h - 187;
+    let width = w.min(890);
+    let x = x + (w - width) / 2;
+    let w = width;
+    if u.activity.len() == 0 {
         suggestions(u, x, w, y - 139);
     } else {
-        let space = if done {
-            0
-        } else {
-            u.activity.show(x, y, w, y - 159)
-        };
-        let mut d = display(
-            x,
-            139,
-            w,
-            if done { h - 196 } else { y - 159 - space },
-            u.transcript.clone(),
-            true,
-        );
-        d.set_highlight_data(
-            u.transcript_style.clone(),
-            vec![
-                style(FG, FONT, 16),
-                style(ACCENT, BOLD, 13),
-                style(MINT, BOLD, 13),
-            ],
-        );
-        d.set_insert_position(u.transcript.length());
-        d.show_insert_position();
-        u.viewer = Some(d);
+        u.activity
+            .show(x, 127, w, if done { h - 177 } else { y - 140 });
     }
     if done {
         return;
     }
-    rect(x, y, w, 155, 13, LINE);
-    rect(x + 1, y + 1, w - 2, 153, 12, TILE);
+    rect(x, y, w, 137, 16, LINE);
+    rect(x + 1, y + 1, w - 2, 135, 15, TILE);
     let profile = &u.settings.agents[u.provider as usize];
-    let hint = if profile.plan {
-        "Plan only"
+    let mut status = if profile.plan {
+        "Plan only".to_owned()
     } else if chat.as_ref().is_some_and(|c| !c.notes.is_empty()) {
-        "Pinned notes included"
+        "Pinned notes".into()
     } else {
-        "Message your agent"
+        String::new()
     };
-    let mut status = hint.to_owned();
-    if !profile.model.is_empty() {
-        status.push_str(&format!("   ·   {}", profile.model));
+    for item in [&profile.model, &profile.effort] {
+        if !item.is_empty() && item != "default" {
+            if !status.is_empty() {
+                status.push_str("   ·   ")
+            }
+            status.push_str(item);
+        }
     }
-    if !profile.effort.is_empty() && profile.effort != "default" {
-        status.push_str(&format!("   ·   {} effort", profile.effort));
-    }
-    label(x + 17, y + 7, w - 200, 23, &status, 12, SUB, BOLD);
-    label(
-        x + w - 183,
-        y + 7,
-        174,
-        23,
-        if cfg!(target_os = "macos") {
-            "Cmd + Enter to send"
-        } else {
-            "Ctrl + Enter to send"
-        },
-        12,
-        SUB,
-        FONT,
-    );
-    let mut composer = lifetime::editor(x + 15, y + 34, w - 30, 56);
+    let mut composer = lifetime::editor(x + 17, y + 13, w - 34, 49);
     composer.set_frame(FrameType::FlatBox);
     composer.set_color(TILE);
     composer.set_selection_color(HIGHLIGHT);
     composer.set_text_color(FG);
     composer.set_cursor_color(ACCENT);
     composer.set_text_font(FONT);
-    composer.set_text_size(16);
+    composer.set_text_size(15);
+    composer.set_scrollbar_size(0);
+    composer.set_scrollbar_align(Align::empty());
     composer.wrap_mode(WrapMode::AtBounds, 0);
     composer.set_buffer(u.draft.clone());
     composer.set_insert_position(u.draft.length());
+    let draft = u.draft.clone();
+    let hint = if u.stop.is_some() {
+        "Write your next message…".to_owned()
+    } else {
+        format!("Ask {} about your project…", u.provider.name())
+    };
+    composer.super_draw_first(true);
+    composer.draw(move |c| {
+        if draft.length() == 0 {
+            draw::set_font(FONT, 15);
+            draw::set_draw_color(SUB);
+            draw::draw_text(
+                &hint,
+                c.x() + 6,
+                c.y() + 3 + draw::height() - draw::descent(),
+            );
+        }
+    });
+    composer.add_key_binding(Key::Enter, Shortcut::Command, |_, _| {
+        post(Ui::send);
+        1
+    });
     composer.handle(|_, ev| {
         if ev == Event::KeyDown && app::event_key() == Key::Enter && app::is_event_command() {
             post(Ui::send);
@@ -1029,49 +1034,60 @@ fn chat(u: &mut Ui, x: i32, w: i32, h: i32) {
         let _ = composer.take_focus();
     }
     u.composer = Some(composer);
-    rect(x + 14, y + 95, w - 28, 1, 0, LINE);
-    let step = ((w - 133) / ALL.len() as i32).min(133);
+    let help = if u.stop.is_some() {
+        "Send after this reply"
+    } else if cfg!(target_os = "macos") {
+        "Cmd + Enter"
+    } else {
+        "Ctrl + Enter"
+    };
+    if !status.is_empty() {
+        label(x + 18, y + 63, w - 220, 20, &status, 12, SUB, FONT);
+    }
+    let hw = if u.stop.is_some() { 165 } else { 88 };
+    label(x + w - hw - 11, y + 64, hw, 20, help, 12, SUB, FONT);
+    let step = ((w - 119) / 4).min(126);
     for (i, p) in ALL.into_iter().enumerate() {
         let selected = u.provider == p;
-        button(
-            x + 12 + i as i32 * step,
-            y + 106,
-            step - 5,
-            36,
+        let mut b = button(
+            x + 10 + i as i32 * step,
+            y + 91,
+            step - 3,
+            34,
             p.name(),
-            if selected { TINT } else { TILE },
-            if selected { ACCENT } else { SUB },
+            if selected { SOFT } else { TILE },
+            if selected { FG } else { SUB },
             move |u| u.switch(p),
         );
+        b.set_tooltip(if u.stop.is_some() {
+            "Switch after this reply"
+        } else {
+            p.name()
+        });
+        if u.busy {
+            b.deactivate();
+        }
     }
-    if u.stop.is_some() {
-        button(
-            x + w - 115,
-            y + 106,
-            102,
-            36,
-            "Stop",
-            ROSE,
-            ON_ACCENT,
-            |u| {
-                if let Some(stop) = &u.stop {
-                    u.activity.mark(Step::Stopping);
-                    stop.store(true, Ordering::Release)
-                }
-                Ok(())
-            },
-        );
-    } else {
-        button(
-            x + w - 115,
-            y + 106,
-            102,
-            36,
-            "Send",
-            ACCENT,
-            ON_ACCENT,
-            Ui::send,
-        );
+    let stop = u.stop.is_some();
+    let mut send = button(
+        x + w - 102,
+        y + 90,
+        90,
+        35,
+        if stop { "Stop" } else { "Send" },
+        if stop { SOFT } else { FG },
+        if stop { ROSE } else { BG },
+        |u| {
+            if let Some(stop) = &u.stop {
+                u.activity.mark(Step::Stopping);
+                stop.store(true, Ordering::Release);
+                return Ok(());
+            }
+            u.send()
+        },
+    );
+    if u.busy && !stop {
+        send.deactivate()
     }
 }
 
@@ -1383,7 +1399,7 @@ fn changes(u: &Ui, x: i32, w: i32, h: i32) {
                 c.base
             ),
             &c.title,
-        ) && let Some(body) = dialog::input_default("Pull request description", "")
+        ) && let Some(body) = sheet::input("Pull request description", "")
         {
             u.job("Opening pull request", move |r| {
                 let n = github::open_pr(&r, &mut c, title, body)?;
@@ -1441,7 +1457,7 @@ fn github_view(u: &Ui, x: i32, w: i32, h: i32) {
         ON_ACCENT,
         |u| {
             if let Some(title) = ask("Issue title", "")
-                && let Some(body) = dialog::input_default("Issue description", "")
+                && let Some(body) = sheet::input("Issue description", "")
             {
                 u.job("Creating issue", move |r| {
                     github::submit(&r, github::Action::Issue(title, body))

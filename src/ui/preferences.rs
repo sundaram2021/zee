@@ -261,7 +261,7 @@ fn agents(u: &Ui, x: i32, y: i32) {
             let p = ALL[i];
             match row {
                 0 => {
-                    let Some(name) = dialog::input_default(
+                    let Some(name) = sheet::input(
                         if open {
                             "OpenCode provider/model · clear for default"
                         } else {

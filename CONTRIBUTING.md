@@ -75,6 +75,12 @@ The script covers startup, login profiles, four agent handoffs, draft continuity
 
 ### Agent and GitHub checks
 
+With a current Codex on PATH, compare the legacy execution path and the streaming app-server using a disposable profile and a one-second loopback Responses stream. The harness prints milliseconds to first text and completion. The check fails if the streamed reply arrives only at completion. The times exclude cloud inference and desktop painting.
+
+~~~sh
+python3 scripts/codex_check.py
+~~~
+
 With OpenCode 2 installed on PATH, run a real local server against a deterministic streaming model. The test isolates its CLI profile, checks a worktree write and follows the same session through five turns, a handoff and all three power modes. No paid provider is needed.
 
 ~~~sh
@@ -95,7 +101,7 @@ cargo test --locked --bin zee live_provider_handoff -- --ignored --nocapture
 
 ## Performance notes
 
-Zee runs a single foreground turn. A supported npm installation of Codex uses its bundled native executable. Other layouts keep their normal launcher. Codex starts in ephemeral mode, Claude session persistence is disabled, and Antigravity uses `--no-server`. Claude’s nonessential network traffic is disabled unless you override `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`.
+Zee runs a single foreground turn. A supported npm installation of Codex uses its bundled native executable. Other layouts keep their normal launcher. Codex starts an ephemeral app-server thread over private standard I/O, Claude session persistence is disabled, and Antigravity uses `--no-server`. Claude’s nonessential network traffic is disabled unless you override `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`.
 
 For short-lived OpenCode Eco processes, Zee requests a smaller Bun heap growth target, uses up to three garbage collection markers and defers compilation of infrequently used code. There is no hard memory cap. These hints depend on the installed runtime and can be inherited by Bun programs launched by OpenCode. Set `ZEE_OPENCODE_STOCK=1` before launching Zee to skip them. Existing `BUN_JSC_*` overrides, Balanced and Performance also skip tuning.
 

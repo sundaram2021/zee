@@ -6,17 +6,92 @@ pub(super) enum Source {
     New(PathBuf, String),
     Clone(PathBuf, String),
 }
-fn choose(title: &str) -> Option<PathBuf> {
-    let mut picker = dialog::NativeFileChooser::new(dialog::NativeFileChooserType::BrowseDir);
+#[cfg(windows)]
+fn choose(title: &str) -> Result<Option<PathBuf>> {
+    let owner = app::first_window().map(|w| w.raw_handle() as *mut _);
+    windows_folder(title, owner, true)
+}
+
+#[cfg(all(windows, test))]
+#[test]
+fn windows_creates_native_folder_picker() -> Result<()> {
+    windows_folder("Choose a folder", None, false)?;
+    Ok(())
+}
+
+#[cfg(windows)]
+fn windows_folder(
+    title: &str,
+    owner: Option<*mut std::ffi::c_void>,
+    show: bool,
+) -> Result<Option<PathBuf>> {
+    use windows::{
+        Win32::{
+            Foundation::{ERROR_CANCELLED, HWND},
+            System::Com::{
+                CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
+                CoTaskMemFree, CoUninitialize,
+            },
+            UI::Shell::{
+                FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, FileOpenDialog,
+                IFileOpenDialog, SIGDN_FILESYSPATH,
+            },
+        },
+        core::{HRESULT, HSTRING},
+    };
+    struct Apartment;
+    impl Drop for Apartment {
+        fn drop(&mut self) {
+            // SAFETY: Only constructed after successful initialization on this thread.
+            unsafe { CoUninitialize() }
+        }
+    }
+    let owner = owner.map(HWND);
+    // SAFETY: Run on the window thread. COM objects drop before Apartment,
+    // and the shell-allocated UTF-16 path is copied before it is freed.
+    unsafe {
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
+        let _com = Apartment;
+        let dialog: IFileOpenDialog =
+            CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
+        dialog.SetOptions(
+            dialog.GetOptions()? | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST,
+        )?;
+        dialog.SetTitle(&HSTRING::from(title))?;
+        if !show {
+            let flags = FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST;
+            ensure!(
+                (dialog.GetOptions()? & flags) == flags,
+                "Missing folder picker options"
+            );
+            return Ok(None);
+        }
+        if let Err(e) = dialog.Show(owner) {
+            if e.code() == HRESULT::from_win32(ERROR_CANCELLED.0) {
+                return Ok(None);
+            }
+            return Err(e.into());
+        }
+        let name = dialog.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
+        let text = name.to_string();
+        CoTaskMemFree(Some(name.0.cast()));
+        Ok(Some(PathBuf::from(text?)))
+    }
+}
+
+#[cfg(not(windows))]
+fn choose(title: &str) -> Result<Option<PathBuf>> {
+    let mut picker =
+        fltk::dialog::NativeFileChooser::new(fltk::dialog::NativeFileChooserType::BrowseDir);
     picker.set_title(title);
     picker.show();
     let dir = picker.filename();
-    (!dir.as_os_str().is_empty()).then_some(dir)
+    Ok((!dir.as_os_str().is_empty()).then_some(dir))
 }
 
 pub(super) fn open(u: &mut Ui) -> Result<()> {
     if u.ready_to_leave()?
-        && let Some(dir) = choose("Open a trusted local folder")
+        && let Some(dir) = choose("Open a trusted local folder")?
     {
         u.open_project(Source::Folder(dir), true);
     }
@@ -25,7 +100,7 @@ pub(super) fn open(u: &mut Ui) -> Result<()> {
 pub(super) fn create(u: &mut Ui) -> Result<()> {
     if u.ready_to_leave()?
         && let Some(name) = ask("New project name", "")
-        && let Some(parent) = choose("Create the project inside this folder")
+        && let Some(parent) = choose("Create the project inside this folder")?
     {
         u.open_project(Source::New(parent, name), true);
     }
@@ -34,7 +109,7 @@ pub(super) fn create(u: &mut Ui) -> Result<()> {
 pub(super) fn clone(u: &mut Ui) -> Result<()> {
     if u.ready_to_leave()?
         && let Some(input) = ask("Trusted GitHub repository · owner/repo or clone URL", "")
-        && let Some(parent) = choose("Clone into a new project under this folder")
+        && let Some(parent) = choose("Clone into a new project under this folder")?
     {
         u.open_project(Source::Clone(parent, input), true);
     }

@@ -44,17 +44,27 @@ zee --clone owner/repo /path/to/projects
 
 ## Connect an agent
 
-Install one CLI and select **Check** on the welcome screen or in **Settings**. Choose **Connect** if you need to sign in, then **Check** again. **Install** opens the setup page. If your desktop cannot find a CLI, launch Zee from a terminal where the command works.
+Choose **Sign in with Google** for Antigravity. For an installed agent, select **Check** on the welcome screen or in **Settings**. Choose **Connect** if you need to sign in, then **Check** again. **Install** opens the setup page. If your desktop cannot find a CLI, launch Zee from a terminal where the command works.
 
 | Agent or service | Command | Manual sign-in |
 | --- | --- | --- |
 | [OpenAI Codex](https://developers.openai.com/codex/cli/) | `codex` | `codex login` |
 | [Claude Code](https://code.claude.com/docs/en/setup) | `claude` | `claude auth login` |
-| [Google Antigravity](https://antigravity.google/docs/install/?tab=cli) | `agy` | `agy login` |
+| [Google Antigravity](https://antigravity.google/docs/ide/extensions/acp/) | Managed by Zee or existing `agy` | **Sign in with Google** |
 | [OpenCode 2](https://opencode.ai/docs/) | `opencode` | `opencode auth login --standalone` |
 | [GitHub](https://cli.github.com/) | `gh` | `gh auth login --hostname github.com --web` |
 
 Use current CLI versions with JSON streaming support. Your provider controls credentials, billing, model availability and permissions. A successful account check cannot guarantee quota or access to a particular model. GitHub is optional for local work.
+
+### Sign in with Google
+
+Select **Sign in with Google** beside Antigravity. On the first connection, Zee asks before downloading Google’s official runtime. It verifies the [pinned SHA-256 checksum](../src/harness/google.rs), then requests Google’s browser sign-in over the Agent Client Protocol. Complete the browser flow and return to Zee. **Cancel** stops the attempt. Zee checks the account before selecting Antigravity.
+
+You do not need to install a CLI or enter a Google password in Zee. Google’s executable runs locally and manages its own credentials. Zee stores the runtime under its data directory. The download needs `curl` and, on Linux and macOS, `tar`. If you already have a signed-in `agy`, use **Check** to reuse it.
+
+### Codex streaming
+
+Zee starts [Codex app-server](https://developers.openai.com/codex/app-server/) over local standard input and output for one turn, displays text as it arrives and releases the process after the turn. This keeps the selected model, effort and workspace permissions. If a CLI version cannot start app-server, upgrade Codex or launch Zee with `ZEE_CODEX_EXEC=1` for the older execution path. Failed turns never automatically run twice.
 
 ### Read-only Codex home
 
@@ -77,15 +87,19 @@ The new agent works in the same checkout. A fresh handoff includes the original 
 
 ### Follow a turn
 
-The row above the composer shows the current action, elapsed time and tool count. Click it to see up to seven recent phases. Repeated actions are grouped. Type the next draft while the agent works or press **Stop** to cancel. Check **Changes** after stopping because the agent may already have edited files.
+The row under the agent name in each reply shows the current action, elapsed time and tool count. Click it to see up to seven recent phases. Repeated actions are grouped. Type the next draft while the agent works or press **Stop** to cancel. Check **Changes** after stopping because the agent may already have edited files.
 
-**Thinking** appears when an agent reports a reasoning phase. **Waiting for model** covers quiet periods. Tool calls describe attempts. Verify their results before merging. Zee keeps only fixed labels, counts and times in this view. It clears them on the next turn or when you switch chats or agents. The activity trail stays out of prompts and logs.
+**Thinking** appears when an agent reports a reasoning phase. **Waiting for model** covers quiet periods. Tool calls describe attempts. Verify their results before merging. Zee keeps only fixed labels, counts and times in this view. Each turn keeps its own activity while it remains in the open transcript. Reloading a chat restores the messages without the activity. The activity trail stays out of prompts and logs.
 
-![Expanded live activity during a scripted OpenCode turn](activity.png)
+![Expanded activity for a scripted Codex reply](activity.png)
 
 ### OpenCode 2
 
-**Check** looks for the v2 executable. **Connect** opens the provider picker in a terminal. Existing OpenCode credentials and configured local models work without another login. In **Settings → Agents → OpenCode**, keep the default or enter a `provider/model` and a supported effort variant. **Plan** uses the plan agent. **Work on files** uses build.
+**Connect** opens the provider picker in a terminal using the installed executable. Choose an integration, finish signing in, then return to Zee. Use **Check** if the account status hasn’t refreshed. Zee checks for a saved integration separately from the CLI installation. A locally configured model can work without a saved login.
+
+Zee searches PATH and common user install folders, including `~/.opencode/bin`, npm, pnpm, Bun, Scoop and WinGet. On Windows, restart Zee if you just installed OpenCode. If Zee reports OpenCode 1, you can still sign in, but the native chat API needs OpenCode 2.
+
+ In **Settings → Agents → OpenCode**, keep the default or enter a `provider/model` and a supported effort variant. **Plan** uses the plan agent. **Work on files** uses build.
 
 | Power setting | When the private server closes |
 | --- | --- |

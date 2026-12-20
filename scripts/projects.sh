@@ -25,7 +25,7 @@ start() {
 }
 click() { xdotool mousemove --window "$win" "$1" "$2" click 1; sleep .35; }
 accept() {
-    dlg=$(xwininfo -root -tree | awk '/\(has no name\)/ && /[0-9]+x[0-9]+[+]/ {print $1;exit}')
+    dlg=$(xwininfo -root -tree | awk '/Zee .*Review/ && /[0-9]+x[0-9]+[+]/ {print $1;exit}')
     test -n "$dlg"
     xdotool windowfocus "$dlg" key Return
     sleep .55
@@ -36,7 +36,7 @@ root="$base/Quiet project"
 test -d "$root"
 test ! -e "$root/.git"
 click 419 96
-dlg=$(xwininfo -root -tree | awk '/\(has no name\)/ && /[0-9]+x[0-9]+[+]/ {print $1;exit}')
+dlg=$(xwininfo -root -tree | awk '/Zee .*Review/ && /[0-9]+x[0-9]+[+]/ {print $1;exit}')
 xdotool windowfocus "$dlg"
 xdotool type --delay 10 'hello.txt'
 xdotool key Return
@@ -116,7 +116,8 @@ click 940 135 # worktrees
 echo 'preserve' > "$(dirname "$tree")/untracked"
 click 938 299
 accept
-accept
+# A rejected cleanup stays inline. No second blocking alert.
+! xdotool search --onlyvisible --name "Zee .*Review" >/dev/null
 test -f "$(dirname "$tree")/untracked"
 rm "$(dirname "$tree")/untracked"
 click 941 299
