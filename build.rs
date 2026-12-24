@@ -1,6 +1,20 @@
 // Link a Windows icon without adding runtime code or a dependency on a GUI framework.
 use std::{env, path::PathBuf, process::Command};
 fn main() {
+    println!("cargo:rerun-if-changed=src/ui/highlight.cpp");
+    let Some(fltk) = env::var_os("DEP_CFLTK_ROOT").map(PathBuf::from) else {
+        // Cargo can reuse analysis-only fltk-sys metadata. Allow checks, but
+        // still require the native archive at link time.
+        println!("cargo:rustc-link-lib=static=zee_highlight");
+        return;
+    };
+    cc::Build::new()
+        .cpp(true)
+        .cpp_link_stdlib(None) // Use the runtime already linked by fltk-sys.
+        .include(fltk.join("include"))
+        .file("src/ui/highlight.cpp")
+        .compile("zee_highlight");
+
     println!("cargo:rerun-if-changed=assets/icon.ico");
     if !cfg!(windows) || env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;

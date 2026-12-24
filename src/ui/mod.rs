@@ -3,6 +3,7 @@ mod changes;
 use harness::activity::Step;
 mod design;
 mod editor;
+mod highlight;
 mod sheet;
 use editor::{Editor, read_range, readonly};
 mod icons;

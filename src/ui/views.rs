@@ -1506,14 +1506,10 @@ fn code(u: &mut Ui, right: i32, ew: i32, h: i32) {
     ed.set_linenumber_size(u.settings.editor_size - 1);
     if u.editor.buf.length() <= 128 * 1024 {
         let size = u.settings.editor_size;
-        let mut styles = [FG, ACCENT, MINT, SUB, BLUE]
-            .map(|c| style(c, MONO, size))
-            .to_vec();
         // FLTK spaces lines by the tallest style; keep the glyphs at the user's size.
         draw::set_font(MONO, size);
         let leading = (size * 3 / 2 - draw::height()).max(0);
-        styles.push(style(FG, MONO, size + leading));
-        ed.set_highlight_data(u.editor.style.clone(), styles);
+        highlight::code(&mut ed, &u.editor.style, size, leading);
     }
     ed.handle(|_, ev| {
         if ev != Event::KeyDown || !app::is_event_command() {

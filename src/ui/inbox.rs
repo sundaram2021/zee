@@ -358,20 +358,13 @@ pub(super) fn show(u: &mut Ui, x: i32, w: i32, h: i32) {
     buf.set_text(&d.text);
     let mut view = display(x + 4, 136, w - 8, h - 264, buf, true);
     if d.text.len() <= 128 * 1024 {
-        let mut styles = u.preview_style.clone();
         let mut marks = vec![b'A'; d.text.len()];
         for (i, range) in d.headings.iter().enumerate() {
             marks[range.clone()].fill(if i == 0 { b'B' } else { b'C' });
         }
-        styles.set_text(std::str::from_utf8(&marks).unwrap());
-        view.set_highlight_data(
-            styles,
-            vec![
-                style(FG, FONT, 15),
-                style(FG, BOLD, 17),
-                style(SUB, BOLD, 13),
-            ],
-        );
+        u.preview_style
+            .set_text(std::str::from_utf8(&marks).unwrap());
+        highlight::thread(&mut view, &u.preview_style);
     }
     if let Some((number, line)) = u.inbox.top
         && number == id

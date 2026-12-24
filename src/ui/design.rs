@@ -3,7 +3,7 @@ use super::*;
 use fltk::{
     button::Button,
     draw,
-    text::{StyleTableEntry, TextDisplay, WrapMode},
+    text::{TextDisplay, WrapMode},
 };
 pub const BG: Color = Color::from_rgbi(16);
 pub const SIDE: Color = Color::from_rgbi(17);
@@ -260,9 +260,6 @@ fn action_button(
     });
     b.set_callback(move |_| post(action.clone()));
     b
-}
-pub fn style(color: Color, font: Font, size: i32) -> StyleTableEntry {
-    StyleTableEntry { color, font, size }
 }
 pub fn display(x: i32, y: i32, w: i32, h: i32, buf: TextBuffer, wrap: bool) -> TextDisplay {
     let mut d = lifetime::display(x, y, w, h);

@@ -1,6 +1,6 @@
 //! The branch comparison and the next commit are different sets of paths.
 use super::*;
-use fltk::text::{PositionType, StyleTableEntryExt, TextAttr, TextDisplay};
+use fltk::text::{PositionType, TextDisplay};
 use std::fmt::Write;
 use std::sync::Arc;
 use workspace::Change;
@@ -518,25 +518,7 @@ fn detail(u: &mut Ui, x: i32, w: i32, bottom: i32) {
     u.preview.set_text(&p.text);
     u.preview_style.set_text(&p.marks);
     let mut d = display(x, 128, w, end - 128, u.preview.clone(), false);
-    d.set_highlight_data_ext(
-        u.preview_style.clone(),
-        [FG, MINT, ROSE, BLUE, SUB]
-            .map(|color| {
-                let fill = color == MINT || color == ROSE || color == BLUE;
-                StyleTableEntryExt {
-                    color,
-                    font: MONO,
-                    size: 15,
-                    attr: if fill {
-                        TextAttr::BgColorExt
-                    } else {
-                        TextAttr::None
-                    },
-                    bgcolor: Color::color_average(color, BG, 0.09),
-                }
-            })
-            .to_vec(),
-    );
+    highlight::diff(&mut d, &u.preview_style);
     d.set_insert_position(u.diff.cursor.min(u.preview.length()));
     d.scroll(u.diff.top.max(1), 0);
     u.diff.display = Some(d);
