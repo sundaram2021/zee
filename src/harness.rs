@@ -498,9 +498,23 @@ pub fn login(p: Option<Provider>, legacy: bool) -> Result<()> {
 pub struct Message {
     pub role: String,
     pub text: String,
+    // Handoffs serialize Message directly. Only the journal writer adds counts.
+    #[serde(default, skip_serializing)]
+    pub counts: Option<Box<usage::Counts>>,
 }
 
 pub fn append(path: &Path, role: &str, text: &str) -> Result<()> {
+    append_row(path, role, text, None)
+}
+
+fn append_row(path: &Path, role: &str, text: &str, counts: Option<usage::Counts>) -> Result<()> {
+    #[derive(Serialize)]
+    struct Row<'a> {
+        role: &'a str,
+        text: &'a str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        counts: Option<usage::Counts>,
+    }
     let mut flags = OpenOptions::new();
     flags.create(true).append(true);
     #[cfg(unix)]
@@ -518,10 +532,7 @@ pub fn append(path: &Path, role: &str, text: &str) -> Result<()> {
             "Incomplete journal entry. Restore the last line before sending."
         );
     }
-    let mut row = serde_json::to_vec(&Message {
-        role: role.into(),
-        text: text.into(),
-    })?;
+    let mut row = serde_json::to_vec(&Row { role, text, counts })?;
     row.push(b'\n');
     f.write_all(&row)?;
     f.sync_data()?;
@@ -775,7 +786,13 @@ impl Stream {
             }
         }
         if !self.answer.is_empty() {
-            append(path, role, &self.answer)?
+            // The final chunk survives tail-only reloads. Count a split reply once.
+            append_row(
+                path,
+                role,
+                &self.answer,
+                self.activity.snapshot().usage.counts(),
+            )?
         }
         Ok(())
     }
@@ -1005,6 +1022,43 @@ pub fn run_turn(
 #[cfg(test)]
 mod stream_tests {
     use super::*;
+    #[test]
+    fn only_final_chunk_carries_counts_and_handoff_omits_them() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let path = tmp.path().join("chat.jsonl");
+        let mut stream = Stream::default();
+        stream.activity.usage(
+            Provider::Codex,
+            "thread/tokenUsage/updated",
+            &json!({
+                "tokenUsage":{"last":{"totalTokens":123,"outputTokens":0},"modelContextWindow":456},
+                "private":"never persist"
+            }),
+        );
+        stream.activity.usage(
+            Provider::Codex,
+            "account/rateLimits/updated",
+            &json!({"rateLimits":{"primary":{"usedPercent":99}}}),
+        );
+        stream.push(&"x".repeat(CHUNK + 1), &mut |_| {})?;
+        stream.persist(&path, Provider::Codex.name())?;
+        let (rows, _) = history(&path)?;
+        assert_eq!(rows.len(), 2);
+        assert!(rows[0].counts.is_none());
+        assert_eq!(
+            rows[1].counts.as_ref().unwrap().reading().tokens(),
+            "Context 123 / 456 (26%)   ·   Output 0 tokens"
+        );
+        let raw = std::fs::read_to_string(&path)?;
+        let last: Value = serde_json::from_str(raw.lines().last().unwrap())?;
+        assert_eq!(
+            last,
+            json!({"role":"OpenAI Codex","text":"x","counts":{"context":123,"window":456,"output":0}})
+        );
+        let prompt = Handoff::load(&path, "next", CHUNK, 0)?;
+        assert!(!serde_json::to_string(&prompt.recent)?.contains("counts"));
+        Ok(())
+    }
     #[test]
     fn long_replies_preserve_exact_unicode_and_interruption_state() -> Result<()> {
         let tmp = tempfile::tempdir()?;

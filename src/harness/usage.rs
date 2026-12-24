@@ -1,5 +1,26 @@
 //! Per-reply measurements. Never use cumulative billing totals as context.
 use super::{Provider, Value};
+use serde::{Deserialize, Serialize};
+
+// Only these numeric measurements belong in the journal. Account state and
+// errors expire with the live turn.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct Counts {
+    context: Option<u64>,
+    window: Option<u64>,
+    output: Option<u64>,
+}
+
+impl Counts {
+    pub fn reading(self) -> Usage {
+        Usage {
+            context: self.context,
+            window: self.window,
+            output: self.output,
+            ..Usage::default()
+        }
+    }
+}
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub struct Usage {
@@ -12,6 +33,15 @@ pub struct Usage {
 }
 
 impl Usage {
+    pub(super) fn counts(self) -> Option<Counts> {
+        let window = self.window.filter(|&w| w > 0);
+        (self.context.is_some() || window.is_some() || self.output.is_some()).then_some(Counts {
+            context: self.context,
+            window,
+            output: self.output,
+        })
+    }
+
     pub(super) fn update(&mut self, provider: Provider, kind: &str, v: &Value) {
         use Provider::*;
         let error = if provider == Provider::Antigravity && kind == "result" {
@@ -134,7 +164,6 @@ impl Usage {
         if self == Self::default() {
             return "Token usage and limits unknown".into();
         }
-        let number = |v: Option<u64>| v.map_or_else(|| "unknown".into(), |n| n.to_string());
         let rate = match (self.limit, self.primary, self.secondary) {
             (Some(label), _, _) => label.into(),
             (_, Some(a), Some(b)) => format!("Rate used {a}% / {b}%"),
@@ -142,6 +171,11 @@ impl Usage {
             (_, _, Some(b)) => format!("Secondary used {b}%"),
             _ => "Limit unknown".into(),
         };
+        format!("{}   ·   {rate}", self.tokens())
+    }
+
+    pub fn tokens(self) -> String {
+        let number = |v: Option<u64>| v.map_or_else(|| "unknown".into(), |n| n.to_string());
         let window = self.window.filter(|&n| n > 0);
         let context = match (self.context, window) {
             (None, None) => "unknown".into(),
@@ -151,7 +185,7 @@ impl Usage {
         let output = self
             .output
             .map_or_else(|| "unknown".into(), |n| format!("{n} tokens"));
-        format!("Context {context}   ·   Output {output}   ·   {rate}")
+        format!("Context {context}   ·   Output {output}")
     }
 }
 

@@ -95,7 +95,9 @@ The badge beside the agent name in each reply shows the current action, elapsed 
 
 The reply header shows reported context tokens / window size, output tokens and rate or quota signals. Codex uses the last model call, not cumulative billing totals; its rate percentages are used, not remaining. Claude context counts the most recent assistant input including cached tokens, while output comes from the turn result. Other agents may omit these fields. **Unknown** means Zee received no usable measurement, not zero or unlimited. Usage is a snapshot for that turn, not a live account balance.
 
-**Thinking** appears when an agent reports a reasoning phase. **Waiting for model** covers quiet periods. Tool calls describe attempts. Verify their results before merging. Zee keeps only fixed labels, counts and times in this view. Each turn keeps its own activity while it remains in the open transcript. Reloading a chat restores the messages without the activity. The activity trail stays out of prompts and logs.
+**At reply** marks historical context and output measurements saved with a reply. They survive reopening a chat and restarting Zee. Earlier chats without saved measurements still open normally. Account limits and activity are not restored, and measurements are not included in handoff prompts.
+
+**Thinking** appears when an agent reports a reasoning phase. **Waiting for model** covers quiet periods. Tool calls describe attempts. Verify their results before merging. Each turn keeps its own activity while it remains in the open transcript. The activity trail stays out of prompts and logs.
 
 ![Expanded activity for a scripted Codex reply](activity.png)
 

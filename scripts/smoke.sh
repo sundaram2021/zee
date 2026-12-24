@@ -414,6 +414,32 @@ grep -q '^Restricted:' "$base/received"
 grep -q 'Inspect after restart' "$base/received"
 grep -qx 'fixture-cached' "$base/selected-model"
 echo "Verified restart drops Full Access"
+sleep .8
+kill "$pid"
+wait "$pid" || true
+reopen
+click_zee 340 650
+xdotool type 'Continue after restoring usage'
+xdotool key ctrl+Return
+sleep .8
+grep -q 'Continue after restoring usage' "$base/received"
+grep -q 'I found the entry point' "$base/received"
+if grep -q '"counts"' "$base/received"; then exit 1; fi
+python3 - "$ZEE_DATA" <<'PY'
+import json, pathlib, sys
+logs = pathlib.Path(sys.argv[1]).glob("repo-*/*.jsonl")
+def messages(path):
+    return [json.loads(line) for line in path.read_text().splitlines()]
+rows = next(chat for chat in map(messages, logs)
+            if chat and chat[0]["text"].startswith("Inspect after restart"))
+assert len(rows) == 4
+for row in rows:
+    if row["role"] == "You":
+        assert "counts" not in row
+    else:
+        assert row["counts"] == {"context":5312, "window":32000, "output":186}
+PY
+echo "Verified per-reply counts survive restart and stay out of prompts"
 kill "$pid"
 wait "$pid" || true
 pid=""

@@ -714,7 +714,7 @@ impl Ui {
                 );
             }
             for msg in messages {
-                self.activity.line(msg.role, msg.text);
+                self.activity.restore(msg);
             }
         }
         Ok(())

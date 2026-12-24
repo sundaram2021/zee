@@ -31,6 +31,7 @@ struct Message {
     role: String,
     body: String,
     trail: Option<Activity>,
+    saved: Option<Box<harness::usage::Counts>>,
     expanded: bool,
     lines: Vec<Line>,
     width: i32,
@@ -199,6 +200,9 @@ impl Message {
         self.measured = self.body.len();
     }
     fn trail_height(&self) -> i32 {
+        if self.saved.is_some() {
+            return 36;
+        }
         self.trail.as_ref().map_or(0, |a| {
             36 + if self.expanded {
                 a.snapshot().details().len() as i32 * STEP_H + 6
@@ -274,12 +278,17 @@ impl Message {
             draw::draw_rbox(x, y, 28, 28, 8, true, if status { SOFT } else { TINT });
             icons::draw(icon, x + 5, y + 5, 18, if status { ROSE } else { ACCENT });
             text(&self.role, tx, y + 14, 14, BOLD, col);
-            if let Some(a) = &self.trail {
-                let t = a.snapshot();
+            let live = self.trail.as_ref().map(Activity::snapshot);
+            if let Some(t) = &live {
                 let left = tx + draw::width(&self.role).ceil() as i32 + 20;
-                trail(&t, self.expanded, left, y, x + w - left - 34, focused);
+                trail(t, self.expanded, left, y, x + w - left - 34, focused);
+            }
+            if let Some(usage) = live
+                .map(|t| t.usage)
+                .or_else(|| self.saved.as_ref().map(|c| c.reading()))
+            {
                 let mut start = tx;
-                if let Some(percent) = t.usage.context_percent() {
+                if let Some(percent) = usage.context_percent() {
                     draw::draw_rbox(tx, y + 43, 60, 6, 3, true, LINE);
                     if percent > 0 {
                         let fill = (i32::from(percent) * 60 / 100).max(2);
@@ -293,8 +302,13 @@ impl Message {
                     start += 70;
                 }
                 draw::set_font(FONT, 12);
-                draw::set_draw_color(if t.usage.warning() { ROSE } else { SUB });
-                fitted(&t.usage.summary(), start, y + 50, x + w - start - 10);
+                draw::set_draw_color(if usage.warning() { ROSE } else { SUB });
+                let summary = if self.saved.is_some() {
+                    format!("At reply   ·   {}", usage.tokens())
+                } else {
+                    usage.summary()
+                };
+                fitted(&summary, start, y + 50, x + w - start - 10);
                 ty += self.trail_height();
             }
         }
@@ -665,9 +679,16 @@ impl View {
         self.feed.borrow().bytes
     }
     pub fn line(&mut self, role: impl Into<String>, text: impl Into<String>) {
+        self.restore(harness::Message {
+            role: role.into(),
+            text: text.into(),
+            counts: None,
+        });
+    }
+    pub fn restore(&mut self, msg: harness::Message) {
         let mut feed = self.feed.borrow_mut();
-        let role = role.into();
-        let mut body = text.into();
+        let role = msg.role;
+        let mut body = msg.text;
         if body.contains('\0') {
             body = body.replace('\0', "�");
         }
@@ -675,6 +696,7 @@ impl View {
         feed.items.push_back(Message {
             role,
             body,
+            saved: msg.counts,
             ..Message::default()
         });
         feed.follow = true;
@@ -779,6 +801,31 @@ mod tests {
         let feed = v.feed.borrow();
         assert_eq!(feed.items[0].body.as_ptr(), original);
         assert_eq!(feed.items[1].body, "one�two");
+    }
+    #[test]
+    fn reload_associates_saved_measurements_by_row_not_text_or_position() {
+        let mut view = View::default();
+        for row in [
+            r#"{"role":"OpenAI Codex","text":"same"}"#,
+            r#"{"role":"Claude Code","text":"same","counts":{"context":20,"window":200,"output":7}}"#,
+            r#"{"role":"Status","text":"Turn interrupted"}"#,
+            r#"{"role":"OpenAI Codex","text":"same","counts":{"output":8}}"#,
+        ] {
+            view.restore(serde_json::from_str(row).unwrap());
+        }
+        let feed = view.feed.borrow();
+        assert!(feed.items.iter().all(|m| m.trail.is_none()));
+        assert_eq!(feed.items[0].trail_height(), 0);
+        assert_eq!(feed.items[1].trail_height(), 36);
+        assert_eq!(
+            feed.items[1].saved.as_ref().unwrap().reading().tokens(),
+            "Context 20 / 200 (10%)   ·   Output 7 tokens"
+        );
+        assert!(feed.items[2].saved.is_none());
+        assert_eq!(
+            feed.items[3].saved.as_ref().unwrap().reading().tokens(),
+            "Context unknown   ·   Output 8 tokens"
+        );
     }
     #[test]
     fn separate_turns_keep_their_own_timeline() {
