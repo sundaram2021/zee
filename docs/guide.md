@@ -74,7 +74,9 @@ Sign-in, status, logs and turns use that same profile. Zee leaves your original 
 
 ## Switch agents
 
-Choose a different agent below the draft. When Zee asks, confirm that you want to share the conversation and pinned notes with the next provider. If sign-in fails, your current selection and draft stay in place.
+Choose a different agent below the draft. Switching in Chat is local: review what will be shared, then confirm or cancel. Nothing is sent until you send a message. Zee checks an unverified account on send and keeps the draft if setup is needed.
+
+Use **Model** above the agent buttons or **Choose model** in Commands. Choose the provider default, a recent ID or a custom ID (`provider/model` for OpenCode). Claude also offers aliases. Each agent remembers its own choice across chats. These are local choices, not a live list of models your subscription supports.
 
 The new agent works in the same checkout. A fresh handoff includes the original request, recent conversation, earlier user requests, pinned instructions, branch, base commit, current commit and a Git status excerpt. Use **Pin notes** for constraints that should survive a long chat.
 
@@ -87,7 +89,9 @@ The new agent works in the same checkout. A fresh handoff includes the original 
 
 ### Follow a turn
 
-The row under the agent name in each reply shows the current action, elapsed time and tool count. Click it to see up to seven recent phases. Repeated actions are grouped. Type the next draft while the agent works or press **Stop** to cancel. Check **Changes** after stopping because the agent may already have edited files.
+The badge beside the agent name in each reply shows the current action, elapsed time and tool count. Click it to see up to seven recent phases. Repeated actions are grouped. Type the next draft while the agent works or press **Stop** to cancel. Check **Changes** after stopping because the agent may already have edited files.
+
+The reply header shows reported context tokens / window size, output tokens and rate or quota signals. Codex uses the last model call, not cumulative billing totals; its rate percentages are used, not remaining. Claude context counts the most recent assistant input including cached tokens, while output comes from the turn result. Other agents may omit these fields. **Unknown** means Zee received no usable measurement, not zero or unlimited. Usage is a snapshot for that turn, not a live account balance.
 
 **Thinking** appears when an agent reports a reasoning phase. **Waiting for model** covers quiet periods. Tool calls describe attempts. Verify their results before merging. Zee keeps only fixed labels, counts and times in this view. Each turn keeps its own activity while it remains in the open transcript. Reloading a chat restores the messages without the activity. The activity trail stays out of prompts and logs.
 
@@ -149,7 +153,7 @@ Choose a profile under **Settings → Agents**. Changes apply on the next reques
 
 | Setting | Effect |
 | --- | --- |
-| Model | Use a CLI-supported ID or alias. Clear the field to use the provider default. |
+| Model | Choose a CLI-supported ID or alias, or select Provider default to reset. |
 | Reasoning effort | Higher settings can take longer and consume more quota. Zee reports unsupported options and never silently changes providers. |
 | Mode | Choose **Work on files** or **Plan**. Plan requests Codex read-only, Claude plan mode, Antigravity plan mode or the OpenCode plan agent. |
 | Shared history | Standard or Extended sets the [handoff budget](#switch-agents). The model’s own limits still apply. |

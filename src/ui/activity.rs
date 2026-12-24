@@ -12,7 +12,7 @@ const MAX_MESSAGES: usize = 512;
 pub(super) struct View {
     feed: Rc<RefCell<Feed>>,
     pub widget: Option<Frame>,
-    last: Option<(Step, u32, u64)>,
+    last: Option<(Step, u32, u64, harness::usage::Usage)>,
 }
 #[derive(Default)]
 struct Feed {
@@ -42,11 +42,18 @@ struct Message {
 }
 #[derive(Clone, Copy)]
 struct Line {
-    start: usize,
-    end: usize,
+    // MAX_BYTES bounds offsets; split measures at most 1024 bytes.
+    start: u32,
+    len: u16,
     code: bool,
     heading: bool,
-    width: i32,
+    width: u16,
+}
+impl Line {
+    fn range(&self) -> std::ops::Range<usize> {
+        let start = self.start as usize;
+        start..start + self.len as usize
+    }
 }
 fn label_for(step: Step) -> (&'static str, &'static str) {
     use Step::*;
@@ -130,7 +137,7 @@ impl Message {
         let mut code = false;
         let mut heading = false;
         if let Some(last) = self.lines.pop() {
-            start = last.start;
+            start = last.start as usize;
             code = last.code;
             heading = last.heading;
         }
@@ -165,10 +172,14 @@ impl Message {
             );
             loop {
                 let n = split(t, limit, |s| draw::width(s).ceil() as i32);
-                let width = draw::width(&t[..n]).ceil() as i32;
+                let width = if user {
+                    draw::width(&t[..n]).ceil() as u16
+                } else {
+                    0
+                };
                 self.lines.push(Line {
-                    start,
-                    end: start + n,
+                    start: start as u32,
+                    len: n as u16,
                     code,
                     heading,
                     width,
@@ -184,7 +195,12 @@ impl Message {
         }
         self.measured = self.body.len();
         self.bubble = if user {
-            self.lines.iter().map(|l| l.width).max().unwrap_or(0) + 34
+            self.lines
+                .iter()
+                .map(|l| i32::from(l.width))
+                .max()
+                .unwrap_or(0)
+                + 34
         } else {
             0
         };
@@ -220,7 +236,8 @@ impl Message {
         let Some(l) = self.lines.get(((y - top) / LINE_H) as usize) else {
             return self.body.len();
         };
-        let s = &self.body[l.start..l.end];
+        let bytes = l.range();
+        let s = &self.body[bytes.clone()];
         draw::set_font(
             if l.code {
                 MONO
@@ -235,11 +252,11 @@ impl Message {
         for (i, c) in s.char_indices() {
             let width = draw::width(&s[i..i + c.len_utf8()]);
             if (x as f64) < px + width / 2.0 {
-                return l.start + i;
+                return bytes.start + i;
             }
             px += width;
         }
-        l.end
+        bytes.end
     }
     fn selected(&self) -> Option<std::ops::Range<usize>> {
         self.selection
@@ -265,7 +282,12 @@ impl Message {
             icons::draw(icon, x + 5, y + 5, 18, if status { ROSE } else { ACCENT });
             text(&self.role, tx, y + 14, 14, BOLD, col);
             if let Some(a) = &self.trail {
-                trail(&a.snapshot(), self.expanded, tx, ty, w - 38, focused);
+                let t = a.snapshot();
+                let left = tx + draw::width(&self.role).ceil() as i32 + 20;
+                trail(&t, self.expanded, left, y, x + w - left - 34, focused);
+                draw::set_font(FONT, 12);
+                draw::set_draw_color(if t.usage.warning() { ROSE } else { SUB });
+                fitted(&t.usage.summary(), tx, y + 50, w - 70);
                 ty += self.trail_height();
             }
         }
@@ -283,13 +305,14 @@ impl Message {
         let count = (f.h() / LINE_H + 3) as usize;
         for (n, line) in self.lines.iter().enumerate().skip(first).take(count) {
             let yy = ty + n as i32 * LINE_H;
-            let mut s = &self.body[line.start..line.end];
+            let bytes = line.range();
+            let mut s = &self.body[bytes.clone()];
             if let Some(range) = self.selected()
-                && range.start < line.end
-                && range.end > line.start
+                && range.start < bytes.end
+                && range.end > bytes.start
             {
-                let from = range.start.saturating_sub(line.start).min(s.len());
-                let to = (range.end - line.start).min(s.len());
+                let from = range.start.saturating_sub(bytes.start).min(s.len());
+                let to = (range.end - bytes.start).min(s.len());
                 let font = if line.code {
                     MONO
                 } else if line.heading {
@@ -381,22 +404,24 @@ fn trail(t: &Trail, expanded: bool, x: i32, y: i32, w: i32, focused: bool) {
         format!("{}   ·   {}{}", name, clock(elapsed), count)
     };
     let col = if live { ACCENT } else { SUB };
-    if focused && !expanded {
-        draw::draw_rbox(x - 6, y, w.min(337), 28, 6, true, TILE)
+    if live || (focused && !expanded) {
+        draw::set_font(FONT, 13);
+        draw::draw_rbox(
+            x - 6,
+            y,
+            w.min(draw::width(&summary).ceil() as i32 + 60),
+            28,
+            7,
+            true,
+            if live { TINT } else { TILE },
+        )
     }
     icons::draw(ico, x, y + 6, 16, col);
-    text(
-        &summary,
-        x + 24,
-        y + 14,
-        13,
-        FONT,
-        if live { FG } else { SUB },
-    );
+    text(&summary, x + 24, y + 14, 13, FONT, col);
     let edge = x + 32 + draw::width(&summary) as i32;
     icons::draw(if expanded { "Up" } else { "Down" }, edge, y + 7, 14, SUB);
     if expanded && !t.details().is_empty() {
-        let start = y + 45;
+        let start = y + 77;
         draw::set_draw_color(LINE);
         draw::draw_line(
             x + 8,
@@ -544,7 +569,7 @@ impl Feed {
                         if (cx - 7..cx + 23).contains(&x) && dy < 36 && !m.body.is_empty() {
                             app::copy(&m.body);
                             self.copied = Some(i);
-                        } else if m.trail.is_some() && (32..68).contains(&dy) {
+                        } else if m.trail.is_some() && dy < 68 {
                             m.expanded = !m.expanded;
                             self.follow = false;
                             self.focus = Some(i);
@@ -669,7 +694,12 @@ impl View {
     pub fn tick(&mut self) {
         if let Some(turn) = self.current() {
             let t = turn.snapshot();
-            let key = (t.current().step, t.tools, t.start.elapsed().as_secs());
+            let key = (
+                t.current().step,
+                t.tools,
+                t.start.elapsed().as_secs(),
+                t.usage,
+            );
             if self.last != Some(key) {
                 self.last = Some(key);
                 if let Some(f) = &mut self.widget {

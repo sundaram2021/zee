@@ -84,8 +84,19 @@ if [[ ! -w "$CODEX_HOME" ]]; then
 fi
 click_zee 1010 372 # Check again
 click_zee 830 637
+click_zee 459 720
+click_zee 327 720
+test ! -e "$base/checked-claude"
 click_zee 342 650
 xdotool type --delay 8 'Walk me through this project.'
+click_zee 431 684
+picker=$(timeout 5 xdotool search --sync --onlyvisible --name '^Choose model$' | tail -1)
+xdotool windowfocus "$picker" key Down Return
+dialog=$(timeout 5 xdotool search --sync --onlyvisible --name 'Zee .*Review' | tail -1)
+xdotool windowfocus "$dialog" type --delay 10 'fixture-model'
+xdotool key Return
+sleep .35
+xdotool windowfocus "$win"
 # Create the first checkout from an unsent draft, open a file and change
 # appearance while editing. Neither input should be lost.
 xdotool key ctrl+p
@@ -126,6 +137,7 @@ xdotool windowfocus "$win"
 click_zee 1120 725
 sleep .8
 grep -q 'Walk me through' "$base/received"
+grep -qx 'fixture-model' "$base/selected-model"
 test "$(sort -u "$base/homes")" = "$home"
 test "$(wc -l < "$base/homes")" -eq 4
 test ! -e "$base/checked-claude"
@@ -225,6 +237,31 @@ sleep .4
 grep -q 'second pending draft' "$base/received"
 if grep -q 'incomplete fragment' "$base/received"; then exit 1; fi
 echo "Verified busy input, interruption, draft recovery and context after Stop"
+touch "$base/burst-next"
+click_zee 340 650
+xdotool type --delay 5 'Stream a long answer'
+xdotool key ctrl+Return
+for _ in {1..80}; do
+    if [[ -f "$base/burst" ]]; then break; fi
+    sleep .1
+done
+test -f "$base/burst"
+xdotool type --delay 5 'Typed during streaming'
+for _ in {1..80}; do
+    if grep -q 'xxxxx done' "$ZEE_DATA"/repo-*/*.jsonl; then break; fi
+    sleep .1
+done
+grep -q 'xxxxx done' "$ZEE_DATA"/repo-*/*.jsonl
+sleep .35
+touch "$base/quota-next"
+xdotool key ctrl+Return
+sleep .8
+grep -q 'Typed during streaming' "$base/received"
+test ! -e "$base/quota-next"
+xdotool key ctrl+Return
+sleep .8
+test "$(grep -c 'Typed during streaming' "$ZEE_DATA"/repo-*/*.jsonl)" -eq 2
+echo "Verified model selection, burst typing, quota failure and retry"
 click_zee 387 32
 click_zee 279 139 # parent
 click_zee 279 139 # src/

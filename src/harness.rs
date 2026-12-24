@@ -1,6 +1,7 @@
 pub mod activity;
 mod codex;
 pub mod google;
+pub mod usage;
 use activity::{Activity, Step};
 pub mod opencode;
 use crate::{

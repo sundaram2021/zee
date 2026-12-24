@@ -338,12 +338,16 @@ impl Session {
                     activity.tool(data["name"].as_str().unwrap_or_default())
                 }
                 "session.execution.succeeded" if started => {
+                    activity.usage(Provider::OpenCode, kind, data);
                     ensure!(streamed == 0, "Incomplete OpenCode response");
                     return Ok(());
                 }
-                "session.execution.failed" => bail!(
-                    "OpenCode failed. Check the selected model, provider sign-in and permissions."
-                ),
+                "session.execution.failed" => {
+                    activity.usage(Provider::OpenCode, kind, data);
+                    bail!(
+                        "OpenCode failed. Check the selected model, provider sign-in and permissions."
+                    )
+                }
                 "session.execution.interrupted" => bail!("OpenCode interrupted this request"),
                 "permission.asked" => {
                     let id = data["id"]

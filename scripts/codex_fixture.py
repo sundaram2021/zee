@@ -30,6 +30,7 @@ get("initialize")
 send(id=1,result={"userAgent":"Zee-test"})
 get("initialized")
 params=get("thread/start")
+(root/"selected-model").write_text(params.get("model", "default"))
 assert params["sandbox"]=="workspace-write" and params["ephemeral"] and params["approvalPolicy"]=="never"
 assert Path(params["cwd"]).resolve()==Path.cwd()
 send(id=2,result={"thread":{"id":"private-thread"}})
@@ -37,6 +38,11 @@ p=get("turn/start")
 assert p["threadId"]=="private-thread"
 (root/"received").write_text(p["input"][0]["text"])
 send(id=3,result={"turn":{"id":"t1","status":"inProgress"}})
+if (root/"quota-next").exists():
+    (root/"quota-next").unlink()
+    event("turn/completed",turn={"id":"t1","status":"failed","error":{
+        "codexErrorInfo":"usageLimitExceeded","message":"No quota left for this model."}})
+    sys.exit(0)
 if (root/"stall-next").exists():
     (root/"stall-next").unlink()
     event("item/agentMessage/delta",itemId="partial",delta="incomplete fragment")
@@ -44,6 +50,20 @@ if (root/"stall-next").exists():
     time.sleep(30)
     raise RuntimeError("missed cancellation")
 event("item/started",item={"type":"reasoning","summary":["private"]})
+event("thread/tokenUsage/updated",tokenUsage={
+    "last":{"totalTokens":5312,"outputTokens":186},"modelContextWindow":32000})
+send(method="account/rateLimits/updated",params={"rateLimits":{"primary":{"usedPercent":28}}})
+if (root/"burst-next").exists():
+    (root/"burst-next").unlink()
+    (root/"thinking").touch()
+    time.sleep(1)
+    (root/"burst").touch()
+    for _ in range(2000):
+        event("item/agentMessage/delta",itemId="msg",delta="x")
+        time.sleep(.001)
+    event("item/completed",item={"type":"agentMessage","id":"msg","text":"x"*2000+" done"})
+    event("turn/completed",turn={"id":"t1","status":"completed"})
+    sys.exit(0)
 send(method="item/agentMessage/delta",params=dict(threadId="unrelated",turnId="t1",delta="private"))
 for cmd in ["rg main","cat src/main.rs","cargo test"]:
     event("item/started",item={"type":"commandExecution","command":cmd})

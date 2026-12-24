@@ -42,6 +42,7 @@ pub struct Entry {
 pub const CAPACITY: usize = 7;
 #[derive(Clone, Copy)]
 pub struct Trail {
+    pub usage: super::usage::Usage,
     pub start: Instant,
     recent: [Entry; CAPACITY],
     len: usize,
@@ -89,6 +90,7 @@ impl Default for Activity {
             repeats: 1,
         };
         Self(Arc::new(Mutex::new(Trail {
+            usage: Default::default(),
             start: Instant::now(),
             recent: [first; CAPACITY],
             len: 1,
@@ -100,6 +102,9 @@ impl Default for Activity {
 }
 
 impl Activity {
+    pub(super) fn usage(&self, p: Provider, kind: &str, event: &Value) {
+        self.0.lock().unwrap().usage.update(p, kind, event);
+    }
     #[cfg(test)]
     pub fn depth(&self) -> usize {
         self.0.lock().unwrap().len
@@ -187,6 +192,17 @@ impl Activity {
     }
     pub(super) fn cli(&self, p: Provider, kind: &str, v: &Value) {
         use Step::*;
+        if matches!(
+            kind,
+            "result"
+                | "assistant"
+                | "rate_limit_event"
+                | "error"
+                | "turn.failed"
+                | "turn.completed"
+        ) {
+            self.usage(p, kind, v);
+        }
         match (p, kind) {
             (Provider::Codex, "turn.started") | (Provider::Antigravity, "init") => {
                 self.mark(Waiting)

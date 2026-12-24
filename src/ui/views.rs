@@ -12,11 +12,15 @@ pub(super) fn paint(u: &mut Ui) {
         .unwrap_or(u.editor_cursor);
     u.editor_cursor = pos;
     u.activity.widget = None;
-    u.composer = None;
+    let cursor = u.composer.take().map(|c| c.insert_position());
     u.panels.clear();
     lifetime::retire(0);
     u.win.clear();
     build_panel(u, pos);
+    if let (Some(at), Some(c)) = (cursor, &mut u.composer) {
+        c.set_insert_position(at.min(u.draft.length()));
+        c.show_insert_position();
+    }
 }
 
 // Keep at most a chat and an editor while toggling tabs. A model change or
@@ -963,7 +967,7 @@ fn chat(u: &mut Ui, x: i32, w: i32, h: i32) {
         suggestions(u, x, w, y - 139);
     } else {
         u.activity
-            .show(x, 127, w, if done { h - 177 } else { y - 140 });
+            .show(x, 127, w, if done { h - 177 } else { y - 153 });
     }
     if done {
         return;
@@ -978,15 +982,38 @@ fn chat(u: &mut Ui, x: i32, w: i32, h: i32) {
     } else {
         String::new()
     };
-    for item in [&profile.model, &profile.effort] {
-        if !item.is_empty() && item != "default" {
-            if !status.is_empty() {
-                status.push_str("   ·   ")
-            }
-            status.push_str(item);
-        }
+    let model = if profile.model.is_empty() {
+        "Default"
+    } else {
+        &profile.model
+    };
+    let model_w = (w / 3).min(265);
+    let mut choose = button(
+        x + 10,
+        y + 58,
+        model_w,
+        28,
+        &format!("Model: {model}   ▾"),
+        SOFT,
+        FG,
+        |u| u.choose_model(u.provider),
+    );
+    choose.set_tooltip(&format!(
+        "{} · {} · Choose model for future messages",
+        u.provider.name(),
+        model
+    ));
+    if u.busy {
+        choose.deactivate();
     }
-    let mut composer = lifetime::editor(x + 17, y + 13, w - 34, 49);
+    let item = &profile.effort;
+    if !item.is_empty() && item != "default" {
+        if !status.is_empty() {
+            status.push_str("   ·   ")
+        }
+        status.push_str(item);
+    }
+    let mut composer = lifetime::editor(x + 17, y + 10, w - 34, 45);
     composer.set_frame(FrameType::FlatBox);
     composer.set_color(TILE);
     composer.set_selection_color(HIGHLIGHT);
@@ -1042,7 +1069,16 @@ fn chat(u: &mut Ui, x: i32, w: i32, h: i32) {
         "Ctrl + Enter"
     };
     if !status.is_empty() {
-        label(x + 18, y + 63, w - 220, 20, &status, 12, SUB, FONT);
+        label(
+            x + 22 + model_w,
+            y + 63,
+            w - 215 - model_w,
+            20,
+            &status,
+            12,
+            SUB,
+            FONT,
+        );
     }
     let hw = if u.stop.is_some() { 165 } else { 88 };
     label(x + w - hw - 11, y + 64, hw, 20, help, 12, SUB, FONT);
@@ -1055,8 +1091,8 @@ fn chat(u: &mut Ui, x: i32, w: i32, h: i32) {
             step - 3,
             34,
             p.name(),
-            if selected { SOFT } else { TILE },
-            if selected { FG } else { SUB },
+            if selected { TINT } else { TILE },
+            if selected { ACCENT } else { SUB },
             move |u| u.switch(p),
         );
         b.set_tooltip(if u.stop.is_some() {
@@ -1075,8 +1111,8 @@ fn chat(u: &mut Ui, x: i32, w: i32, h: i32) {
         90,
         35,
         if stop { "Stop" } else { "Send" },
-        if stop { SOFT } else { FG },
-        if stop { ROSE } else { BG },
+        if stop { SOFT } else { ACCENT },
+        if stop { ROSE } else { ON_ACCENT },
         |u| {
             if let Some(stop) = &u.stop {
                 u.activity.mark(Step::Stopping);

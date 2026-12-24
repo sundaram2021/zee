@@ -25,6 +25,8 @@ fn show(title: &str, action: &str, initial: Option<&str>) -> Option<String> {
         .center_screen();
     win.set_color(BG);
     win.make_modal(true);
+    rect(0, 0, 532, h, 0, LINE);
+    rect(1, 1, 530, h - 2, 0, BG);
     icons::icon(
         if initial.is_some() { "Edit" } else { "Shield" },
         24,

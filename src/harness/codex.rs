@@ -66,6 +66,9 @@ impl Session {
             let v = self.peer.next()?;
             let p = &v["params"];
             if v["id"] == 3 && v.get("method").is_none() {
+                if v.get("error").is_some() {
+                    activity.usage(Provider::Codex, "error", &v);
+                }
                 ensure!(
                     v.get("error").is_none(),
                     "Codex rejected the turn. Check your model, effort and sign-in."
@@ -78,6 +81,10 @@ impl Session {
             }
             if v.get("id").is_some() && v.get("method").is_some() {
                 self.peer.send(json!({"id":v["id"],"error":{"code":-32601,"message":"Unsupported client request"}}))?;
+                continue;
+            }
+            if v["method"] == "account/rateLimits/updated" && p.get("threadId").is_none() {
+                activity.usage(Provider::Codex, "account/rateLimits/updated", p);
                 continue;
             }
             if p["threadId"] != self.thread {
@@ -94,6 +101,7 @@ impl Session {
                 continue;
             }
             match kind {
+                "thread/tokenUsage/updated" => activity.usage(Provider::Codex, kind, p),
                 "item/agentMessage/delta" => {
                     activity.mark(Step::Writing);
                     output.add(&p["itemId"], &p["delta"], false, &mut emit)?;
@@ -115,6 +123,7 @@ impl Session {
                 "turn/completed" => {
                     let t = &p["turn"];
                     if t["status"] != "completed" {
+                        activity.usage(Provider::Codex, kind, t);
                         let msg = t["error"]["message"].as_str().unwrap_or("Turn interrupted");
                         bail!("Codex • {}", process::diagnostic(msg.as_bytes()));
                     }

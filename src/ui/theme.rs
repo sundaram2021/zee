@@ -30,6 +30,7 @@ pub(super) struct Settings {
     pub theme: Theme,
     #[serde(deserialize_with = "read_agents")]
     pub agents: [harness::Options; ALL.len()],
+    pub recent_models: [Vec<String>; ALL.len()],
     pub editor_size: i32,
     pub restore: bool,
     pub auto_sync: bool,
@@ -48,6 +49,7 @@ impl Default for Settings {
         Self {
             theme: Theme::System,
             agents: Default::default(),
+            recent_models: Default::default(),
             editor_size: 15,
             restore: true,
             auto_sync: true,

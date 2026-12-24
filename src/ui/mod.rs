@@ -29,7 +29,7 @@ use fltk::{
 use std::{
     fs,
     path::{Path, PathBuf},
-    sync::atomic::Ordering,
+    sync::{Arc, Condvar, Mutex, atomic::Ordering},
     thread,
     time::{Duration, Instant},
 };
@@ -67,6 +67,8 @@ struct Ui {
     notice: String,
     draft: TextBuffer,
     activity: activity::View,
+    stream: Arc<(Mutex<String>, Condvar)>,
+    last_frame: Option<Instant>,
     editor: Editor,
     editor_cursor: i32,
     diff: String,
@@ -291,6 +293,8 @@ pub fn run() -> Result<()> {
         notice: String::new(),
         draft: TextBuffer::default(),
         activity: activity::View::default(),
+        stream: Default::default(),
+        last_frame: None,
         editor: Editor::new(),
         editor_cursor: 0,
         diff: String::new(),
@@ -356,13 +360,17 @@ pub fn run() -> Result<()> {
         app::repeat_timeout3(4., h);
     });
     loop {
-        // Only the active chat needs a clock. No timers or polling when idle.
-        if u.stop.is_some() && u.activity.widget.is_some() && u.win.shown() {
-            let _ = app::wait_for(0.22);
+        if u.stop.is_some() && u.win.shown() {
+            // Keep input dispatch independent of token rate. Wake immediately
+            // for the first delta and only schedule another frame if needed.
+            let timeout = u.flush_stream(false).unwrap_or(Duration::from_millis(220));
+            let _ = app::wait_for(timeout.as_secs_f64());
             if !u.win.shown() {
                 break;
             }
-            u.activity.tick();
+            if u.page == Page::Chat && !u.preferences {
+                u.activity.tick();
+            }
         } else if !app.wait() {
             break;
         }
@@ -659,6 +667,15 @@ impl Ui {
         self.redraw = true;
         self.start_github();
         self.poll(true);
+        // Return free pages from startup, font loading and project discovery
+        // once the workspace has replaced the setup screen.
+        #[cfg(all(target_os = "linux", target_env = "gnu"))]
+        app::add_timeout3(1., |_| {
+            // SAFETY: glibc malloc_trim has no preconditions and is MT-safe.
+            unsafe {
+                libc::malloc_trim(0);
+            }
+        });
         Ok(())
     }
     fn select(&mut self, i: Option<usize>) -> Result<()> {
@@ -697,8 +714,23 @@ impl Ui {
     fn line(&mut self, role: &str, text: &str) {
         self.activity.line(role, text)
     }
-    fn fragment(&mut self, s: &str) {
-        self.activity.append(s)
+    fn flush_stream(&mut self, finishing: bool) -> Option<Duration> {
+        let mut buffer = self.stream.0.lock().unwrap();
+        if buffer.is_empty() {
+            return None;
+        }
+        if !finishing
+            && let Some(last) = self.last_frame
+            && let Some(delay) = Duration::from_millis(33).checked_sub(last.elapsed())
+        {
+            return Some(delay);
+        }
+        let delta = std::mem::take(&mut *buffer);
+        drop(buffer);
+        self.stream.1.notify_one();
+        self.activity.append(&delta);
+        self.last_frame = Some(Instant::now());
+        None
     }
     fn new_chat(&mut self) -> Result<()> {
         if self.preferences || self.page == Page::Setup {
@@ -773,27 +805,40 @@ impl Ui {
     }
     fn switch(&mut self, p: Provider) -> Result<()> {
         self.idle()?;
-        if matches!(
-            self.accounts[p as usize + 1],
-            Account::Unchecked | Account::SignIn | Account::Missing | Account::Legacy
-        ) {
-            self.check_on_demand(p, move |u| u.switch(p));
-            return Ok(());
+        // A chat selection is local. Check credentials only on Send, so
+        // browsing agents never launches a CLI or locks the draft.
+        if self.preferences || self.page == Page::Setup {
+            if matches!(
+                self.accounts[p as usize + 1],
+                Account::Unchecked | Account::SignIn | Account::Missing | Account::Legacy
+            ) {
+                self.check_on_demand(p, move |u| u.switch(p));
+                return Ok(());
+            }
+            self.require_account(p)?;
         }
-        self.require_account(p)?;
         if p == self.provider {
             return Ok(());
         }
         if let Some(i) = self.selected {
-            if (self.activity.len() > 0 || !self.chats[i].notes.is_empty())
-                && !confirm(
-                    &format!(
-                        "Send shared chat history and pinned notes to {} with your next message?",
-                        p.name()
-                    ),
-                    "Switch",
-                )
-            {
+            let model = &self.settings.agents[p as usize].model;
+            if !confirm(
+                &format!(
+                    "Switch to {} · {}?\n\nNext send shares chat history, {}branch, commits and Git status. Older messages may be referenced by local path. The agent uses the same worktree.\n\nYour draft stays here until you send it.",
+                    p.name(),
+                    if model.is_empty() {
+                        "default model"
+                    } else {
+                        model
+                    },
+                    if self.chats[i].notes.is_empty() {
+                        ""
+                    } else {
+                        "pinned notes, "
+                    }
+                ),
+                "Switch",
+            ) {
                 return Ok(());
             }
             let mut c = self.active()?;
@@ -870,11 +915,9 @@ impl Ui {
         let stop = Stop::default();
         self.stop = Some(stop.clone());
         let progress = self.activity.begin();
+        self.last_frame = None;
+        let pending = self.stream.clone();
         thread::spawn(move || {
-            // Coalesce bursts until the UI consumes them. Unlike time-gated
-            // buffering, the last delta before a long tool call always paints.
-            use std::sync::{Arc, Condvar, Mutex};
-            let pending = Arc::new((Mutex::new(String::new()), Condvar::new()));
             let outcome =
                 harness::run_turn(&repo, &c, &input, &stop, &options, &progress, |part| {
                     if part.is_empty() {
@@ -894,16 +937,12 @@ impl Ui {
                     let wake = buf.is_empty();
                     buf.push_str(part);
                     if wake {
-                        let next = pending.clone();
-                        post(move |u| {
-                            let delta = std::mem::take(&mut *next.0.lock().unwrap());
-                            next.1.notify_one();
-                            u.fragment(&delta);
-                            Ok(())
-                        });
+                        drop(buf);
+                        app::awake();
                     }
                 });
             post(move |u| {
+                u.flush_stream(true);
                 u.busy = false;
                 let stopped = stop.load(Ordering::Acquire);
                 u.activity.mark(if stopped {
@@ -924,6 +963,9 @@ impl Ui {
                         u.line("Status", &format!("{e:#}"));
                         if u.draft.length() == 0 {
                             u.draft.set_text(&input);
+                            if let Some(c) = &mut u.composer {
+                                c.set_insert_position(u.draft.length());
+                            }
                         }
                     }
                 } else {
@@ -1032,7 +1074,11 @@ impl Ui {
         {
             return;
         }
-        let interval = if !self.win.visible() || !self.win.has_focus() && app::focus().is_none() {
+        let interval = if (self.page != Page::GitHub
+            && !self.chats.iter().any(|c| !c.done && c.pr.is_some()))
+            || !self.win.visible()
+            || !self.win.has_focus() && app::focus().is_none()
+        {
             60
         } else {
             12

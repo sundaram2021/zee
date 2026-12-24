@@ -10,6 +10,58 @@ pub(super) enum Section {
     Worktrees,
 }
 impl Ui {
+    pub(super) fn choose_model(&mut self, p: Provider) -> Result<()> {
+        self.idle()?;
+        let i = p as usize;
+        let current = &self.settings.agents[i].model;
+        let mut rows = vec!["Provider default".to_owned(), "Custom model ID…".to_owned()];
+        for model in std::iter::once(current).chain(self.settings.recent_models[i].iter().take(6)) {
+            if !model.is_empty() && !rows.contains(model) {
+                rows.push(model.clone());
+            }
+        }
+        if p == Provider::Claude {
+            for alias in ["sonnet", "opus", "haiku"] {
+                if !rows.iter().any(|row| row == alias) {
+                    rows.push(alias.into());
+                }
+            }
+        }
+        let Some(choice) = picker::select("Choose model", rows) else {
+            return Ok(());
+        };
+        let model = match choice.as_str() {
+            "Provider default" => String::new(),
+            "Custom model ID…" => {
+                let title = if p == Provider::OpenCode {
+                    "OpenCode · provider/model ID"
+                } else {
+                    "Model ID or alias supported by your CLI"
+                };
+                let Some(id) = sheet::input(title, current) else {
+                    return Ok(());
+                };
+                id.trim().to_owned()
+            }
+            _ => choice,
+        };
+        let mut next = self.settings.clone();
+        let opt = &mut next.agents[i];
+        opt.model = model;
+        if p == Provider::OpenCode && opt.model.is_empty() {
+            opt.effort.clear();
+        }
+        opt.validate(p)?;
+        let recent = &mut next.recent_models[i];
+        for id in [current, &opt.model] {
+            if !id.is_empty() {
+                recent.retain(|s| s != id);
+                recent.insert(0, id.clone());
+            }
+        }
+        recent.truncate(6);
+        self.save_settings(next)
+    }
     fn section(&mut self, tab: Section) -> Result<()> {
         self.idle()?;
         self.section = tab;
@@ -260,22 +312,7 @@ fn agents(u: &Ui, x: i32, y: i32) {
             let opt = &mut next.agents[i];
             let p = ALL[i];
             match row {
-                0 => {
-                    let Some(name) = sheet::input(
-                        if open {
-                            "OpenCode provider/model · clear for default"
-                        } else {
-                            "Model ID · clear for your CLI default"
-                        },
-                        &opt.model,
-                    ) else {
-                        return Ok(());
-                    };
-                    opt.model = name.trim().into();
-                    if open && opt.model.is_empty() {
-                        opt.effort.clear();
-                    }
-                }
+                0 => return u.choose_model(p),
                 1 => {
                     let Some(choice) = picker::select(
                         "Reasoning effort",

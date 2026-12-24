@@ -62,11 +62,18 @@ pub fn label(x: i32, y: i32, w: i32, h: i32, text: &str, size: i32, color: Color
     });
 }
 pub fn logo(x: i32, y: i32, size: i32) {
+    thread_local! {
+        static LOGO: std::cell::RefCell<fltk::image::PngImage> = std::cell::RefCell::new(
+            fltk::image::PngImage::from_data(include_bytes!("../../assets/128x128.png")).unwrap()
+        );
+    }
     let mut f = lifetime::frame(x, y, size, size);
-    let mut img =
-        fltk::image::PngImage::from_data(include_bytes!("../../assets/128x128.png")).unwrap();
-    img.scale(size, size, true, true);
-    f.set_image(Some(img));
+    f.draw(move |b| {
+        LOGO.with_borrow_mut(|img| {
+            img.scale(size, size, true, true);
+            img.draw(b.x(), b.y(), size, size);
+        })
+    });
 }
 pub fn button(
     x: i32,
@@ -146,10 +153,11 @@ pub fn button(
         if let Some(name) = ink {
             icons::draw(name, xx, b.y() + (b.h() - 16) / 2, 16, fg);
         }
-        draw::draw_text(
+        fitted(
             &txt,
             xx + extra,
             b.y() + (b.h() + draw::height()) / 2 - draw::descent(),
+            b.x() + b.w() - xx - extra - 4,
         );
         draw::pop_clip();
     });
