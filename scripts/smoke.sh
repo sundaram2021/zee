@@ -37,6 +37,7 @@ cat >"$base/bin/gh" <<'SH'
 #!/bin/sh
 case "$*" in
  *status*) exit 0;;
+ *"POST repos/example/river/issues/7/comments"*) cat > "$ZEE_FIXTURE/reply"; echo '{}';;
  *issues\?*) echo '[{"number":7,"title":"Add a CLI flag","labels":[{"name":"enhancement"}],"comments":0},{"number":9,"title":"Fix empty output","labels":[],"comments":0,"pull_request":{}}]';;
  *) echo seen > "$ZEE_FIXTURE/request";echo '{"number":7,"title":"Add a CLI flag","body":"Add a --help flag to River.","comments":0,"user":{"login":"tester"}}';;
 esac
@@ -67,17 +68,44 @@ meter=$!
 win=$(timeout 12 xdotool search --sync --onlyvisible --name '^Zee$' | tail -1)
 xdotool windowfocus "$win"
 click_zee() { xdotool mousemove --window "$win" "$1" "$2" click 1; sleep .35; }
+focus_settings() {
+    main=$win
+    win=$(timeout 5 xdotool search --sync --onlyvisible --name '^Settings$' | tail -1)
+    xdotool windowfocus "$win"
+}
+done_settings() {
+    click_zee 808 532
+    win=$main
+    xdotool windowfocus "$win"
+}
 sleep .7
 echo "interactive" > "$base/phase"
 test ! -e "$base/homes"
 test ! -e "$base/checked-claude"
 test ! -e "$base/checked-agy"
-click_zee 830 637 # Open workspace before signing in
-click_zee 342 650
-xdotool type --delay 8 'Walk me through this project.'
+click_zee 390 665
+xdotool key ctrl+Return
+xdotool type '   '
+xdotool key Return
+click_zee 1110 720
+xdotool key ctrl+Return
 test ! -e "$base/homes"
-click_zee 1100 100 # Check Codex from the empty chat
-click_zee 950 391 # Connect in Settings
+test ! -e "$base/received"
+click_zee 390 665
+xdotool key ctrl+a BackSpace
+xdotool type --delay 8 'Walk me through this draft'
+xdotool key --repeat 5 shift+Left
+test ! -e "$base/homes"
+touch "$base/fail-check"
+click_zee 977 720 # Check Codex without sending
+xdotool type 'project'
+sleep 1
+test ! -e "$base/fail-check"
+test ! -e "$base/received"
+click_zee 977 720 # Retry the failed check, not the message
+click_zee 550 408 # Signed out: open Settings
+focus_settings
+click_zee 818 120 # Connect in Settings
 home=$(head -1 "$base/homes")
 test -f "$home/fixture-login"
 # Root can write through mode 0500. All ordinary users exercise fallback.
@@ -86,13 +114,37 @@ if [[ ! -w "$CODEX_HOME" ]]; then
     test "$(stat -c %a "$home")" = 700
     test ! -e "$CODEX_HOME/fixture-login"
 fi
-click_zee 950 391 # Check again
-click_zee 285 133 # To chat
+done_settings # To chat
+touch "$base/slow-check"
+xdotool key ctrl+Return
+sleep .35
+xdotool type '.'
+sleep 1
+test ! -e "$base/slow-check"
 test ! -e "$base/received"
-click_zee 459 720
-click_zee 327 720
+click_zee 630 380 # Decline adding a starter to the edited draft
+dialog=$(timeout 5 xdotool search --sync --onlyvisible --name 'Zee .*Review' | tail -1)
+xdotool windowfocus "$dialog" key Escape
+sleep .35
+xdotool windowfocus "$win"
+test ! -e "$base/received"
+echo "Verified failed check, retry, selection replacement, changed draft and starter cancellation"
+agent() {
+    if [[ "${2:-}" == keyboard ]]; then
+        xdotool key ctrl+shift+a
+    else
+        click_zee 355 720
+    fi
+    picker=$(timeout 5 xdotool search --sync --onlyvisible --name '^Choose agent$' | tail -1)
+    xdotool windowfocus "$picker" type --delay 10 "$1"
+    xdotool key Return
+    sleep .35
+    xdotool windowfocus "$win"
+}
+agent claude
+agent codex
 test ! -e "$base/checked-claude"
-click_zee 431 684
+click_zee 550 720
 picker=$(timeout 5 xdotool search --sync --onlyvisible --name '^Choose model$' | tail -1)
 xdotool windowfocus "$picker" key Down Return
 dialog=$(timeout 5 xdotool search --sync --onlyvisible --name 'Zee .*Review' | tail -1)
@@ -102,20 +154,39 @@ sleep .35
 xdotool windowfocus "$win"
 # Select a model from the active Codex profile without launching another CLI.
 echo '{"models":[{"slug":"fixture-cached","visibility":"list"}]}' > "$home/models_cache.json"
-click_zee 431 684
+click_zee 550 720
 picker=$(timeout 5 xdotool search --sync --onlyvisible --name '^Choose model$' | tail -1)
 xdotool windowfocus "$picker" type --delay 15 'cached'
 xdotool key Return
 sleep .35
 xdotool windowfocus "$win"
 # Reopening the model picker selects the configured model, not the default.
-click_zee 431 684
+click_zee 550 720
 picker=$(timeout 5 xdotool search --sync --onlyvisible --name '^Choose model$' | tail -1)
 xdotool windowfocus "$picker" key Return
 sleep .35
 xdotool windowfocus "$win"
-# Create the first checkout from an unsent draft, open a file and change
-# appearance while editing. Neither input should be lost.
+# Reopen the active chat from empty Code with the sidebar auto-hidden.
+# The original draft must still reach the fixture after both picker jumps.
+xdotool windowsize "$win" 888 620
+sleep .4
+xdotool windowsize "$win" 1240 800
+sleep .4
+xdotool key ctrl+2
+for _ in {1..50}; do
+    if compgen -G "$ZEE_DATA/repo-*/active.json" >/dev/null; then break; fi
+    sleep .1
+done
+active=$(tr -d '"' < "$ZEE_DATA"/repo-*/active.json)
+sleep .4
+xdotool key ctrl+j
+popup=$(timeout 5 xdotool search --sync --onlyvisible --name '^Find chat$' | tail -1)
+xdotool windowfocus "$popup" type --delay 12 "${active:24}"
+xdotool key Return
+sleep .35
+xdotool windowfocus "$win"
+click_zee 26 22 # Reopen sidebar
+# Open a file and change appearance while editing. Neither input should be lost.
 xdotool key ctrl+p
 popup=$(timeout 8 xdotool search --sync --onlyvisible --name '^Open file$' | tail -1)
 xdotool windowfocus "$popup"
@@ -128,21 +199,34 @@ xdotool key ctrl+End
 xdotool type --delay 8 '// from quick open'
 xdotool key ctrl+comma
 sleep .4
-click_zee 730 230 # Light
-click_zee 973 317 # larger editor font
+focus_settings
+click_zee 90 85 # General
+click_zee 525 180 # Light
+click_zee 90 128 # Editor
+click_zee 840 96 # larger editor font
 python3 - "$ZEE_DATA/settings.json" <<'PYSET'
 import json, sys
 with open(sys.argv[1]) as f:
     s = json.load(f)
-assert s['theme'] == 'Light' and s['editor_size'] == 16, s
+assert s['theme'] == 'Light' and s['editor_size'] == 15, s
 PYSET
-click_zee 285 133
+done_settings
 xdotool key ctrl+s
 for _ in {1..30}; do
     if grep -q 'from quick open' "$ZEE_DATA"/repo-*/*/src/main.rs; then break; fi
     sleep .1
 done
 grep -q 'from quick open' "$ZEE_DATA"/repo-*/*/src/main.rs
+# Reselect the current chat from freshly saved Code, before Chat has a cached panel.
+sleep .3
+xdotool key ctrl+j
+popup=$(timeout 5 xdotool search --sync --onlyvisible --name '^Find chat$' | tail -1)
+xdotool windowfocus "$popup" type --delay 12 'codex active'
+xdotool key Return
+sleep .35
+xdotool windowfocus "$win"
+xdotool key ctrl+2
+sleep .3
 xdotool key ctrl+k
 popup=$(timeout 8 xdotool search --sync --onlyvisible --name '^Zee commands$' | tail -1)
 xdotool windowfocus "$popup"
@@ -151,21 +235,12 @@ sleep .3
 xdotool key Return
 sleep .45
 xdotool windowfocus "$win"
-# Jump back from Code via chat search without discarding the current draft.
-xdotool key ctrl+2
-sleep .3
-xdotool key ctrl+j
-popup=$(timeout 5 xdotool search --sync --onlyvisible --name '^Find chat$' | tail -1)
-xdotool windowfocus "$popup" type --delay 12 'codex active'
-xdotool key Return
-sleep .35
-xdotool windowfocus "$win"
 click_zee 1120 725
 sleep .8
-grep -q 'Walk me through' "$base/received"
+grep -Fq 'Walk me through this project.' "$base/received"
 grep -qx 'fixture-cached' "$base/selected-model"
 test "$(sort -u "$base/homes")" = "$home"
-test "$(wc -l < "$base/homes")" -eq 4
+test "$(wc -l < "$base/homes")" -eq 5
 test ! -e "$base/checked-claude"
 test ! -e "$base/checked-agy"
 echo "Verified lazy startup, one Codex profile for sign-in and chat, commands, settings, edits and drafts"
@@ -173,39 +248,80 @@ grep -q 'I found the entry point' "$ZEE_DATA"/repo-*/*.jsonl
 accept_dialog() {
     dialog_id=$(xwininfo -root -tree | awk '/Zee .*Review/ && /[0-9]+x[0-9]+[+]/ { print $1; exit }')
     test -n "$dialog_id"
-    xdotool windowfocus "$dialog_id" key "${1:-Return}"
+    if (( $# == 0 )); then set -- Tab Return; fi
+    xdotool windowfocus "$dialog_id" key "$@"
     sleep .5
     xdotool windowfocus "$win"
 }
 access() {
-    click_zee 621 684
+    click_zee 815 720
     picker=$(timeout 5 xdotool search --sync --onlyvisible --name '^Agent access$' | tail -1)
     xdotool windowfocus "$picker" key "$@" Return
     sleep .35
     xdotool windowfocus "$win"
 }
 handoff() {
-    click_zee 340 650
+    click_zee 390 665
+    xdotool key ctrl+End
     xdotool type --delay 8 'Please continue'
-    click_zee "$1" 720
-    accept_dialog
+    agent "$1"
+    # Selecting a draft agent never approves a handoff.
+    if xdotool search --onlyvisible --name 'Zee .*Review'; then exit 1; fi
     xdotool key ctrl+Return
+    sleep .35
+    accept_dialog
     sleep .8
     grep -q "$2" "$ZEE_DATA"/repo-*/*.jsonl
 }
-handoff 459 'handoff received by Claude'
-handoff 590 'handoff received by Google'
+# A child limits frame must not leave its parent as FLTK's current group.
+# Xvfb has no window manager: check the native transient owner and placement.
+check_owner() {
+    local id=$1
+    xprop -id "$id" WM_TRANSIENT_FOR | grep -Fq "$(printf '0x%x' "$win")"
+    read -r px py pw ph < <(xdotool getwindowgeometry --shell "$win" | awk -F= '/^(X|Y|WIDTH|HEIGHT)=/{printf "%s ",$2}END{print ""}')
+    read -r dx dy dw dh < <(xdotool getwindowgeometry --shell "$id" | awk -F= '/^(X|Y|WIDTH|HEIGHT)=/{printf "%s ",$2}END{print ""}')
+    if [[ "$2" == picker ]]; then
+        (( dw == 400 && dx <= px + 355 && dx + dw > px + 355 && dy + dh < py + 720 && dy + dh > py + 670 ))
+    else
+        (( dx == px + (pw - dw) / 2 && dy == py + (ph - dh) / 2 ))
+    fi
+}
+click_zee 390 665
+xdotool type 'Keep this draft'
+for dismiss in escape outside; do
+    click_zee 950 782
+    if [[ "$dismiss" == escape ]]; then xdotool key Escape; else click_zee 390 665; fi
+    click_zee 355 720
+    picker=$(timeout 5 xdotool search --sync --onlyvisible --name '^Choose agent$' | tail -1)
+    check_owner "$picker" picker
+    xdotool windowfocus "$picker" type --delay 15 Claude
+    xdotool key Return
+    sleep .35
+    if xdotool search --onlyvisible --name '^Choose agent$|Zee .*Review'; then exit 1; fi
+    xdotool windowfocus "$win" key ctrl+Return
+    review=$(timeout 5 xdotool search --sync --onlyvisible --name 'Zee .*Review' | tail -1)
+    check_owner "$review" review
+    accept_dialog Escape
+    test ! -e "$base/checked-claude"
+    grep -q '"provider":"Codex"' "$ZEE_DATA"/repo-*/*.chat
+    agent codex
+done
+click_zee 390 665
+xdotool key ctrl+a BackSpace
+echo "Verified limits dismissal, picker typing and Send-only handoff review"
+handoff claude 'handoff received by Claude'
+handoff antigravity 'handoff received by Google'
 test "$(grep -c 'Please continue' "$ZEE_DATA"/repo-*/*.jsonl)" -eq 2
 test "$(git -C "$root" worktree list | wc -l)" -eq 2
 test ! -f "$base/checked-opencode"
-handoff 717 'OpenCode received'
+handoff opencode 'OpenCode received'
 test ! -e "$base/native.pid"
 grep -q 'handoff received by Google' "$base/native-prompt"
 grep -q 'handoff received by Claude' "$base/native-prompt"
 grep -q 'found the entry point' "$base/native-prompt"
 # Exercise one-time permissions through the native confirmation dialog.
 access Down Down
-click_zee 340 650
+click_zee 390 665
 xdotool type --delay 8 'approve'
 xdotool key ctrl+Return
 sleep .35
@@ -220,10 +336,10 @@ accept_dialog
 sleep .4
 test "$(grep -c 'OpenCode received' "$ZEE_DATA"/repo-*/*.jsonl)" = 2
 test ! -e "$base/native.pid"
-access Down
+access Up
 # Toggle live activity while the agent is working. The worktree, pending
 # draft and shared context must survive, with private events excluded.
-click_zee 340 650
+click_zee 390 665
 xdotool type --delay 6 'live activity'
 xdotool key ctrl+Return
 for _ in {1..80}; do
@@ -231,17 +347,17 @@ for _ in {1..80}; do
     sleep .1
 done
 grep -q 'live activity' "$base/native-prompt"
-click_zee 509 463
-click_zee 345 650
+click_zee 509 570
+click_zee 390 665
 xdotool type --delay 6 'keep my draft '
-click_zee 509 463
+click_zee 509 570
 for _ in {1..80}; do
     if [[ ! -e "$base/native.pid" ]]; then break; fi
     sleep .1
 done
 test ! -e "$base/native.pid"
 test "$(grep -c 'OpenCode received' "$ZEE_DATA"/repo-*/*.jsonl)" = 3
-handoff 327 'I found the entry point'
+handoff codex 'I found the entry point'
 grep -q 'keep my draft' "$base/received"
 if grep -Eq 'private|unrelated|session[.]reasoning' "$base/received"; then exit 1; fi
 echo "Verified live activity, next draft and private event filtering"
@@ -251,7 +367,7 @@ echo "Verified four agent handoffs, draft continuity, permission approval and Ec
 # Reproduce trying to switch or submit during a live turn. No blocking
 # alert should appear, and Stop must keep the new draft intact.
 touch "$base/stall-next"
-click_zee 340 650
+click_zee 390 665
 xdotool type --delay 5 'deliberately interrupted'
 xdotool key ctrl+Return
 for _ in {1..80}; do
@@ -259,11 +375,15 @@ for _ in {1..80}; do
     sleep .1
 done
 test -f "$base/streaming"
-click_zee 340 650
+click_zee 390 665
 xdotool type --delay 5 'second pending draft'
 xdotool key ctrl+Return
-click_zee 459 720
-click_zee 1120 725
+agent claude keyboard
+xdotool key ctrl+Return
+click_zee 1120 725 # Send is disabled, not Stop.
+test "$(grep -c 'second pending draft' "$ZEE_DATA"/repo-*/*.jsonl)" = 0
+grep -q '"provider":"Codex"' "$ZEE_DATA"/repo-*/*.chat
+click_zee 1092 545 # Stop on the live Codex reply
 for _ in {1..80}; do
     if grep -q 'Turn interrupted' "$ZEE_DATA"/repo-*/*.jsonl; then break; fi
     sleep .1
@@ -271,16 +391,23 @@ done
 grep -q 'Turn interrupted' "$ZEE_DATA"/repo-*/*.jsonl
 sleep .35
 xdotool key ctrl+Return
+sleep .35
+accept_dialog Escape
+grep -q '"provider":"Codex"' "$ZEE_DATA"/repo-*/*.chat
+agent codex
+xdotool key ctrl+Return
 for _ in {1..80}; do
     if grep -q 'second pending draft' "$base/received"; then break; fi
     sleep .1
 done
 sleep .4
-grep -q 'second pending draft' "$base/received"
+test "$(tail -1 "$base/received")" = 'second pending draft'
+grep -qx 'fixture-cached' "$base/selected-model"
 if grep -q 'incomplete fragment' "$base/received"; then exit 1; fi
 echo "Verified busy input, interruption, draft recovery and context after Stop"
+echo streaming > "$base/phase"
 touch "$base/burst-next"
-click_zee 340 650
+click_zee 390 665
 xdotool type --delay 5 'Stream a long answer'
 xdotool key ctrl+Return
 for _ in {1..80}; do
@@ -295,53 +422,107 @@ for _ in {1..80}; do
 done
 grep -q 'xxxxx done' "$ZEE_DATA"/repo-*/*.jsonl
 sleep .35
+echo retry > "$base/phase"
 touch "$base/quota-next"
 xdotool key ctrl+Return
 sleep .8
 grep -q 'Typed during streaming' "$base/received"
 test ! -e "$base/quota-next"
-xdotool key ctrl+Return
+click_zee 1080 545 # Retry the interrupted turn, not a pending draft.
+accept_dialog Escape
+test "$(grep -c 'Typed during streaming' "$ZEE_DATA"/repo-*/*.jsonl)" -eq 1
+click_zee 1080 545
+accept_dialog
 sleep .8
 test "$(grep -c 'Typed during streaming' "$ZEE_DATA"/repo-*/*.jsonl)" -eq 2
 echo "Verified model selection, burst typing, quota failure and retry"
-access
-click_zee 340 650
+access Up
+click_zee 390 665
 xdotool type 'Inspect only'
 xdotool key ctrl+Return
 sleep .8
 grep -q '^Restricted:' "$base/received"
 access Down Down
-click_zee 340 650
+click_zee 390 665
 xdotool type 'Ask before commands'
 xdotool key ctrl+Return
 sleep .35
 accept_dialog
-accept_dialog Escape
+accept_dialog Return # Safe initial focus must deny, never grant.
 test -e "$base/declined"
 grep -q '^Full Access:' "$base/received"
-access Down
+access Up
 echo "Verified Restricted and Full Access, cancelled send, allowed and declined actions"
-click_zee 387 32
-click_zee 279 139 # parent
-click_zee 279 139 # src/
-click_zee 297 155
+click_zee 563 22 # Code
+click_zee 26 130 # parent
+click_zee 70 162 # src/
+click_zee 70 162 # main.rs
 xdotool key ctrl+End
 xdotool type --delay 8 '// modified'
+click_zee 222 22 # Hide the sidebar without dropping the edit
+click_zee 26 22 # Restore it
+! grep -q modified "$ZEE_DATA"/repo-*/*/src/main.rs
 xdotool key ctrl+s
 sleep .4
 grep -q modified "$ZEE_DATA"/repo-*/*/src/main.rs
 git -C "$root" diff --exit-code
-click_zee 480 35
-click_zee 306 728
-accept_dialog
+click_zee 653 22 # Changes
+click_zee 555 728
+xdotool key ctrl+a
+xdotool type 'Review the saved edit'
+xdotool key ctrl+n # New chat must not silently discard a commit draft
+sleep .35
+accept_dialog Escape
+test "$(git -C "$root" worktree list | wc -l)" -eq 2
+click_zee 320 690 # Review just the included paths
+click_zee 80 130 # First path in the shared rail
+click_zee 1158 98 # Open in Code
+xdotool key ctrl+3
+sleep .4
+click_zee 1158 740
+accept_dialog Escape
+test "$(git -C "$ZEE_DATA"/repo-*/*/src rev-list --count HEAD)" -eq 1
+click_zee 1158 740
+dialog_id=$(xdotool search --onlyvisible --name 'Zee .*Review' | tail -1)
+xdotool windowfocus "$dialog_id" key ctrl+End
+xdotool type ' after review'
+worktree=$(dirname "$(echo "$ZEE_DATA"/repo-*/*/src)")
+echo new > "$worktree/new.txt"
+accept_dialog Return
+test "$(git -C "$worktree" rev-list --count HEAD)" -eq 1
+git -C "$worktree" diff --cached --exit-code
+click_zee 1212 62 # Refresh, keeping the confirmation edit
+click_zee 1158 740
+echo ' // later edit' >> "$worktree/src/main.rs"
+accept_dialog Return
+test "$(git -C "$worktree" rev-list --count HEAD)" -eq 1
+git -C "$worktree" diff --cached --exit-code
+click_zee 1212 62
+click_zee 1158 740
+accept_dialog Return
 sleep .8
 test "$(git -C "$ZEE_DATA"/repo-*/*/src rev-list --count HEAD)" -eq 2
-click_zee 570 31
+test "$(git -C "$worktree" log -1 --format=%s)" = 'Review the saved edit after review'
+git -C "$worktree" show HEAD:src/main.rs | grep -q 'later edit'
+git -C "$worktree" show HEAD:new.txt | grep -qx new
+click_zee 743 22 # GitHub
 sleep .5
-click_zee 282 179
+click_zee 78 160
 sleep .45
 test -s "$base/request"
-click_zee 273 29
+# A draft belongs to its thread, survives refresh and is never posted on cancel.
+click_zee 714 734
+xdotool type 'Fixture reply'
+click_zee 78 184
+click_zee 78 160
+click_zee 1179 62
+click_zee 1199 733
+accept_dialog Escape
+test ! -e "$base/reply"
+click_zee 1199 733
+accept_dialog
+grep -q 'Fixture reply' "$base/reply"
+click_zee 473 22 # Chat
 xdotool windowsize "$win" 960 620
 sleep .5
 xdotool windowsize "$win" 1240 800
@@ -350,7 +531,7 @@ sleep .5
 # buffers should be reused and the process should stabilize after warmup.
 echo "tab-switching" > "$base/phase"
 for i in $(seq 1 40); do
-    xdotool mousemove --window "$win" 386 32 click --delay 5 1 mousemove --window "$win" 279 32 click --delay 5 1
+    xdotool mousemove --window "$win" 563 22 click --delay 5 1 mousemove --window "$win" 473 22 click --delay 5 1
     sleep .06
     if (( i == 10 )); then before=$(awk '/VmRSS:/{print $2}' "/proc/$pid/status"); fi
 done
@@ -358,8 +539,8 @@ after=$(awk '/VmRSS:/{print $2}' "/proc/$pid/status")
 echo "Resident memory after 10 and 40 round trips in KiB: $before $after"
 test "$after" -lt "$((before + 2048))"
 echo "merge" > "$base/phase"
-click_zee 480 35
-click_zee 1135 728
+click_zee 653 22 # Changes
+click_zee 1135 740
 accept_dialog
 sleep .8
 grep -q modified "$root/src/main.rs"
@@ -403,7 +584,7 @@ kill "$pid"
 wait "$pid" || true
 reopen
 rm -f "$base/received"
-click_zee 340 650
+click_zee 390 665
 xdotool type 'Inspect after restart'
 xdotool key ctrl+Return
 for _ in {1..60}; do
@@ -418,7 +599,7 @@ sleep .8
 kill "$pid"
 wait "$pid" || true
 reopen
-click_zee 340 650
+click_zee 390 665
 xdotool type 'Continue after restoring usage'
 xdotool key ctrl+Return
 sleep .8
@@ -437,7 +618,7 @@ for row in rows:
     if row["role"] == "You":
         assert "counts" not in row
     else:
-        assert row["counts"] == {"context":5312, "window":32000, "output":186}
+        assert row["counts"] == {"context":5312, "window":32000, "output":186, "model":"fixture-cached"}
 PY
 echo "Verified per-reply counts survive restart and stay out of prompts"
 kill "$pid"

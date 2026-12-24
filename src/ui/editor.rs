@@ -1,4 +1,8 @@
-use fltk::text::{TextBuffer, TextEditor};
+use fltk::{
+    browser::HoldBrowser,
+    prelude::*,
+    text::{PositionType, TextBuffer, TextEditor},
+};
 use std::path::PathBuf;
 #[derive(Default)]
 pub(super) struct Editor {
@@ -8,6 +12,15 @@ pub(super) struct Editor {
     pub(super) buf: TextBuffer,
     pub(super) style: TextBuffer,
     pub(super) widget: Option<TextEditor>,
+    pub(super) files: Option<HoldBrowser>,
+    pub(super) files_scroll: i32,
+    view: (i32, i32, i32),
+    pub(super) query: Option<String>,
+    pub(super) problem: Option<String>,
+    pub(super) conflict: bool,
+    pub(super) disk: Option<TextBuffer>,
+    pub(super) marker: Option<fltk::frame::Frame>,
+    marker_state: std::rc::Rc<std::cell::Cell<Option<bool>>>,
 }
 // FLTK gives each display a reference to its backing buffer. Keep one buffer
 // per role for the window lifetime, including across tab and file changes.
@@ -23,6 +36,48 @@ pub(super) fn readonly() -> TextBuffer {
 }
 
 impl Editor {
+    pub(super) fn remember_view(&mut self) {
+        self.marker = None;
+        if let Some(files) = self.files.take() {
+            self.files_scroll = files.position();
+        }
+        if let Some(ed) = self.widget.take() {
+            // FLTK's flat text display has a three-pixel margin after the gutter.
+            let left = ed.x() + ed.linenumber_width() + 3;
+            let first = ed
+                .xy_to_position(left, ed.y() + 3, PositionType::Cursor)
+                .max(0);
+            let start = ed.line_start(first);
+            let (x, y) = ed.position_to_xy(start);
+            let offset = if y == 0 { 0 } else { (left - x).max(0) };
+            self.view = (
+                ed.insert_position(),
+                1 + ed.count_lines(0, start, true),
+                offset,
+            );
+        }
+    }
+    pub(super) fn viewport(&self) -> (i32, i32, i32) {
+        let (cursor, top, offset) = self.view;
+        (cursor.min(self.buf.length()), top.max(1), offset)
+    }
+    pub(super) fn reveal(&mut self, cursor: i32) {
+        let line = 1 + self.buf.count_lines(0, cursor);
+        self.view = (cursor, (line - 3).max(1), 0);
+    }
+    pub(super) fn reset_view(&mut self) {
+        self.widget = None;
+        self.view = Default::default();
+        self.query = None;
+        self.problem = None;
+        self.conflict = false;
+        self.disk = None;
+    }
+    pub(super) fn change_dir(&mut self, dir: PathBuf) {
+        self.dir = dir;
+        self.files = None;
+        self.files_scroll = 0;
+    }
     pub(super) fn new() -> Self {
         let mut editor = Self {
             style: readonly(),
@@ -30,12 +85,14 @@ impl Editor {
         };
         editor.buf.set_tab_distance(4);
         let mut styles = editor.style.clone();
+        let marker_state = editor.marker_state.clone();
         editor
             .buf
             .add_modify_callback2(move |buf, offset, added, deleted, _, _| {
                 if added == 0 && deleted == 0 {
                     return;
                 }
+                marker_state.set(None);
                 let left = buf.line_start(offset);
                 let right = buf.line_end(offset + added);
                 let end = right - added + deleted;
@@ -48,12 +105,45 @@ impl Editor {
             });
         editor
     }
+    pub(super) fn set_original(&mut self, text: Option<String>) {
+        self.marker_state.set(Some(text.is_none()));
+        self.original = text;
+    }
+    // Cache only the badge, never the guard used for saving or switching files.
+    pub(super) fn update_marker(&self) {
+        let Some(marker) = &self.marker else { return };
+        if let Some(ed) = &self.widget {
+            let cursor = ed.insert_position();
+            let current = self.buf.highlight_position();
+            if self.marker_state.get().is_none()
+                || !current.is_some_and(|(a, b)| (a..b).contains(&cursor))
+            {
+                let start = self.buf.line_start(cursor);
+                let end = (self.buf.line_end(cursor) + 1).min(self.buf.length());
+                if current != Some((start, end)) && (start < end || current.is_some()) {
+                    self.buf.clone().highlight(start, end);
+                }
+            }
+        }
+        let dirty = self.marker_state.get().unwrap_or_else(|| {
+            let dirty = self.dirty();
+            self.marker_state.set(Some(dirty));
+            dirty
+        });
+        if marker.visible() != dirty {
+            if dirty {
+                marker.clone().show();
+            } else {
+                marker.clone().hide();
+            }
+        }
+    }
     pub(super) fn reset(&mut self) {
         self.rel.clear();
-        self.dir.clear();
+        self.change_dir(PathBuf::new());
         self.original = None;
         self.buf.set_text("");
-        self.widget = None;
+        self.reset_view();
     }
     pub(super) fn dirty(&self) -> bool {
         if self.rel.as_os_str().is_empty() {

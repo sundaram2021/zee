@@ -27,7 +27,7 @@ click() { xdotool mousemove --window "$win" "$1" "$2" click 1; sleep .35; }
 accept() {
     dlg=$(xwininfo -root -tree | awk '/Zee .*Review/ && /[0-9]+x[0-9]+[+]/ {print $1;exit}')
     test -n "$dlg"
-    xdotool windowfocus "$dlg" key Return
+    xdotool windowfocus "$dlg" key Tab Return
     sleep .55
     xdotool windowfocus "$win"
 }
@@ -35,7 +35,7 @@ start --new "Quiet project" "$base"
 root="$base/Quiet project"
 test -d "$root"
 test ! -e "$root/.git"
-click 419 96
+click 190 98 # New file
 dlg=$(xwininfo -root -tree | awk '/Zee .*Review/ && /[0-9]+x[0-9]+[+]/ {print $1;exit}')
 xdotool windowfocus "$dlg"
 xdotool type --delay 10 'hello.txt'
@@ -44,18 +44,26 @@ sleep .4
 xdotool windowfocus "$win"
 click 698 241
 xdotool type --delay 10 'local work stays here'
+# Return through a rebuilt Code panel with an unsaved selection.
+xdotool key ctrl+f
+sleep .2
+xdotool type --delay 10 'stays'
+xdotool key --delay 180 Return Escape ctrl+4 ctrl+2
+sleep .25
+xdotool type --delay 10 'remains'
 xdotool key ctrl+s
 sleep .35
-grep -q "local work" "$root/hello.txt"
+grep -qx "local work remains here" "$root/hello.txt"
 test ! -e "$root/.git"
 stop
 echo 'excluded fixture' > "$root/.env"
 start "$root"
-click 80 130
+xdotool key ctrl+n
+sleep .35
 accept
 review=$(timeout 8 xdotool search --sync --onlyvisible --name '^First local commit$'|tail -1)
 xdotool windowfocus "$review"
-xdotool mousemove --window "$review" 547 420 click 1
+xdotool key Tab Return
 sleep .9
 xdotool windowfocus "$win"
 test "$(git -C "$root" ls-files)" = hello.txt
@@ -63,18 +71,25 @@ tree=$(realpath "$ZEE_DATA"/repo-*/*/hello.txt)
 grep -q 'local work' "$tree"
 test ! -e "$(dirname "$tree")/.env"
 echo "Verified local editing, first commit review and isolated worktree"
+main=$win
+focus_settings() {
+    win=$(timeout 5 xdotool search --sync --onlyvisible --name '^Settings$' | tail -1)
+    xdotool windowfocus "$win"
+}
 # Opt in on an otherwise idle Linux desktop. Compare against a warmed-up
 # process to distinguish bounded font caches from leaks on every repaint.
 if [[ "${ZEE_STRESS_SETTINGS:-0}" = 1 ]]; then
     for ((i=1; i<=150; i++)); do
         xdotool key --delay 7 ctrl+comma
         sleep .055
-        xdotool mousemove --window "$win" 825 134 click --delay 4 1
+        focus_settings
+        xdotool mousemove --window "$win" 90 170 click --delay 4 1
         sleep .045
-        xdotool mousemove --window "$win" 925 134 click --delay 4 1
+        xdotool mousemove --window "$win" 90 128 click --delay 4 1
         sleep .085
         xdotool key --delay 7 Escape
         sleep .065
+        xdotool windowfocus "$main"
         if ((i % 15 == 0)); then
             rss=$(awk '/VmRSS:/{print $2}' "/proc/$pid/status")
             fds=$(ls "/proc/$pid/fd" | wc -l)
@@ -90,10 +105,17 @@ if [[ "${ZEE_STRESS_SETTINGS:-0}" = 1 ]]; then
 fi
 xdotool key ctrl+comma
 sleep .35
-click 716 135 # editor
-click 940 290 # line numbers
-click 824 135 # agents
-click 869 357 # effort
+focus_settings
+click 90 128 # editor
+xdotool key Escape
+sleep .25
+xdotool windowfocus "$main" key ctrl+comma # restore Editor
+sleep .35
+focus_settings
+click 810 258 # line numbers
+click 90 170 # agents
+click 646 120 # Codex options
+click 760 152 # effort
 popup=$(timeout 6 xdotool search --sync --onlyvisible --name '^Reasoning effort$'|tail -1)
 xdotool windowfocus "$popup"
 xdotool type --delay 5 high
@@ -101,13 +123,13 @@ sleep .2
 xdotool key Return
 sleep .35
 xdotool windowfocus "$win"
-click 876 429 # access
+click 760 200 # access
 popup=$(timeout 6 xdotool search --sync --onlyvisible --name '^Agent access$'|tail -1)
-xdotool windowfocus "$popup" key Return
+xdotool windowfocus "$popup" key Up Return
 sleep .35
 xdotool windowfocus "$win"
-click 876 502 # extended
-click 876 575 # duration
+click 760 248 # extended
+click 760 296 # duration
 python3 - "$ZEE_DATA/settings.json" <<'PY'
 import sys,json
 s=json.load(open(sys.argv[1]))
@@ -116,15 +138,15 @@ p=s["agents"][0]
 assert p["effort"]=="high" and p["extended"] and p["duration"]=="FourHours",s
 assert s["access"]=="Restricted" and all("plan" not in a for a in s["agents"])
 PY
-click 940 135 # worktrees
+click 90 212 # worktrees
 echo 'preserve' > "$(dirname "$tree")/untracked"
-click 938 299
+click 806 147
 accept
 # A rejected cleanup stays inline. No second blocking alert.
 ! xdotool search --onlyvisible --name "Zee .*Review" >/dev/null
 test -f "$(dirname "$tree")/untracked"
 rm "$(dirname "$tree")/untracked"
-click 941 299
+click 806 147
 accept
 sleep .6
 test ! -e "$tree"
@@ -156,7 +178,7 @@ FIXTURE
 chmod +x "$base/tools/git"
 start --clone example/cancel "$base"
 test -f "$base"/.zee-download-*/checkout/incomplete
-click 830 637
+click 580 477
 sleep .35
 test ! -d "$base/cancel"
 test -z "$(find "$base" -name '.zee-download-*' -print -quit)"
@@ -164,7 +186,7 @@ stop
 start --clone example/river "$base"
 test -f "$base/river/hello.txt"
 grep -q 'river' "$ZEE_DATA/last.json"
-click 80 130
-sleep .65
+xdotool key ctrl+n
+sleep 1
 test "$(git -C "$base/river" worktree list|wc -l)" -eq 2
 echo "Verified cancellation, clean staging, automatic opening and chat creation on the clone"

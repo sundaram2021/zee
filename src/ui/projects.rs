@@ -1,5 +1,4 @@
 use super::*;
-use std::{cell::Cell, rc::Rc};
 
 pub(super) enum Source {
     Folder(PathBuf),
@@ -93,7 +92,7 @@ pub(super) fn open(u: &mut Ui) -> Result<()> {
     if u.ready_to_leave()?
         && let Some(dir) = choose("Open a trusted local folder")?
     {
-        u.open_project(Source::Folder(dir), true);
+        u.open_project(Source::Folder(dir));
     }
     Ok(())
 }
@@ -102,7 +101,7 @@ pub(super) fn create(u: &mut Ui) -> Result<()> {
         && let Some(name) = ask("New project name", "")
         && let Some(parent) = choose("Create the project inside this folder")?
     {
-        u.open_project(Source::New(parent, name), true);
+        u.open_project(Source::New(parent, name));
     }
     Ok(())
 }
@@ -111,13 +110,13 @@ pub(super) fn clone(u: &mut Ui) -> Result<()> {
         && let Some(input) = ask("Trusted GitHub repository · owner/repo or clone URL", "")
         && let Some(parent) = choose("Clone into a new project under this folder")?
     {
-        u.open_project(Source::Clone(parent, input), true);
+        u.open_project(Source::Clone(parent, input));
     }
     Ok(())
 }
 
 impl Ui {
-    pub(super) fn open_project(&mut self, source: Source, start: bool) {
+    pub(super) fn open_project(&mut self, source: Source) {
         harness::opencode::release_async();
         let home = self.home.clone();
         self.busy = true;
@@ -158,18 +157,11 @@ impl Ui {
                     Ok(r) => r,
                     Err(e) => {
                         u.notice = format!("{e:#}");
-                        if start {
-                            return Err(e);
-                        }
-                        return Ok(());
+                        return Err(e);
                     }
                 };
-                let local = repo.local;
                 u.install(repo, chats)?;
-                if start || local {
-                    u.start()?
-                }
-                Ok(())
+                u.start()
             })
         });
     }
@@ -192,7 +184,10 @@ impl Ui {
         self.saved()?;
         let repo = self.repo()?;
         if !confirm(
-            "Chats use separate Git worktrees. Set up Git here and review files for the first local commit? Nothing is published.",
+            &format!(
+                "Set up Git for this project?\n\n{}\n\nChats use separate worktrees. Review files before the first local commit. Nothing is published.",
+                repo.root.display()
+            ),
             "Set up Git",
         ) {
             return Ok(());
@@ -207,7 +202,7 @@ impl Ui {
                 u.redraw = true;
                 u.notice.clear();
                 let files = result?;
-                if !files.is_empty() && !review(&files) {
+                if !files.is_empty() && !sheet::first_commit(&files) {
                     u.notice = "Git initialized. No files staged or committed.".into();
                     return Ok(());
                 }
@@ -243,71 +238,4 @@ impl Ui {
         });
         Ok(())
     }
-}
-
-fn review(files: &[String]) -> bool {
-    let mark = lifetime::mark();
-    let mut win = lifetime::modal(0, 0, 640, 462)
-        .with_label("First local commit")
-        .center_screen();
-    win.set_color(BG);
-    win.make_modal(true);
-    label(
-        24,
-        15,
-        592,
-        33,
-        &format!("Review {} files", files.len()),
-        20,
-        FG,
-        BOLD,
-    );
-    label(
-        24,
-        54,
-        600,
-        22,
-        "These files will enter Git history and be available to your agents.",
-        14,
-        FG,
-        FONT,
-    );
-    label(
-        24,
-        78,
-        600,
-        22,
-        "To exclude files, cancel and update .gitignore before continuing.",
-        13,
-        SUB,
-        FONT,
-    );
-    let mut list = lifetime::browser(24, 112, 592, 272);
-    list.set_color(SIDE);
-    list.set_frame(FrameType::FlatBox);
-    list.set_text_size(14);
-    list.set_format_char('\x1f');
-    for path in files {
-        list.add(path);
-    }
-    let accept = Rc::new(Cell::new(false));
-    for (x, title, yes) in [(300, "Cancel", false), (460, "Commit locally", true)] {
-        let mut b = lifetime::button(x, 404, 156, 38);
-        b.set_frame(FrameType::FlatBox);
-        b.set_label(title);
-        b.set_color(if yes { ACCENT } else { SOFT });
-        b.set_label_color(if yes { ON_ACCENT } else { FG });
-        let accept = accept.clone();
-        let mut dialog = win.clone();
-        b.set_callback(move |_| {
-            accept.set(yes);
-            dialog.hide();
-        });
-    }
-    win.end();
-    win.show();
-    while win.shown() && app::wait() {}
-    lifetime::retire(mark);
-    app::delete_widget(win);
-    accept.get()
 }

@@ -85,7 +85,34 @@ pub fn button(
     fg: Color,
     action: impl Fn(&mut Ui) -> Result<()> + Clone + Send + Sync + 'static,
 ) -> Button {
-    action_button(x, y, w, h, text, bg, fg, false, action)
+    action_button(x, y, w, h, text, bg, fg, false, None, action)
+}
+
+pub fn icon_button(
+    x: i32,
+    y: i32,
+    size: i32,
+    icon: &'static str,
+    tooltip: &str,
+    bg: Color,
+    fg: Color,
+    action: impl Fn(&mut Ui) -> Result<()> + Clone + Send + Sync + 'static,
+) -> Button {
+    let mut b = action_button(x, y, size, size, tooltip, bg, fg, false, Some(icon), action);
+    b.set_tooltip(tooltip);
+    b
+}
+
+pub fn disclosure(
+    x: i32,
+    y: i32,
+    w: i32,
+    text: &str,
+    bg: Color,
+    fg: Color,
+    action: impl Fn(&mut Ui) -> Result<()> + Clone + Send + Sync + 'static,
+) -> Button {
+    action_button(x, y, w, 28, text, bg, fg, true, None, action)
 }
 
 pub fn dropdown(
@@ -96,7 +123,7 @@ pub fn dropdown(
     fg: Color,
     action: impl Fn(&mut Ui) -> Result<()> + Clone + Send + Sync + 'static,
 ) -> Button {
-    action_button(x, y, w, 28, text, SOFT, fg, true, action)
+    action_button(x, y, w, 28, text, SOFT, fg, true, None, action)
 }
 
 fn action_button(
@@ -108,17 +135,22 @@ fn action_button(
     bg: Color,
     fg: Color,
     dropdown: bool,
+    icon: Option<&'static str>,
     action: impl Fn(&mut Ui) -> Result<()> + Clone + Send + Sync + 'static,
 ) -> Button {
     let mark = match text {
-        "Chat" => Some("Chat"),
-        "Code" => Some("Code"),
-        "Changes" => Some("Changes"),
-        "GitHub" => Some("GitHub"),
+        _ if dropdown && bg != SOFT => None,
         "New chat" | "New project" => Some("New chat"),
         "Clone GitHub" => Some("GitHub"),
         "Open folder" => Some("Project"),
         "Settings" => Some("Settings"),
+        "Switch" | "Switch and send" => Some("Switch"),
+        _ if text
+            .split_once(" · ")
+            .is_some_and(|(name, _)| ALL.iter().any(|p| p.name() == name)) =>
+        {
+            Some("Limits")
+        }
         "Project" => Some("Project"),
         "Refresh" => Some("Refresh"),
         "Pin notes" => Some("Pin notes"),
@@ -151,6 +183,11 @@ fn action_button(
     b.set_color(bg);
     b.super_draw(false);
     b.draw(move |b| {
+        let (fg, bg) = if mark == Some("Send") && !b.active() {
+            (SUB, SOFT)
+        } else {
+            (fg, bg)
+        };
         let fg = if b.active() {
             fg
         } else {
@@ -166,12 +203,23 @@ fn action_button(
         } else {
             bg
         };
-        draw::draw_rbox(b.x(), b.y(), b.w(), b.h(), 7, true, fill);
-        if b.has_focus() {
-            draw::draw_rbox(b.x(), b.y(), b.w(), b.h(), 7, false, ACCENT);
+        draw::draw_rbox(b.x(), b.y(), b.w(), b.h(), 6, true, fill);
+        if bg == TILE && mark.is_none() && icon.is_none() {
+            draw::draw_rbox(b.x(), b.y(), b.w(), b.h(), 6, false, LINE);
         }
-        if bg == TILE && mark.is_none() {
-            draw::draw_rbox(b.x(), b.y(), b.w(), b.h(), 7, false, LINE);
+        if b.has_focus() {
+            draw::draw_rbox(b.x(), b.y(), b.w(), b.h(), 6, false, BLUE);
+            draw::draw_rbox(b.x() + 1, b.y() + 1, b.w() - 2, b.h() - 2, 5, false, BLUE);
+        }
+        if let Some(icon) = icon {
+            icons::draw(
+                icon,
+                b.x() + (b.w() - 16) / 2,
+                b.y() + (b.h() - 16) / 2,
+                16,
+                fg,
+            );
+            return;
         }
         draw::set_font(if fg == SUB { FONT } else { BOLD }, 13);
         draw::set_draw_color(fg);
@@ -181,7 +229,12 @@ fn action_button(
         let ink = mark.filter(|_| tw + 27 <= b.w());
         let extra = if ink.is_some() { 22 } else { 0 };
         let trailing = if dropdown { 20 } else { 0 };
-        let xx = b.x() + ((b.w() - tw - extra - trailing) / 2).max(3);
+        let xx = b.x()
+            + if dropdown && bg != SOFT {
+                8
+            } else {
+                ((b.w() - tw - extra - trailing) / 2).max(3)
+            };
         if dropdown {
             let cx = b.x() + b.w() - 14;
             let cy = b.y() + b.h() / 2;

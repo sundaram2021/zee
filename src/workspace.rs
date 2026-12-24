@@ -3,8 +3,11 @@ use crate::{
     process::{self, Stop, call},
 };
 mod project;
+mod review;
 use anyhow::{Context, Result, ensure};
 pub use project::{clone_github, local_files, new_project};
+pub use review::CommitReview;
+pub(crate) use review::STALE as STALE_REVIEW;
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -39,6 +42,15 @@ pub struct Repo {
     pub data: PathBuf,
     pub github: Option<String>,
     pub local: bool,
+}
+
+#[derive(Default)]
+pub struct Change {
+    pub path: String,
+    pub pending: bool,
+    pub untracked: bool,
+    pub recreated: bool,
+    pub kind: char,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -148,6 +160,61 @@ impl Repo {
         }
         chats.sort_by(|a, b| b.id.cmp(&a.id));
         Ok(chats)
+    }
+    pub fn initial_chat(&self, chats: &[Chat]) -> Option<usize> {
+        let saved = read_state::<String>(&self.data.join("active.json"))
+            .ok()
+            .flatten();
+        chats
+            .iter()
+            .position(|c| !c.done && Some(&c.id) == saved.as_ref())
+            .or_else(|| chats.iter().position(|c| !c.done))
+    }
+    pub fn remember_chat(&self, c: &Chat) -> Result<()> {
+        if !c.done {
+            ensure!(!self.data.is_symlink(), "Refusing a linked data directory");
+            save(&self.data.join("active.json"), &c.id)?;
+        }
+        Ok(())
+    }
+    fn draft_path(&self, c: &Chat) -> Result<PathBuf> {
+        ensure!(!self.data.is_symlink(), "Refusing a linked data directory");
+        ensure!(valid_id(&c.id), "Invalid chat id");
+        Ok(self.data.join(format!("{}.pr.json", c.id)))
+    }
+    pub fn pr_draft(&self, c: &Chat) -> Result<Option<(String, String)>> {
+        if c.done || c.pr.is_some() || self.github.is_none() {
+            return Ok(None);
+        }
+        let Some((slug, base, draft)) =
+            read_state::<(String, String, (String, String))>(&self.draft_path(c)?)?
+        else {
+            return Ok(None);
+        };
+        ensure!(
+            Some(&slug) == self.github.as_ref() && base == c.base,
+            "PR draft belongs to a different origin or base"
+        );
+        Ok(Some(draft))
+    }
+    pub fn save_pr_draft(&self, c: &Chat, title: &str, body: &str) -> Result<()> {
+        ensure!(
+            !c.done && c.pr.is_none(),
+            "Chat is archived or already linked"
+        );
+        let slug = self.github.as_ref().context("Missing GitHub origin")?;
+        let value = (slug, &c.base, (title, body));
+        ensure!(
+            serde_json::to_vec(&value)?.len() < 1 << 20,
+            "PR draft too large"
+        );
+        save(&self.draft_path(c)?, &value)
+    }
+    pub fn clear_pr_draft(&self, c: &Chat) -> Result<()> {
+        match fs::remove_file(self.draft_path(c)?) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            result => Ok(result?),
+        }
     }
     pub fn tree(&self, c: &Chat) -> PathBuf {
         self.data.join(&c.id)
@@ -279,32 +346,83 @@ impl Repo {
             &["status", "--short", "--untracked-files=all"],
         )
     }
-    pub fn diff(&self, c: &Chat) -> Result<String> {
+    fn review_root(&self, c: &Chat) -> Result<PathBuf> {
         let dir = self.checked(c)?;
         ensure!(
             c.start.len() >= 40 && c.start.bytes().all(|b| b.is_ascii_hexdigit()),
             "Invalid base"
         );
-        let stat = git(&dir, &["status", "--short"])?;
-        let diff = git(
-            &dir,
-            &["diff", "--no-ext-diff", "--no-textconv", &c.start, "--"],
-        )?;
-        Ok(format!(
-            "{}\n\n{}",
-            if stat.is_empty() {
-                "Clean working tree"
-            } else {
-                &stat
-            },
-            diff
-        ))
+        Ok(dir)
     }
+    pub fn changes(&self, c: &Chat) -> Result<Vec<Change>> {
+        let dir = self.review_root(c)?;
+        // Keep both sides of renames selectable. NUL delimiters preserve
+        // whitespace and avoid Git's quoting rules for non-ASCII names.
+        let status = git(
+            &dir,
+            &[
+                "status",
+                "--porcelain=v1",
+                "-z",
+                "--no-renames",
+                "--untracked-files=all",
+            ],
+        )?;
+        let names = git(
+            &dir,
+            &[
+                "diff",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--name-status",
+                "--no-renames",
+                "-z",
+                &c.start,
+                "--",
+            ],
+        )?;
+        let mut files = std::collections::BTreeMap::new();
+        let mut fields = names.split_terminator('\0');
+        while let Some(kind) = fields.next() {
+            let path = fields.next().context("Missing diff path")?;
+            files.insert(
+                path,
+                Change {
+                    kind: kind.chars().next().context("Missing status")?,
+                    ..Default::default()
+                },
+            );
+        }
+        for record in status.split_terminator('\0') {
+            let path = record.get(3..).context("Missing status path")?;
+            let file = files.entry(path).or_default();
+            // A path added since branching and deleted now is absent from
+            // both ends of the branch diff. Keep its pending Git status.
+            if matches!(&record[..2], " D" | "D " | "MD" | "TD") {
+                file.kind = 'D';
+            }
+            // Git reports a staged deletion followed by a replacement as
+            // two records for the same path: D and ?? (in either order).
+            let untracked = record.starts_with("?? ");
+            if file.pending && (file.untracked || untracked) {
+                file.recreated = true;
+                file.kind = 'M';
+            }
+            file.pending = true;
+            file.untracked = untracked && !file.recreated;
+        }
+        Ok(files
+            .into_iter()
+            .map(|(path, file)| Change {
+                path: path.into(),
+                ..file
+            })
+            .collect())
+    }
+    #[cfg(test)]
     pub fn commit(&self, c: &Chat, message: &str) -> Result<String> {
-        ensure!(!message.trim().is_empty(), "Enter a commit message");
-        let dir = self.checked(c)?;
-        git(&dir, &["add", "-A", "--", "."])?;
-        git(&dir, &["commit", "-m", message])
+        self.review_commit(c, &self.changes(c)?)?
+            .commit(self, c, message)
     }
     pub fn push(&self, c: &Chat) -> Result<String> {
         let dir = self.checked(c)?;
@@ -324,8 +442,7 @@ impl Repo {
         )?;
         Ok(sha)
     }
-    pub fn merge_local(&self, c: &Chat) -> Result<()> {
-        ensure!(self.status(c)?.is_empty(), "Commit your changes first");
+    fn check_base(&self, c: &Chat) -> Result<()> {
         ensure!(
             git(&self.root, &["symbolic-ref", "--short", "HEAD"])? == c.base,
             "Switch the main checkout back to {}",
@@ -335,6 +452,20 @@ impl Repo {
             git(&self.root, &["status", "--porcelain"])?.is_empty(),
             "Main checkout has changes"
         );
+        Ok(())
+    }
+    pub fn preview_merge(&self, c: &Chat) -> Result<()> {
+        self.check_base(c)?;
+        git(
+            &self.root,
+            &["merge-base", "--is-ancestor", "HEAD", &c.branch()],
+        )
+        .context("Cannot fast-forward the original checkout to this branch")?;
+        Ok(())
+    }
+    pub fn merge_local(&self, c: &Chat) -> Result<()> {
+        ensure!(self.status(c)?.is_empty(), "Commit your changes first");
+        self.check_base(c)?;
         git(&self.root, &["merge", "--ff-only", &self.head(c)?])?;
         Ok(())
     }
@@ -383,6 +514,21 @@ impl Repo {
         c.done = true;
         self.write(c)
     }
+}
+
+fn read_state<T: serde::de::DeserializeOwned>(path: &Path) -> Result<Option<T>> {
+    let meta = match fs::symlink_metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        result => result?,
+    };
+    ensure!(
+        meta.is_file() && meta.len() < 1 << 20,
+        "Invalid local state"
+    );
+    Ok(Some(
+        serde_json::from_slice(&fs::read(path)?)
+            .map_err(|_| anyhow::anyhow!("Invalid local state"))?,
+    ))
 }
 
 fn valid_id(id: &str) -> bool {

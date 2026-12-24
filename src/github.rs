@@ -24,7 +24,9 @@ pub struct Label {
 pub struct Detail {
     pub number: u64,
     pub head: Option<String>,
+    pub base: String,
     pub text: String,
+    pub headings: Vec<std::ops::Range<usize>>,
 }
 
 fn api(repo: &Repo, method: &str, path: &str, body: Option<Value>) -> Result<Value> {
@@ -78,26 +80,34 @@ pub fn detail(repo: &Repo, id: u64, pr: bool) -> Result<Detail> {
     let path = if pr { "pulls" } else { "issues" };
     let issue = api(repo, "GET", &format!("{path}/{id}"), None)?;
     let s = |v: &Value| v.as_str().unwrap_or_default().to_owned();
+    text.push_str(&format!("#{id}  {}\n", s(&issue["title"])));
+    let mut headings = Vec::with_capacity(2);
+    headings.push(0..text.len());
+    let author = text.len();
+    text.push_str(&format!("@{}", s(&issue["user"]["login"])));
     let head = if pr {
         text.push_str(&format!(
-            "{}  ->  {}    {}\n",
+            "   ·   {}  →  {}   ·   {}",
             s(&issue["head"]["label"]),
             s(&issue["base"]["ref"]),
-            s(&issue["state"])
+            if issue["draft"] == true && issue["state"] == "open" {
+                "draft".into()
+            } else {
+                s(&issue["state"])
+            }
         ));
         (issue["state"] == "open" && issue["draft"] != true)
             .then(|| s(&issue["head"]["sha"]))
             .filter(|sha| !sha.is_empty())
     } else {
+        if let Some(state) = issue["state"].as_str() {
+            text.push_str("   ·   ");
+            text.push_str(state);
+        }
         None
     };
-    text.push_str(&format!(
-        "#{}  {}\nby {}\n\n{}\n",
-        id,
-        s(&issue["title"]),
-        s(&issue["user"]["login"]),
-        s(&issue["body"])
-    ));
+    headings.push(author..text.len());
+    text.push_str(&format!("\n\n{}\n", s(&issue["body"])));
     let count = issue["comments"].as_u64().unwrap_or_default();
     if count > 0 {
         let page = count.div_ceil(30);
@@ -111,18 +121,25 @@ pub fn detail(repo: &Repo, id: u64, pr: bool) -> Result<Detail> {
             text.push_str("\nLast page of comments\n");
         }
         for comment in comments.as_array().context("Invalid comments")? {
+            let start = text.len();
+            let time = s(&comment["created_at"])
+                .replace('T', " ")
+                .replace('Z', " UTC");
             text.push_str(&format!(
-                "\n{}   {}\n{}\n",
-                s(&comment["user"]["login"]),
-                s(&comment["created_at"]),
-                s(&comment["body"])
+                "\n@{}   ·   {time}\n",
+                s(&comment["user"]["login"])
             ));
+            headings.push(start..text.len());
+            text.push_str(&format!("{}\n", s(&comment["body"])));
         }
     }
+    text = text.replace('\0', "?");
     Ok(Detail {
         number: id,
+        base: s(&issue["base"]["ref"]),
         head,
         text,
+        headings,
     })
 }
 
@@ -131,7 +148,7 @@ pub enum Action {
     Issue(String, String),
     Comment(u64, String),
     Label(u64, String),
-    Merge(u64, String),
+    Merge(u64, String, String),
 }
 pub fn submit(repo: &Repo, action: Action) -> Result<String> {
     use Action::*;
@@ -151,7 +168,16 @@ pub fn submit(repo: &Repo, action: Action) -> Result<String> {
             format!("issues/{id}/labels"),
             json!({"labels":[label]}),
         ),
-        Merge(id, sha) => {
+        Merge(id, sha, base) => {
+            let current = api(repo, "GET", &format!("pulls/{id}"), None)?;
+            ensure!(
+                !base.is_empty()
+                    && current["base"]["ref"] == base
+                    && current["head"]["sha"] == sha
+                    && current["state"] == "open"
+                    && current["draft"] != true,
+                "Pull request changed. Refresh and review it again before merging."
+            );
             ensure!(!sha.is_empty(), "Refresh this pull request before merging");
             (
                 "PUT",
@@ -181,7 +207,7 @@ pub fn open_pr(repo: &Repo, c: &mut Chat, title: String, body: String) -> Result
         "Commit your edits before opening a PR"
     );
     ensure!(repo.head(c)? != c.start, "No commits in this chat yet");
-    let pushed = repo.push(c)?;
+    let pushed = repo.push(c).context("Push failed. No PR requested")?;
     let created = api(
         repo,
         "POST",
@@ -214,7 +240,7 @@ pub fn open_pr(repo: &Repo, c: &mut Chat, title: String, body: String) -> Result
                 .cloned()
                 .ok_or_else(|| {
                     err.context(format!(
-                        "Pushed {}. If you open the PR on GitHub, retry here to link it.",
+                        "Pushed {}. PR not confirmed. Check GitHub and retry to link it.",
                         c.branch()
                     ))
                 })?
@@ -222,9 +248,12 @@ pub fn open_pr(repo: &Repo, c: &mut Chat, title: String, body: String) -> Result
     };
     let n = v["number"]
         .as_u64()
-        .context("GitHub did not return a PR number")?;
+        .context("Pushed branch. GitHub did not return a PR number")?;
     c.pr = Some(n);
-    repo.write(c)?;
+    repo.write(c)
+        .with_context(|| format!("Pushed branch. Could not save the local link to PR #{n}"))?;
+    repo.clear_pr_draft(c)
+        .with_context(|| format!("Linked PR #{n}, but could not remove the local draft"))?;
     Ok(n)
 }
 

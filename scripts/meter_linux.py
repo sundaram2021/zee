@@ -23,20 +23,23 @@ def children_rss(parent):
     # /proc/.../task/*/children is absent on some container kernels.
     # Build a tree of PIDs using only the parent field. Never read argv.
     children = {}
-    for stat in proc.glob("[0-9]*/stat"):
-        try:
-            ppid = stat.read_bytes().rsplit(b")", 1)[1].split()[1].decode()
-            children.setdefault(ppid, []).append(stat.parent.name)
-        except (OSError, IndexError):
+    # glob("*/stat") can stat a vanished PID before entering the try block.
+    for entry in proc.iterdir():
+        if not entry.name.isdecimal():
             continue
+        try:
+            ppid = (entry / "stat").read_bytes().rsplit(b")", 1)[1].split()[1].decode()
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+        children.setdefault(ppid, []).append(entry.name)
     todo = children.get(parent, []).copy()
     total = 0
     while todo:
         child = todo.pop()
+        todo.extend(children.get(child, []))
         try:
             total += usage(child)[0]
-            todo.extend(children.get(child, []))
-        except (OSError, IndexError):
+        except (FileNotFoundError, ProcessLookupError):
             pass
     return total
 

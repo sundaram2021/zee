@@ -27,6 +27,310 @@ fn fixture() -> Result<(TempDir, Repo)> {
 }
 
 #[test]
+fn restart_isolates_chat_selection_and_cancelled_pr_edits() -> Result<()> {
+    let (d, r) = fixture()?;
+    call(
+        &r.root,
+        "git",
+        &["remote", "add", "origin", "https://github.com/org/project"],
+    )?;
+    let reopen = || Repo::open(&r.root, &d.path().join("data"));
+    let repo = reopen()?;
+    let mut older = repo.create("Same", Codex)?;
+    let newer = repo.create("Same", Codex)?;
+    repo.remember_chat(&older)?;
+    repo.save_pr_draft(&older, "  first  ", "λ\nbody")?;
+    repo.save_pr_draft(&newer, "second", "")?;
+
+    let repo = reopen()?;
+    let chats = repo.chats()?;
+    assert_eq!(repo.initial_chat(&chats), Some(1));
+    assert_eq!(
+        repo.pr_draft(&chats[1])?,
+        Some(("  first  ".into(), "λ\nbody".into()))
+    );
+    assert_eq!(
+        repo.pr_draft(&chats[0])?,
+        Some(("second".into(), "".into()))
+    );
+    assert!(repo.status(&older)?.is_empty());
+    assert!(!repo.log(&older).exists());
+    let (_other_dir, mut other) = fixture()?;
+    other.github = repo.github.clone();
+    assert_eq!(other.initial_chat(&chats), Some(0));
+    assert_eq!(other.pr_draft(&older)?, None);
+    let mut changed = repo.clone();
+    changed.github = Some("other/project".into());
+    assert!(changed.pr_draft(&older).is_err());
+    older.done = true;
+    repo.write(&older)?;
+    assert_eq!(repo.initial_chat(&repo.chats()?), Some(0));
+    assert_eq!(repo.pr_draft(&older)?, None);
+    fs::write(repo.data.join("active.json"), "{")?;
+    assert_eq!(repo.initial_chat(&chats), Some(0));
+    fs::write(repo.data.join(format!("{}.pr.json", newer.id)), "{")?;
+    assert!(repo.pr_draft(&newer).is_err());
+    Ok(())
+}
+
+#[test]
+fn review_tracks_pending_separately_from_branch_changes() -> Result<()> {
+    let (_d, r) = fixture()?;
+    let c = r.create("review", Codex)?;
+    let dir = r.tree(&c);
+    fs::create_dir(dir.join("src"))?;
+    fs::write(dir.join("src/new λ.rs"), "new")?;
+    fs::write(dir.join("file.rs"), "edited")?;
+    let paths = r.changes(&c)?;
+    assert_eq!(paths.len(), 2);
+    assert!(paths.iter().all(|p| p.pending));
+    assert!(paths[1].untracked);
+    assert_eq!(paths[1].path, "src/new λ.rs");
+    r.commit(&c, "both")?;
+    let paths = r.changes(&c)?;
+    assert_eq!(paths.len(), 2);
+    assert!(paths.iter().all(|p| !p.pending && !p.untracked));
+    let review = r.review_commit(&c, &paths)?;
+    assert!(review.file_diff(&r, &c, "src/new λ.rs")?.contains("+new"));
+    assert!(review.file_diff(&r, &c, "*.rs")?.is_empty());
+    r.preview_merge(&c)?;
+    fs::write(r.root.join("file.rs"), "dirty")?;
+    assert!(r.preview_merge(&c).is_err());
+    Ok(())
+}
+
+#[test]
+fn review_labels_pending_deletions_absent_from_branch_diff() -> Result<()> {
+    let (_d, r) = fixture()?;
+    let c = r.create("deletions", Codex)?;
+    let dir = r.tree(&c);
+    fs::write(dir.join("added"), "new")?;
+    r.commit(&c, "add")?;
+    fs::remove_file(dir.join("added"))?;
+    for staged in [false, true] {
+        if staged {
+            call(&dir, "git", &["add", "-u"])?;
+        }
+        let paths = r.changes(&c)?;
+        assert_eq!(paths.len(), 1);
+        assert!(paths[0].pending && !paths[0].untracked);
+        assert_eq!(paths[0].kind, 'D');
+        assert!(
+            r.review_commit(&c, &paths)?
+                .file_diff(&r, &c, "added")?
+                .is_empty()
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn review_recreated_file_against_head_without_touching_staging() -> Result<()> {
+    let (_d, r) = fixture()?;
+    let c = r.create("recreated", Codex)?;
+    let dir = r.tree(&c);
+    let git = |args: &[&str]| call(&dir, "git", args);
+    fs::write(dir.join("added"), "before")?;
+    r.commit(&c, "add")?;
+    git(&["rm", "added", "file.rs"])?;
+    fs::write(dir.join("added"), "replacement")?;
+    fs::write(dir.join("file.rs"), "initial\n")?;
+    fs::write(dir.join("new"), "new")?;
+    let paths = r.changes(&c)?;
+    assert_eq!(paths.len(), 3);
+    assert!(
+        paths[..2]
+            .iter()
+            .all(|p| p.pending && p.recreated && !p.untracked)
+    );
+    assert!(paths[2].untracked && !paths[2].recreated);
+    let review = r.review_commit(&c, &paths)?;
+    let diff = review.file_diff(&r, &c, "added")?;
+    assert!(diff.contains("-before") && diff.contains("+replacement"));
+    assert!(!review.matches_head());
+    assert!(review.includes("added") && review.includes("new"));
+    assert!(!review.includes("file.rs"));
+    assert!(!review.has_diff("file.rs"));
+    assert!(review.file_diff(&r, &c, "file.rs")?.is_empty());
+    fs::write(dir.join("added"), "later")?;
+    assert!(review.file_diff(&r, &c, "added").is_err());
+    assert!(review.commit(&r, &c, "stale").is_err());
+    assert!(git(&["show", ":added"]).is_err());
+    fs::write(dir.join("added"), "replacement")?;
+    review.commit(&r, &c, "replace")?;
+    assert_eq!(
+        git(&["diff", "--name-status", "HEAD^", "HEAD"])?,
+        "M\tadded\nA\tnew"
+    );
+    assert_eq!(git(&["show", "HEAD:added"])?, "replacement");
+    Ok(())
+}
+
+#[test]
+fn identical_recreation_keeps_staged_deletion_and_head() -> Result<()> {
+    let (_d, r) = fixture()?;
+    let c = r.create("empty review", Codex)?;
+    let dir = r.tree(&c);
+    let git = |args: &[&str]| call(&dir, "git", args);
+    git(&["rm", "file.rs"])?;
+    fs::write(dir.join("file.rs"), "initial\n")?;
+    let staged = git(&["write-tree"])?;
+    let review = r.review_commit(&c, &r.changes(&c)?)?;
+    assert!(review.matches_head());
+    assert!(!review.includes("file.rs"));
+    let err = review.commit(&r, &c, "draft").unwrap_err();
+    assert!(err.to_string().contains("Nothing to commit"));
+    assert_eq!(git(&["write-tree"])?, staged);
+    assert_eq!(r.head(&c)?, c.start);
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn executable_recreation_is_not_an_empty_review() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let (_d, r) = fixture()?;
+    let c = r.create("mode change", Codex)?;
+    let dir = r.tree(&c);
+    call(&dir, "git", &["config", "core.filemode", "true"])?;
+    call(&dir, "git", &["rm", "file.rs"])?;
+    let file = dir.join("file.rs");
+    fs::write(&file, "initial\n")?;
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o755))?;
+    let review = r.review_commit(&c, &r.changes(&c)?)?;
+    assert!(!review.matches_head());
+    assert!(review.includes("file.rs"));
+    review.commit(&r, &c, "mode only")?;
+    assert!(call(&dir, "git", &["ls-tree", "HEAD", "file.rs"])?.starts_with("100755"));
+    Ok(())
+}
+
+#[test]
+fn review_refuses_stale_content_without_disturbing_the_index() -> Result<()> {
+    let (_d, r) = fixture()?;
+    let c = r.create("review", Codex)?;
+    let dir = r.tree(&c);
+    let file = dir.join("file.rs");
+    let new = dir.join("new.txt");
+    let git = |args: &[&str]| call(&dir, "git", args);
+    fs::write(&file, "staged")?;
+    git(&["add", "file.rs"])?;
+    fs::write(&file, "reviewed")?;
+    fs::write(&new, "new")?;
+    let review = r.review_commit(&c, &r.changes(&c)?)?;
+    assert_eq!(git(&["show", ":file.rs"])?, "staged");
+    assert!(review.file_diff(&r, &c, "file.rs")?.contains("+reviewed"));
+    fs::write(&file, "later")?;
+    assert!(review.file_diff(&r, &c, "file.rs").is_err());
+    assert!(review.commit(&r, &c, "wrong").is_err());
+    assert_eq!(git(&["show", ":file.rs"])?, "staged");
+    assert_eq!(fs::read_to_string(&file)?, "later");
+    fs::write(&file, "reviewed")?;
+    fs::write(&new, "subsequent")?;
+    assert!(review.commit(&r, &c, "wrong").is_err());
+    assert!(git(&["show", ":new.txt"]).is_err());
+    fs::write(&new, "new")?;
+    git(&["add", "new.txt"])?;
+    assert!(review.commit(&r, &c, "wrong").is_err());
+    assert_eq!(git(&["show", ":new.txt"])?, "new");
+    assert_eq!(r.head(&c)?, c.start);
+    let refreshed = r.review_commit(&c, &r.changes(&c)?)?;
+    refreshed.commit(&r, &c, "updated")?;
+    assert_eq!(git(&["show", "HEAD:file.rs"])?, "reviewed");
+    assert!(r.status(&c)?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn review_rejects_transient_preview_of_deleted_file() -> Result<()> {
+    let (_d, r) = fixture()?;
+    let c = r.create("deleted", Codex)?;
+    let dir = r.tree(&c);
+    let file = dir.join("file.rs");
+    fs::write(dir.join(".gitignore"), "other")?;
+    fs::remove_file(&file)?;
+    let review = r.review_commit(&c, &r.changes(&c)?)?;
+    assert!(review.file_diff(&r, &c, "file.rs")?.contains("-initial"));
+    fs::write(&file, "Transient")?;
+    assert!(review.file_diff(&r, &c, "file.rs").is_err());
+    fs::remove_file(file)?;
+    assert!(review.file_diff(&r, &c, "file.rs")?.contains("-initial"));
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn review_rejects_type_and_mode_changes() -> Result<()> {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let (_d, r) = fixture()?;
+    let c = r.create("types", Codex)?;
+    let dir = r.tree(&c);
+    call(&dir, "git", &["config", "core.filemode", "true"])?;
+    let path = dir.join("file.rs");
+    fs::write(&path, ".gitignore")?;
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o644))?;
+    let review = r.review_commit(&c, &r.changes(&c)?)?;
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755))?;
+    assert!(review.file_diff(&r, &c, "file.rs").is_err());
+    fs::remove_file(&path)?;
+    symlink(".gitignore", &path)?;
+    assert!(review.file_diff(&r, &c, "file.rs").is_err());
+    let refreshed = r.review_commit(&c, &r.changes(&c)?)?;
+    assert!(
+        refreshed
+            .file_diff(&r, &c, "file.rs")?
+            .contains("+.gitignore")
+    );
+    Ok(())
+}
+
+#[test]
+fn review_respects_index_modes_when_filemode_is_disabled() -> Result<()> {
+    let (_d, r) = fixture()?;
+    let c = r.create("modes", Codex)?;
+    let dir = r.tree(&c);
+    let git = |args: &[&str]| call(&dir, "git", args);
+    git(&["config", "core.filemode", "false"])?;
+    git(&["update-index", "--chmod=+x", "file.rs"])?;
+    git(&["commit", "-m", "executable"])?;
+    fs::write(dir.join("file.rs"), "reviewed")?;
+    fs::write(dir.join(".gitignore"), "other")?;
+    fs::write(dir.join("new file"), "new")?;
+    fs::write(dir.join("staged"), "new")?;
+    git(&["add", "--chmod=+x", "staged"])?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        for (file, mode) in [
+            ("file.rs", 0o644),
+            (".gitignore", 0o755),
+            ("new file", 0o755),
+        ] {
+            fs::set_permissions(dir.join(file), fs::Permissions::from_mode(mode))?;
+        }
+    }
+    let review = r.review_commit(&c, &r.changes(&c)?)?;
+    assert!(review.file_diff(&r, &c, "file.rs")?.contains("+reviewed"));
+    assert!(review.file_diff(&r, &c, ".gitignore")?.contains("+other"));
+    assert!(review.file_diff(&r, &c, "staged")?.contains("+new"));
+    fs::write(dir.join("file.rs"), "later")?;
+    assert!(review.commit(&r, &c, "stale").is_err());
+    assert!(git(&["ls-files", "-s", "file.rs"])?.starts_with("100755 "));
+    fs::write(dir.join("file.rs"), "reviewed")?;
+    review.commit(&r, &c, "content")?;
+    for (file, mode) in [
+        ("file.rs", "100755"),
+        (".gitignore", "100644"),
+        ("new file", "100644"),
+        ("staged", "100755"),
+    ] {
+        assert!(git(&["ls-tree", "HEAD", "--", file])?.starts_with(mode));
+    }
+    assert!(r.status(&c)?.is_empty());
+    Ok(())
+}
+
+#[test]
 fn isolated_roots_and_restart() -> Result<()> {
     let (d, r) = fixture()?;
     let mut a = r.create("first", Codex)?;
@@ -336,7 +640,7 @@ mod cli {
         for (version, answer, state) in [
             ("opencode v2.6.6", "[]", Account::Configured),
             ("opencode v2.6.6", r#"[{"id":"local"}]"#, Account::Connected),
-            ("2.6.6", "not JSON", Account::SignIn),
+            ("2.6.6", "not JSON", Account::Unverified),
             ("1.19.6", "[]", Account::Legacy),
         ] {
             stub(
@@ -592,21 +896,26 @@ case "$6" in
     */issues/1/comments) grep -q '"body":"posted"' && echo '{}';;
     */issues/1/labels) grep -q '"labels":\["bug"\]' && echo '[]';;
     */issues) grep -q '"title":"a"' && echo '{"html_url":"created"}';;
+    */pulls/2) echo '{"head":{"sha":"abcdef"},"base":{"ref":"main"},"state":"open"}';;
     */pulls/2/merge) test "$5" = PUT; grep -q '"sha":"abcdef"' && echo '{"merged":true}';;
     *) exit 5;;
 esac
 "##,
         )?;
         assert_eq!(github::inbox(&r)?[0].number, 1);
-        assert!(github::detail(&r, 1, false)?.text.contains("test123"));
+        let detail = github::detail(&r, 1, false)?;
+        assert!(detail.text.contains("test123"));
+        assert_eq!(&detail.text[detail.headings[0].clone()], "#1  Issue\n");
+        assert!(detail.text[detail.headings[2].clone()].contains("@tester"));
         assert_eq!(
             github::submit(&r, Action::Issue("a".into(), "b".into()))?,
             "created"
         );
         github::submit(&r, Action::Comment(1, "posted".into()))?;
         github::submit(&r, Action::Label(1, "bug".into()))?;
-        github::submit(&r, Action::Merge(2, "abcdef".into()))?;
-        assert!(github::submit(&r, Action::Merge(2, "stale".into())).is_err());
+        assert!(github::submit(&r, Action::Merge(2, "abcdef".into(), "other".into())).is_err());
+        github::submit(&r, Action::Merge(2, "abcdef".into(), "main".into()))?;
+        assert!(github::submit(&r, Action::Merge(2, "stale".into(), "main".into())).is_err());
         Ok(())
     }
     #[test]
@@ -697,13 +1006,21 @@ esac"#,
             )
         };
         rejected(serde_json::json!([wrong]))?;
-        assert!(github::open_pr(&repo, &mut c, "retry".into(), String::new()).is_err());
-        assert_eq!(repo.chats()?[0].pr, None);
-        rejected(serde_json::json!([wrong, existing]))?;
-        assert_eq!(
-            github::open_pr(&repo, &mut c, "retry".into(), String::new())?,
-            17
+        repo.save_pr_draft(&c, "retry", "edited")?;
+        let failure = github::open_pr(&repo, &mut c, "retry".into(), String::new()).unwrap_err();
+        assert!(
+            failure
+                .to_string()
+                .starts_with(&format!("Pushed {}.", c.branch()))
         );
+        assert_eq!(repo.chats()?[0].pr, None);
+        let repo = Repo::open(&repo.root, &d.path().join("data"))?;
+        let mut c = repo.chats()?.remove(0);
+        let (title, body) = repo.pr_draft(&c)?.unwrap();
+        assert_eq!((&*title, &*body), ("retry", "edited"));
+        rejected(serde_json::json!([wrong, existing]))?;
+        assert_eq!(github::open_pr(&repo, &mut c, title, body)?, 17);
+        assert!(!repo.data.join(format!("{}.pr.json", c.id)).exists());
         assert_eq!(repo.chats()?[0].pr, Some(17));
         let mut foreign = response;
         foreign["head"]["repo"]["full_name"] = "fork/project".into();
@@ -830,6 +1147,10 @@ fn signed_out_json_is_not_a_connection() -> Result<()> {
     fs::write(&exe, "#!/bin/sh\necho '{\"loggedIn\":false}'\n")?;
     fs::set_permissions(&exe, fs::Permissions::from_mode(0o700))?;
     crate::process::TEST_BIN.with(|p| *p.borrow_mut() = Some(d.path().to_owned()));
+    assert_eq!(harness::check(Some(Claude)), harness::Account::SignIn);
+    fs::write(&exe, "#!/bin/sh\necho 'temporary failure' >&2\nexit 2\n")?;
+    assert_eq!(harness::check(Some(Claude)), harness::Account::Failed);
+    fs::write(&exe, "#!/bin/sh\necho 'Not authenticated' >&2\nexit 1\n")?;
     assert_eq!(harness::check(Some(Claude)), harness::Account::SignIn);
     Ok(())
 }
@@ -1147,6 +1468,7 @@ fn opencode_native_failures_stop_and_context_integrity() -> Result<()> {
     assert_eq!(turn("again", &Stop::default())?, first);
     let trail = observed.unwrap();
     use harness::activity::Step;
+    assert_eq!(trail.usage.breakdown(), "485 input   ·   19 output");
     assert_eq!(trail.tools, 2);
     assert_eq!(
         trail.entries().iter().map(|e| e.step).collect::<Vec<_>>(),

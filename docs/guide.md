@@ -28,6 +28,8 @@ Open Zee or click the project name in the sidebar to change projects.
 | **Open folder** | Open an empty folder, an existing project or a Git repository root. |
 | **Clone GitHub** | Enter `owner/repo`, a GitHub HTTPS URL or an SSH URL. Choose the parent folder. Zee opens the repository when the background clone finishes. |
 
+Git projects open directly in Chat. Zee keeps the five most recent project paths locally. Click the project name to reopen one.
+
 A plain folder opens in **Code**. Use **+ File** and **+ Folder** to start editing. Zee offers to initialize Git locally when you start a chat or review changes. Review the first commit carefully. Cancel and adjust `.gitignore` if needed. Zee excludes some common credential and build paths, but a filename cannot identify every secret. If you already have staged files in a repository with no commits, finish the first commit yourself and reopen it.
 
 Cloning and chat worktrees require [Git](https://git-scm.com/downloads). A clone needs a new destination. Use **Cancel clone** to stop a transfer. For private repositories, configure Git credentials or run [gh auth setup-git](https://cli.github.com/manual/gh_auth_setup-git) after signing in. SSH needs a trusted host key and a working SSH agent. Keep tokens out of repository URLs.
@@ -44,7 +46,7 @@ zee --clone owner/repo /path/to/projects
 
 ## Connect an agent
 
-Choose **Sign in with Google** for Antigravity. For an installed agent, select **Check** on the welcome screen or in **Settings**. Choose **Connect** if you need to sign in, then **Check** again. **Install** opens the setup page. If your desktop cannot find a CLI, launch Zee from a terminal where the command works.
+Choose **Sign in with Google** for Antigravity. For an installed agent, choose it in New chat, then **Check sign-in**, or use **Check** in **Settings**. A check never changes your agent. A failed check can be retried without sending. If you edit a message while Send checks the account, review and send it again. Choose **Connect** if you need to sign in, then **Check** again. **Install** opens the setup page. If your desktop cannot find a CLI, launch Zee from a terminal where the command works.
 
 | Agent or service | Command | Manual sign-in |
 | --- | --- | --- |
@@ -58,7 +60,7 @@ Use current CLI versions with JSON streaming support. Your provider controls cre
 
 ### Sign in with Google
 
-Select **Sign in with Google** beside Antigravity. On the first connection, Zee asks before downloading Google’s official runtime. It verifies the [pinned SHA-256 checksum](../src/harness/google.rs), then requests Google’s browser sign-in over the Agent Client Protocol. Complete the browser flow and return to Zee. **Cancel** stops the attempt. Zee checks the account before selecting Antigravity.
+Select **Sign in with Google** beside Antigravity. On the first connection, Zee asks before downloading Google’s official runtime. It verifies the [pinned SHA-256 checksum](../src/harness/google.rs), then requests Google’s browser sign-in over the Agent Client Protocol. Complete the browser flow and return to Zee. **Cancel** stops the attempt. After sign-in, select Antigravity to use it.
 
 You do not need to install a CLI or enter a Google password in Zee. Google’s executable runs locally and manages its own credentials. Zee stores the runtime under its data directory. The download needs `curl` and, on Linux and macOS, `tar`. If you already have a signed-in `agy`, use **Check** to reuse it.
 
@@ -74,9 +76,9 @@ Sign-in, status, logs and turns use that same profile. Zee leaves your original 
 
 ## Switch agents
 
-Choose a different agent below the draft. Switching in Chat is local: review what will be shared, then confirm or cancel. Nothing is sent until you send a message. Zee checks an unverified account on send and keeps the draft if setup is needed.
+Open the agent menu below the draft and search by name, connection state or remembered model. Switching in Chat is local: review what will be shared, then confirm or cancel. Nothing is sent until you send a message. Zee checks an unverified account on send and keeps the draft if setup is needed.
 
-Use **Model** above the agent buttons or **Choose model** in Commands. Type to filter, then press Enter. Each agent remembers its own choice across chats. Choose the provider default, a recent ID or a custom ID (`provider/model` for OpenCode).
+Use **Model** beside the agent menu or **Choose model** in Commands. Type to filter, then press Enter. Each agent remembers its own choice across chats. Choose the provider default, a recent ID or a custom ID (`provider/model` for OpenCode).
 
 Zee checks local files only when you open the picker. Suggestions come from the active Codex profile’s visible cached models, Claude settings and aliases, or OpenCode user and project `opencode.json` files. Local lists may be stale and don’t confirm account access. If a list is missing or unreadable, or for Antigravity, use the default or enter an ID supported by your CLI.
 
@@ -91,13 +93,17 @@ The new agent works in the same checkout. A fresh handoff includes the original 
 
 ### Follow a turn
 
-The badge beside the agent name in each reply shows the current action, elapsed time and tool count. Click it to see up to seven recent phases. Repeated actions are grouped. Type the next draft while the agent works or press **Stop** to cancel. Check **Changes** after stopping because the agent may already have edited files.
+**Thinking** appears beside the agent only when it reports a reasoning phase. While the agent works, the same control shows its current action and elapsed time. Click it to see up to seven recent phases. Repeated actions are grouped. Zee shows action categories, not private reasoning, command lines or tool output. A tool call records an attempt, not a successful result. Expand or collapse the activity with **Enter** when the transcript is focused. Your choice stays in place when the reply finishes.
 
-The reply header shows reported context tokens / window size, output tokens and rate or quota signals. Codex uses the last model call, not cumulative billing totals; its rate percentages are used, not remaining. Claude context counts the most recent assistant input including cached tokens, while output comes from the turn result. Other agents may omit these fields. **Unknown** means Zee received no usable measurement, not zero or unlimited. Usage is a snapshot for that turn, not a live account balance.
+Scroll up to pause following a stream. **Jump to latest** or **End** resumes following. **Stop** cancels the running reply, not the next draft. Check **Changes** after stopping: the agent may already have edited files. **Retry…** asks before repeating an interrupted request with current settings and never overwrites a different draft.
 
-**At reply** marks historical context and output measurements saved with a reply. They survive reopening a chat and restarting Zee. Earlier chats without saved measurements still open normally. Account limits and activity are not restored, and measurements are not included in handoff prompts.
+While a reply runs, you can draft for another agent and choose a recent or custom model. Access stays locked. Nothing queues automatically: press **Send** and review the handoff before sharing the draft.
 
-**Thinking** appears when an agent reports a reasoning phase. **Waiting for model** covers quiet periods. Tool calls describe attempts. Verify their results before merging. Each turn keeps its own activity while it remains in the open transcript. The activity trail stays out of prompts and logs.
+### Read usage
+
+Click the numbers below an answer (or press **U** with the transcript focused for the latest measurement) to see the reported context window, token counts and selected model when available. Context is occupancy, not the cost of the turn. Codex reports the last model call, not cumulative billing totals. Claude context includes cached input from the most recent assistant call; input and output counts come from the turn result. Missing measurements are omitted, not zero. Saved measurements survive restart and stay out of handoff prompts.
+
+The bottom bar follows the **draft agent**. Select its limits to see reported account windows and reset times. Percentages mean **used**, not remaining. This is a session snapshot, not a live balance. **Limits unavailable** means no usable account signal. Account limits and activity are not restored.
 
 ![Expanded activity for a scripted Codex reply](activity.png)
 
@@ -208,6 +214,8 @@ Use Command in place of Ctrl on macOS.
 | `Ctrl+1` through `Ctrl+4` | Chat, Code, Changes or GitHub |
 | `Ctrl+,` | Toggle Settings |
 | `Ctrl+N` | New chat |
+| `Ctrl+Shift+A` | Choose the draft agent |
+| `Ctrl+.` | Stop the current reply |
 | `Ctrl+Enter` | Send |
 | `Ctrl+F` / `Ctrl+S` | Find in file / save |
 
@@ -220,6 +228,8 @@ Zee has no built-in telemetry. The selected agent can read files, run commands a
 Review [agent access](#agent-access) before sending a request. Zee filters common provider and GitHub credential variables from unrelated children. Shell profiles, credentials on disk and provider tools remain accessible according to OS permissions.
 
 Plain-text messages, metadata and linked checkouts live under `zee-native` in your local data directory. Protect this directory and its backups.
+
+Reopening a project returns to its last active chat. PR titles and descriptions are saved locally in plain text per chat when you leave each field, even on Cancel. Cancel does not publish. Resume the draft in Changes; Zee removes it after saving the PR link.
 
 | Platform | Default location |
 | --- | --- |

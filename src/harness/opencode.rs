@@ -293,12 +293,13 @@ impl Session {
         activity: &Activity,
         emit: &mut impl FnMut(&str) -> Result<()>,
     ) -> Result<()> {
-        // Subscribe only to phase changes and visible text. Never request
-        // reasoning content, tool arguments, results, or snapshots.
+        // Only consume phase labels, step counts and visible text. Never
+        // subscribe to reasoning content, tool arguments or tool results.
         const EVENTS: &str = concat!(
             "event?types=session.execution.started&types=session.execution.succeeded",
             "&types=session.execution.failed&types=session.execution.interrupted",
-            "&types=session.step.started&types=session.reasoning.started&types=session.tool.input.started",
+            "&types=session.step.started&types=session.step.ended",
+            "&types=session.reasoning.started&types=session.tool.input.started",
             "&types=session.retry.scheduled&types=session.compaction.started",
             "&types=session.text.delta&types=session.text.ended&types=permission.asked&types=form.created"
         );
@@ -360,6 +361,7 @@ impl Session {
                     activity.mark(Step::Waiting);
                 }
                 "session.step.started" if started => activity.mark(Step::Waiting),
+                "session.step.ended" if started => activity.usage(Provider::OpenCode, kind, data),
                 "session.reasoning.started" if started => activity.mark(Step::Thinking),
                 "session.retry.scheduled" if started => activity.mark(Step::Retrying),
                 "session.compaction.started" if started => activity.mark(Step::Compacting),

@@ -13,7 +13,17 @@ with (root/"homes").open("a") as f:
 if home!=root/"original":
     assert str(home)==os.environ["CODEX_SQLITE_HOME"]==os.environ["CODEX_LOG_DIR"]
 if sys.argv[1:]==['login','status']:
-    sys.exit(0 if (home/'fixture-login').exists() else 1)
+    if (root/'fail-check').exists():
+        (root/'fail-check').unlink()
+        time.sleep(1)
+        sys.exit(2)
+    if (root/'slow-check').exists():
+        (root/'slow-check').unlink()
+        time.sleep(1)
+    if not (home/'fixture-login').exists():
+        print("Not logged in", file=sys.stderr)
+        sys.exit(1)
+    sys.exit(0)
 if sys.argv[1:]==['login']:
     (home/'fixture-login').touch()
     sys.exit(0)

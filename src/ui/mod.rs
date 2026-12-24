@@ -1,10 +1,12 @@
 mod activity;
+mod changes;
 use harness::activity::Step;
 mod design;
 mod editor;
 mod sheet;
 use editor::{Editor, read_range, readonly};
 mod icons;
+mod inbox;
 mod lifetime;
 mod picker;
 mod preferences;
@@ -52,6 +54,8 @@ enum Page {
 struct Ui {
     win: Window,
     home: PathBuf,
+    recent: Vec<PathBuf>,
+    draft_view: Option<(i32, i32)>,
     repo: Option<Repo>,
     chats: Vec<Chat>,
     selected: Option<usize>,
@@ -63,6 +67,12 @@ struct Ui {
     page: Page,
     panels: Vec<(Page, fltk::group::Group)>,
     composer: Option<TextEditor>,
+    composer_drawn: std::rc::Rc<std::cell::Cell<bool>>,
+    send_button: Option<fltk::button::Button>,
+    draft_valid: std::rc::Rc<std::cell::Cell<bool>>,
+    limits_popup: sheet::LimitsPopup,
+    limit_button: Option<fltk::button::Button>,
+    limits: [Option<(harness::usage::Limits, Instant)>; ALL.len()],
     redraw: bool,
     notice: String,
     draft: TextBuffer,
@@ -70,13 +80,13 @@ struct Ui {
     stream: Arc<(Mutex<String>, Condvar)>,
     last_frame: Option<Instant>,
     editor: Editor,
-    editor_cursor: i32,
-    diff: String,
+    diff: changes::Review,
     preview: TextBuffer,
     preview_style: TextBuffer,
     stop: Option<Stop>,
     opening: Option<Stop>,
     busy: bool,
+    inbox: inbox::State,
     items: Vec<Item>,
     detail: Option<Detail>,
     request: Option<(u64, bool)>,
@@ -84,8 +94,9 @@ struct Ui {
     refresh_pending: bool,
     settings: Settings,
     preferences: bool,
+    settings_window: Option<preferences::SettingsWindow>,
     section: preferences::Section,
-    profile: usize,
+    profile: Option<usize>,
     managed: Vec<Chat>,
     tree_page: usize,
     system_dark: bool,
@@ -97,6 +108,9 @@ struct Ui {
     failures: u32,
     rotation: usize,
     archive: bool,
+    sidebar_width: i32,
+    sidebar_hidden: bool,
+    focus_sidebar: bool,
 }
 // Worker threads must never show native dialogs. Only grant the exact
 // current request once, and fail closed if its context cannot be displayed.
@@ -130,10 +144,8 @@ pub(crate) fn approve_once(provider: Provider, details: String, stop: &Stop) -> 
             .is_some_and(|s| std::sync::Arc::ptr_eq(s, &cancelled));
         let allow = current
             && !cancelled.load(Ordering::Acquire)
-            && confirm(
-                &format!("{} requests permission\n\n{details}", provider.name()),
-                "Allow once",
-            );
+            && sheet::permission(provider, &details)
+            && !cancelled.load(Ordering::Acquire);
         let _ = tx.send(allow);
         Ok(())
     });
@@ -175,13 +187,13 @@ pub fn run() -> Result<()> {
     let (sw, sh) = app::screen_size();
     let mut win = Window::default()
         .with_size(
-            (sw as i32 - 60).clamp(960, 1240),
+            (sw as i32 - 60).clamp(888, 1240),
             (sh as i32 - 80).clamp(620, 800),
         )
         .with_label("Zee")
         .center_screen();
     win.set_color(BG);
-    win.size_range(960, 620, 0, 0);
+    win.size_range(888, 620, 0, 0);
     win.make_resizable(true);
     if let Ok(icon) = fltk::image::PngImage::from_data(include_bytes!("../../assets/128x128.png")) {
         win.set_icon(Some(icon));
@@ -204,25 +216,24 @@ pub fn run() -> Result<()> {
     let mut prev = (win.w(), win.h());
     win.resize_callback(move |_, _, _, w, h| {
         if prev != (w, h) {
+            let narrow = prev.0 >= 900 && w < 900;
             prev = (w, h);
-            post(|u| {
+            post(move |u| {
+                u.sidebar_hidden |= narrow;
                 u.redraw = true;
                 Ok(())
             })
         }
     });
-    win.handle(|_, ev| {
+    let limits_popup = sheet::LimitsPopup::default();
+    let popup = limits_popup.clone();
+    win.handle(move |_, ev| {
+        if popup.dismiss(ev) {
+            return true;
+        }
+
         if matches!(ev, Event::Focus | Event::Show) {
-            post(|u| {
-                u.detect_theme(false);
-                if !u.busy
-                    && (u.preferences || u.page == Page::Setup)
-                    && let Some(i) = u.recheck.take()
-                {
-                    u.check_account(i);
-                }
-                Ok(())
-            });
+            post(Ui::account_focus);
         }
         if ev == Event::Shortcut && app::event_key() == Key::Escape {
             post(|u| {
@@ -235,6 +246,14 @@ pub fn run() -> Result<()> {
         }
         if matches!(ev, Event::Shortcut | Event::KeyDown) && app::is_event_command() {
             let k = app::event_key();
+            if k == Key::from_char('.') {
+                post(Ui::stop_reply);
+                return true;
+            }
+            if k == Key::from_char('a') && app::event_state().contains(Shortcut::Shift) {
+                post(picker::agents);
+                return true;
+            }
             if k == Key::from_char('j') {
                 post(picker::chats);
                 return true;
@@ -284,6 +303,11 @@ pub fn run() -> Result<()> {
     win.end();
     let mut u = Ui {
         win,
+        recent: fs::read(home.join("recent.json"))
+            .ok()
+            .and_then(|data| serde_json::from_slice(&data).ok())
+            .unwrap_or_default(),
+        draft_view: None,
         home,
         repo: None,
         chats: vec![],
@@ -296,6 +320,12 @@ pub fn run() -> Result<()> {
         page: Page::Setup,
         panels: vec![],
         composer: None,
+        composer_drawn: Default::default(),
+        send_button: None,
+        draft_valid: Default::default(),
+        limits_popup,
+        limit_button: None,
+        limits: [None; ALL.len()],
         redraw: true,
         notice: String::new(),
         draft: TextBuffer::default(),
@@ -303,13 +333,13 @@ pub fn run() -> Result<()> {
         stream: Default::default(),
         last_frame: None,
         editor: Editor::new(),
-        editor_cursor: 0,
-        diff: String::new(),
+        diff: changes::Review::default(),
         preview: readonly(),
         preview_style: readonly(),
         stop: None,
         opening: None,
         busy: false,
+        inbox: Default::default(),
         items: vec![],
         detail: None,
         request: None,
@@ -317,8 +347,9 @@ pub fn run() -> Result<()> {
         refresh_pending: false,
         settings,
         preferences: false,
+        settings_window: None,
         section: Default::default(),
-        profile: 0,
+        profile: None,
         managed: vec![],
         tree_page: 0,
         system_dark: false,
@@ -330,7 +361,27 @@ pub fn run() -> Result<()> {
         failures: 0,
         rotation: 0,
         archive: false,
+        sidebar_width: 248,
+        sidebar_hidden: sw as i32 - 60 < 900,
+        focus_sidebar: false,
     };
+    let valid = u.draft_valid.clone();
+    u.draft
+        .add_modify_callback2(move |draft, _, added, deleted, _, _| {
+            if added != 0 || deleted != 0 {
+                let length = draft.length();
+                let mut start = 0;
+                if length <= 32768 {
+                    while start < length
+                        && let Some(c) = draft.char_at(start)
+                        && c.is_whitespace()
+                    {
+                        start += c.len_utf8() as i32;
+                    }
+                }
+                valid.set(length <= 32768 && start < length);
+            }
+        });
     let mut args = std::env::args_os().skip(1);
     let arg = args.next();
     if matches!(
@@ -347,14 +398,14 @@ pub fn run() -> Result<()> {
         } else {
             projects::Source::New(parent, value)
         };
-        u.open_project(src, true);
+        u.open_project(src);
     } else if let Some(path) = arg {
-        u.open_project(projects::Source::Folder(path.into()), false);
+        u.open_project(projects::Source::Folder(path.into()));
     } else if u.settings.restore
         && let Ok(bytes) = fs::read(u.home.join("last.json"))
         && let Ok(path) = serde_json::from_slice::<PathBuf>(&bytes)
     {
-        u.open_project(projects::Source::Folder(path), true);
+        u.open_project(projects::Source::Folder(path));
     }
     u.detect_theme(true);
     paint(&mut u);
@@ -370,13 +421,14 @@ pub fn run() -> Result<()> {
         if u.stop.is_some() && u.win.shown() {
             // Keep input dispatch independent of token rate. Wake immediately
             // for the first delta and only schedule another frame if needed.
-            let timeout = u.flush_stream(false).unwrap_or(Duration::from_millis(220));
+            let timeout = u.flush_stream(false).unwrap_or(Duration::from_millis(200));
             let _ = app::wait_for(timeout.as_secs_f64());
             if !u.win.shown() {
                 break;
             }
             if u.page == Page::Chat && !u.preferences {
                 u.activity.tick();
+                u.update_limits();
             }
         } else if !app.wait() {
             break;
@@ -390,12 +442,58 @@ pub fn run() -> Result<()> {
         if u.redraw && u.win.shown() {
             paint(&mut u)
         }
+        u.editor.update_marker();
+        if let Some(b) = &mut u.send_button {
+            let disabled = !u.draft_valid.get();
+            if b.active() == disabled {
+                if disabled {
+                    b.deactivate();
+                } else {
+                    b.activate();
+                }
+            }
+        }
     }
     harness::opencode::release();
     Ok(())
 }
 
 impl Ui {
+    fn rail(&self) -> i32 {
+        if self.sidebar_hidden {
+            0
+        } else {
+            self.sidebar_width.min((self.win.w() - 700).max(200))
+        }
+    }
+
+    fn sidebar_bounds(&self) -> Option<(i32, i32, i32, i32)> {
+        let rail = self.rail();
+        (rail > 0).then(|| (12, 80, rail - 24, self.win.h() - 148))
+    }
+
+    fn update_limits(&mut self) {
+        let Some(chat) = self.selected.and_then(|i| self.chats.get(i)) else {
+            return;
+        };
+        let Some(limits) = self
+            .activity
+            .current()
+            .and_then(|a| a.snapshot().usage.limits())
+        else {
+            return;
+        };
+        let slot = &mut self.limits[chat.provider as usize];
+        if slot.is_some_and(|(old, _)| old == limits) {
+            return;
+        }
+        *slot = Some((limits, Instant::now()));
+        if chat.provider == self.provider
+            && let Some(b) = &mut self.limit_button
+        {
+            b.set_label(&format!("{} · {}", chat.provider.name(), limits.brief()));
+        }
+    }
     fn repo(&self) -> Result<Repo> {
         self.repo.clone().context("Choose a repository first")
     }
@@ -427,6 +525,15 @@ impl Ui {
     }
     fn ready_to_leave(&self) -> Result<bool> {
         self.idle()?;
+        if self
+            .chat()
+            .is_ok_and(|c| self.diff.edited_message(&c.title))
+        {
+            return Ok(confirm(
+                "Discard the edited commit message?\n\nAny unsaved editor changes and unsent prompt will also be discarded.",
+                "Discard",
+            ));
+        }
         Ok((!self.editor.dirty() && self.draft.length() == 0)
             || confirm("Discard unsaved changes and the unsent prompt?", "Discard"))
     }
@@ -457,15 +564,25 @@ impl Ui {
             });
         });
     }
+    fn account_focus(&mut self) -> Result<()> {
+        self.detect_theme(false);
+        if !self.busy
+            && (self.preferences || self.page == Page::Setup)
+            && let Some(i) = self.recheck.take()
+        {
+            self.check_account(i);
+        }
+        Ok(())
+    }
     fn toggle_settings(&mut self) -> Result<()> {
         self.idle()?;
         self.preferences = !self.preferences;
-        self.profile = self.provider as usize;
-        self.section = Default::default();
+        self.profile = None;
         self.managed = Vec::new();
         self.redraw = true;
         if self.preferences {
             self.detect_theme(true);
+            self.section(self.section)?;
         }
         Ok(())
     }
@@ -507,6 +624,7 @@ impl Ui {
             return Ok(());
         }
         let index = Provider::Antigravity as usize + 1;
+        self.limits[Provider::Antigravity as usize] = None;
         self.accounts[index] = Account::Checking;
         let stop = Stop::default();
         self.signing_in = Some(stop.clone());
@@ -535,12 +653,6 @@ impl Ui {
                 result?;
                 u.accounts[index] = Account::Connected;
                 u.notice = "Google account connected".into();
-                if !u.busy
-                    && (u.preferences || u.page == Page::Setup)
-                    && !u.chat().is_ok_and(|c| c.done)
-                {
-                    u.switch(Provider::Antigravity)?;
-                }
                 Ok(())
             });
         });
@@ -582,7 +694,15 @@ impl Ui {
         if self.accounts[index] == Account::Checking {
             return;
         }
+        if index > 0 && self.accounts[1..].contains(&Account::Checking) {
+            self.notice = "Please finish the current account check first".into();
+            self.redraw = true;
+            return;
+        }
         let provider = index.checked_sub(1).map(|k| ALL[k]);
+        if let Some(p) = provider {
+            self.limits[p as usize] = None;
+        }
         self.accounts[index] = Account::Checking;
         self.redraw = true;
         thread::spawn(move || {
@@ -598,17 +718,6 @@ impl Ui {
                         u.items.clear();
                         u.detail = None;
                     }
-                } else if state == Account::Configured {
-                    u.notice =
-                        "No saved OpenCode login. Choose Connect or use a configured model.".into();
-                } else if let Some(p) = provider
-                    && state == Account::Connected
-                    && !u.busy
-                    && (u.preferences || u.page == Page::Setup)
-                    && !u.chat().is_ok_and(|c| c.done)
-                {
-                    u.switch(p)?;
-                    u.notice = format!("{} connected", p.name());
                 }
                 Ok(())
             })
@@ -625,9 +734,10 @@ impl Ui {
             return;
         }
         self.busy = true;
-        self.notice = format!("Checking {}", p.name());
+        self.notice.clear();
         self.redraw = true;
         let slot = p as usize + 1;
+        self.limits[p as usize] = None;
         self.accounts[slot] = Account::Checking;
         thread::spawn(move || {
             let state = harness::check(Some(p));
@@ -636,13 +746,10 @@ impl Ui {
                 u.accounts[slot] = state;
                 u.notice.clear();
                 u.redraw = true;
-                if !matches!(state, Account::Connected | Account::Configured) {
-                    u.preferences = true;
-                    u.section = Default::default();
-                    u.notice = format!(
-                        "{} needs setup. Your draft is saved in this window.",
-                        p.name()
-                    );
+                if !state.can_send() {
+                    if u.preferences || u.page != Page::Chat {
+                        u.notice = format!("Check {} in Settings.", p.name());
+                    }
                     return Ok(());
                 }
                 resume(u)
@@ -653,6 +760,7 @@ impl Ui {
         self.epoch += 1;
         self.sync = false;
         self.refresh_pending = false;
+        self.inbox = Default::default();
         self.items.clear();
         self.request = None;
         self.detail = None;
@@ -660,10 +768,11 @@ impl Ui {
         self.last = None;
         self.sync_error.clear();
         self.archive = false;
+        let selected = repo.initial_chat(&chats);
         self.chats = chats;
         self.repo = Some(repo);
         self.notice.clear();
-        self.select(self.chats.iter().position(|c| !c.done))?;
+        self.select(selected)?;
         self.page = Page::Setup;
         self.redraw = true;
         Ok(())
@@ -671,6 +780,10 @@ impl Ui {
     fn start(&mut self) -> Result<()> {
         let r = self.repo()?;
         workspace::save(&self.home.join("last.json"), &r.root)?;
+        self.recent.retain(|path| path != &r.root);
+        self.recent.insert(0, r.root.clone());
+        self.recent.truncate(5);
+        let _ = workspace::save(&self.home.join("recent.json"), &self.recent);
         self.page = if r.local { Page::Code } else { Page::Chat };
         self.redraw = true;
         self.start_github();
@@ -688,15 +801,20 @@ impl Ui {
     }
     fn select(&mut self, i: Option<usize>) -> Result<()> {
         self.draft.set_text("");
+        self.draft_view = None;
         self.select_preserving_draft(i)
     }
     fn select_preserving_draft(&mut self, i: Option<usize>) -> Result<()> {
         harness::opencode::release_async();
-        self.selected = i;
+        select_chat(&mut self.selected, i, &mut self.notice);
         self.editor.reset();
-        self.editor_cursor = 0;
         self.diff.clear();
         self.reload_transcript()?;
+        if self.page != Page::Setup
+            && let Some(index) = i
+        {
+            self.repo()?.remember_chat(&self.chats[index])?;
+        }
         self.page = Page::Chat;
         self.redraw = true;
         Ok(())
@@ -794,7 +912,8 @@ impl Ui {
     }
     fn require_account(&self, p: Provider) -> Result<()> {
         match self.accounts[p as usize + 1] {
-            Account::Connected | Account::Configured => Ok(()),
+            Account::Connected | Account::Configured | Account::Unverified => Ok(()),
+            Account::Failed => anyhow::bail!("Could not check {}. Retry in Settings.", p.name()),
             Account::Legacy => {
                 anyhow::bail!("OpenCode 1 detected. Upgrade to OpenCode 2 for native chat.")
             }
@@ -818,7 +937,11 @@ impl Ui {
         if self.preferences || self.page == Page::Setup {
             if matches!(
                 self.accounts[p as usize + 1],
-                Account::Unchecked | Account::SignIn | Account::Missing | Account::Legacy
+                Account::Unchecked
+                    | Account::Failed
+                    | Account::SignIn
+                    | Account::Missing
+                    | Account::Legacy
             ) {
                 self.check_on_demand(p, move |u| u.switch(p));
                 return Ok(());
@@ -828,11 +951,24 @@ impl Ui {
         if p == self.provider {
             return Ok(());
         }
-        if let Some(i) = self.selected {
+        self.handoff(p)?;
+        Ok(())
+    }
+    fn handoff(&mut self, p: Provider) -> Result<bool> {
+        if let Some(i) = self.selected
+            && self.chats[i].provider != p
+        {
             let model = &self.settings.agents[p as usize].model;
+            let sending = self.provider == p;
+            let action = if sending { "Switch and send" } else { "Switch" };
+            let note = if sending {
+                "Cancel to keep editing your draft."
+            } else {
+                "Your draft stays here until you send it."
+            };
             if !confirm(
                 &format!(
-                    "Switch to {} · {}?\n\nNext send shares chat history, {}branch, commits and Git status. Older messages may be referenced by local path. The agent uses the same worktree.\n\nYour draft stays here until you send it.",
+                    "Switch to {} · {}?\n\nNext send shares chat history, {}branch, commits and Git status. Older messages may be referenced by local path. The agent uses the same worktree.\n\n{note}",
                     p.name(),
                     if model.is_empty() {
                         "default model"
@@ -845,9 +981,9 @@ impl Ui {
                         "pinned notes, "
                     }
                 ),
-                "Switch",
+                action,
             ) {
-                return Ok(());
+                return Ok(false);
             }
             let mut c = self.active()?;
             c.provider = p;
@@ -858,6 +994,45 @@ impl Ui {
         self.provider = p;
         self.notice.clear();
         self.redraw = true;
+        Ok(true)
+    }
+    fn stop_reply(&mut self) -> Result<()> {
+        if let Some(stop) = &self.stop {
+            self.activity.mark(Step::Stopping);
+            stop.store(true, Ordering::Release);
+            self.activity.tick();
+        }
+        Ok(())
+    }
+    fn retry(&mut self, index: usize) -> Result<()> {
+        self.idle()?;
+        let (provider, input) = self
+            .activity
+            .request(index)
+            .context("Original request unavailable")?;
+        ensure!(
+            self.active()?.provider == provider && self.provider == provider,
+            "Choose {} before retrying this request.",
+            provider.name()
+        );
+        ensure!(
+            self.draft.length() == 0
+                || (self.draft.length() == input.len() as i32
+                    && read_range(&self.draft, 0, self.draft.length()) == input),
+            "Save or clear your newer draft before retrying."
+        );
+        if confirm(
+            &format!(
+                "Retry with {} and the current model and access? Check changes first. The agent may have edited files.\n\n{}",
+                provider.name(),
+                input
+            ),
+            "Retry request",
+        ) {
+            self.draft.set_text(&input);
+            self.redraw = true;
+            self.send()?;
+        }
         Ok(())
     }
     fn send(&mut self) -> Result<()> {
@@ -868,17 +1043,41 @@ impl Ui {
         if self.preferences || self.page != Page::Chat {
             return Ok(());
         }
+        match self.accounts[self.provider as usize + 1] {
+            Account::Checking => return Ok(()),
+            Account::Failed | Account::Missing | Account::Legacy | Account::SignIn => {
+                if self.activity.len() > 0 {
+                    self.check_on_demand(self.provider, |_| Ok(()));
+                }
+                return Ok(());
+            }
+            _ => {}
+        }
         let input = read_range(&self.draft, 0, self.draft.length().min(32769));
+        ensure!(input.len() <= 32768, "Enter a message up to 32 KiB");
+        if input.trim().is_empty() {
+            return Ok(());
+        }
         self.settings.access.check(self.provider)?;
-        ensure!(
-            !input.trim().is_empty() && input.len() <= 32768,
-            "Enter a message up to 32 KiB"
-        );
-        if matches!(
-            self.accounts[self.provider as usize + 1],
-            Account::Unchecked | Account::SignIn | Account::Missing | Account::Legacy
-        ) {
-            self.check_on_demand(self.provider, Ui::send);
+        // A draft chosen during streaming is local until this explicit send.
+        if self
+            .selected
+            .is_some_and(|i| self.chats[i].provider != self.provider)
+            && !self.handoff(self.provider)?
+        {
+            return Ok(());
+        }
+        if self.accounts[self.provider as usize + 1] == Account::Unchecked {
+            self.check_on_demand(self.provider, move |u| {
+                if u.draft.length() == input.len() as i32
+                    && read_range(&u.draft, 0, u.draft.length()) == input
+                {
+                    u.send()
+                } else {
+                    u.notice = "Draft changed during check. Review it before sending.".into();
+                    Ok(())
+                }
+            });
             return Ok(());
         }
         self.require_account(self.provider)?;
@@ -938,7 +1137,8 @@ impl Ui {
         self.notice.clear();
         let stop = Stop::default();
         self.stop = Some(stop.clone());
-        let progress = self.activity.begin();
+        self.limits[c.provider as usize] = None;
+        let progress = self.activity.begin(&options.model);
         self.last_frame = None;
         let pending = self.stream.clone();
         thread::spawn(move || {
@@ -976,6 +1176,7 @@ impl Ui {
                 } else {
                     Step::Failed
                 });
+                u.update_limits();
                 u.stop = None;
                 u.redraw = true;
                 if let Err(e) = outcome {
@@ -984,8 +1185,8 @@ impl Ui {
                         u.notice = "Review any changes before retrying.".into();
                     } else {
                         u.notice.clear();
-                        u.line("Status", &format!("{e:#}"));
-                        if u.draft.length() == 0 {
+                        u.activity.failure(&format!("{e:#}"));
+                        if u.draft.length() == 0 && u.provider == c.provider {
                             u.draft.set_text(&input);
                             if let Some(c) = &mut u.composer {
                                 c.set_insert_position(u.draft.length());
@@ -995,7 +1196,9 @@ impl Ui {
                 } else {
                     u.notice.clear();
                 }
-                u.diff.clear();
+                if u.page == Page::Changes {
+                    u.review()?;
+                }
                 Ok(())
             })
         });
@@ -1005,6 +1208,14 @@ impl Ui {
         &mut self,
         what: &str,
         work: impl FnOnce(Repo) -> Result<String> + Send + 'static,
+    ) -> Result<()> {
+        self.job_then(what, work, |_, notice| notice)
+    }
+    fn job_then<T: Send + Sync + 'static>(
+        &mut self,
+        what: &str,
+        work: impl FnOnce(Repo) -> Result<T> + Send + 'static,
+        done: impl FnOnce(&mut Ui, T) -> String + Send + Sync + 'static,
     ) -> Result<()> {
         self.idle()?;
         self.saved()?;
@@ -1025,8 +1236,9 @@ impl Ui {
                     u.archive = true;
                     u.editor.reset();
                 }
+                let notice = result.map(|value| done(u, value));
                 u.poll(true);
-                u.notice = result?;
+                u.notice = notice?;
                 if u.page == Page::Changes {
                     u.review()?;
                 }
@@ -1038,7 +1250,13 @@ impl Ui {
     fn review(&mut self) -> Result<()> {
         self.saved()?;
         let c = self.active()?;
-        self.diff = self.repo()?.diff(&c)?;
+        let repo = self.repo()?;
+        if !self.inbox.pr_drafts.contains_key(&c.id)
+            && let Ok(Some(draft)) = repo.pr_draft(&c)
+        {
+            self.inbox.pr_drafts.insert(c.id.clone(), draft);
+        }
+        self.diff.refresh(repo, c);
         self.page = Page::Changes;
         self.redraw = true;
         Ok(())
@@ -1053,33 +1271,57 @@ impl Ui {
         }
         let dir = self.editor_root()?;
         let text = read_range(&self.editor.buf, 0, self.editor.buf.length());
-        workspace::write_file(
+        if let Err(error) = workspace::write_file(
             &dir,
             &self.editor.rel,
             self.editor.original.as_deref(),
             &text,
-        )?;
-        self.editor.original = Some(text);
+        ) {
+            if let Ok(current) = workspace::read_file(&dir, &self.editor.rel)
+                && self.editor.original.as_ref() != Some(&current)
+            {
+                self.editor.conflict = true;
+                self.editor.disk = None;
+                self.editor.problem = None;
+                self.page = Page::Code;
+                self.redraw = true;
+                self.notice = "Save blocked: the file changed on disk".into();
+                return Ok(());
+            }
+            return Err(error);
+        }
+        self.editor.conflict = false;
+        self.editor.disk = None;
+        self.editor.set_original(Some(text));
         self.notice = "Saved".into();
         self.redraw = true;
         Ok(())
     }
     fn find(&mut self) -> Result<()> {
-        if self.page != Page::Code {
+        if self.page != Page::Code || self.preferences || self.editor.widget.is_none() {
             return Ok(());
         }
+        self.editor.query.get_or_insert_default();
+        self.redraw = true;
+        Ok(())
+    }
+    fn find_next(&mut self) -> Result<()> {
         if let Some(w) = &mut self.editor.widget
-            && let Some(query) = ask("Find in file", "")
+            && let Some(query) = &self.editor.query
+            && !query.is_empty()
         {
             let pos = w.insert_position();
             let buf = &mut self.editor.buf;
             if let Some(i) = buf
-                .search_forward(pos, &query, true)
-                .or_else(|| buf.search_forward(0, &query, true))
+                .search_forward(pos, query, true)
+                .or_else(|| buf.search_forward(0, query, true))
             {
                 buf.select(i, i + query.len() as i32);
                 w.set_insert_position(i + query.len() as i32);
                 w.show_insert_position();
+            } else {
+                self.notice = "No matches in this file".into();
+                self.redraw = true;
             }
         }
         Ok(())
@@ -1211,4 +1453,22 @@ impl Ui {
             });
         });
     }
+}
+
+fn select_chat(selected: &mut Option<usize>, next: Option<usize>, notice: &mut String) {
+    if *selected != next {
+        notice.clear();
+        *selected = next;
+    }
+}
+
+#[test]
+fn linked_pr_feedback_only_survives_reselecting_the_same_chat() {
+    let mut selected = Some(1);
+    let mut notice = String::from("Linked PR #42");
+    select_chat(&mut selected, Some(1), &mut notice);
+    assert_eq!(notice, "Linked PR #42");
+    select_chat(&mut selected, Some(0), &mut notice);
+    assert_eq!(selected, Some(0));
+    assert!(notice.is_empty());
 }

@@ -52,7 +52,7 @@ impl Default for Settings {
             theme: Theme::System,
             agents: Default::default(),
             recent_models: Default::default(),
-            editor_size: 15,
+            editor_size: 14,
             restore: true,
             auto_sync: true,
             line_numbers: true,
@@ -79,11 +79,11 @@ impl Settings {
     }
 }
 const LIGHT: [u32; 14] = [
-    0xffffff, 0xf6f7f9, 0xf9fafb, 0xedeff3, 0xdde1e7, 0x181b20, 0x5d6471, 0x9b4319, 0x136a52,
+    0xffffff, 0xf6f7f9, 0xf9fafb, 0xe8ecf1, 0xdde1e7, 0x191d24, 0x525e70, 0xa53d08, 0x136a52,
     0x325ea0, 0xad333b, 0xfcf0e8, 0xffffff, 0xc6ddfb,
 ];
 const DARK: [u32; 14] = [
-    0x15171b, 0x101115, 0x1d2026, 0x262a32, 0x323740, 0xecedf0, 0xa5acb9, 0xf2ac78, 0x81c6aa,
+    0x15171b, 0x101216, 0x1d2026, 0x272c34, 0x323740, 0xedf0f4, 0xacb5c3, 0xffad73, 0x81c6aa,
     0x99bff5, 0xff9298, 0x382a24, 0x1b1918, 0x374d6c,
 ];
 pub fn apply(dark: bool) {
@@ -269,6 +269,10 @@ mod tests {
                 (1, 6),
                 (2, 6),
                 (3, 5),
+                (3, 7),
+                (3, 10),
+                (11, 7),
+                (13, 5),
                 (7, 12),
                 (0, 7),
                 (0, 8),

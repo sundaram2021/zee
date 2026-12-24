@@ -64,6 +64,7 @@ class Api(http.server.BaseHTTPRequestHandler):
             return
         assert self.path.startswith("/api/event?types=")
         assert "types=session.reasoning.started" in self.path
+        assert "types=session.step.ended" in self.path
         assert "types=session.tool.input.started" in self.path
         assert not any(x in self.path for x in ("reasoning.delta","tool.success","tool.input.delta","tool.called"))
         self.send_response(200)
@@ -101,6 +102,8 @@ class Api(http.server.BaseHTTPRequestHandler):
         self.event("session.text.delta", delta="OpenCode ")
         self.event("session.text.delta", delta="received ✓")
         self.event("session.text.ended", text="OpenCode received ✓")
+        self.event("session.step.ended", sessionID="ses_other", tokens={"output":999})
+        self.event("session.step.ended", tokens={"input":485, "output":19, "reasoning":0})
         self.event("session.execution.succeeded")
 
     def do_POST(self):

@@ -17,10 +17,11 @@
   </p>
 </div>
 
-![Zee on Linux showing a Codex turn with live usage, a model selector and four agent choices below the draft](docs/zee-chat.png)
+![OpenCode answers two Python questions in Zee. The follow-up stays in the draft until Send is clicked.](docs/opencode.webp)
 
 <p align="center">
-  <sub>Linux desktop on main with a simulated Codex turn.</sub><br>
+  <sub>Recorded on Linux with OpenCode v2.6.6 and Qwen3 0.6B running locally via Ollama. Waits shortened, playback sped up.</sub><br>
+  <a href="docs/zee-chat.png">View the chat and token counts</a> ·
   <a href="https://github.com/sundaram2021/zee/raw/refs/heads/main/docs/zee.mp4">Watch the v0.5.0 workflow (48s, MP4)</a> · <a href="docs/guide.md#walkthrough">Text walkthrough</a>
 </p>
 
@@ -56,8 +57,8 @@ Windows packages are unsigned. macOS apps are ad hoc signed without notarization
 You need [Git](https://git-scm.com/downloads) and **one** [coding agent](#coding-agents). GitHub is optional for local projects.
 
 1. **Open a project.** Choose **Open folder** and select a trusted Git repository. You can also [create a project or clone a repository](docs/guide.md#projects).
-2. **Check your agent.** Choose **Check** beside an installed agent. If you need to sign in, choose **Connect**, finish authentication and check again.
-3. **Send a first prompt.** Choose **Open workspace** → **Chat**. Try “Find the entry point and explain how to run this project.” Press **Ctrl+Enter** (**Cmd+Enter** on macOS).
+2. **Check your agent.** In New chat, choose one agent and **Check sign-in**. If you need to sign in, choose **Connect**, finish authentication and check again.
+3. **Send a first prompt.** Choose an editable starter or type a message. Try “Find the entry point and explain how to run this project.” Press **Ctrl+Enter** (**Cmd+Enter** on macOS).
 4. **Try a handoff.** If you have another agent set up, choose it below the draft, review the context and confirm. Send “Which tests cover that entry point?” to continue in the same worktree.
 
 > [!IMPORTANT]

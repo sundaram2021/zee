@@ -4,8 +4,11 @@ use super::*;
 use crate::harness::activity::{Activity, Step, Trail};
 use fltk::{draw, frame::Frame};
 use std::{cell::RefCell, collections::VecDeque, rc::Rc};
+const GUTTER: i32 = 19;
 const LINE_H: i32 = 24;
 const STEP_H: i32 = 22;
+const STOP_W: i32 = 78;
+const COPY_W: i32 = 34;
 const MAX_BYTES: usize = 768 * 1024;
 const MAX_MESSAGES: usize = 512;
 #[derive(Default)]
@@ -16,6 +19,7 @@ pub(super) struct View {
 }
 #[derive(Default)]
 struct Feed {
+    glyph: Option<LiveGlyph>,
     items: VecDeque<Message>,
     bytes: usize,
     offset: i32,
@@ -24,6 +28,7 @@ struct Feed {
     drag: Option<i32>,
     copied: Option<usize>,
     focus: Option<usize>,
+    usage_focus: bool,
     selecting: Option<usize>,
 }
 #[derive(Default)]
@@ -33,6 +38,8 @@ struct Message {
     trail: Option<Activity>,
     saved: Option<Box<harness::usage::Counts>>,
     expanded: bool,
+    usage_open: bool,
+    model: Option<String>,
     lines: Vec<Line>,
     width: i32,
     measured: usize,
@@ -40,6 +47,24 @@ struct Message {
     height: i32,
     bubble: i32,
     selection: Option<(usize, usize)>,
+}
+#[derive(Clone, Copy)]
+enum Disclosure {
+    Activity,
+    Usage,
+}
+#[derive(Clone, Copy)]
+struct LiveGlyph {
+    name: &'static str,
+    x: i32,
+    y: i32,
+    phase: usize,
+}
+impl LiveGlyph {
+    fn draw(self) {
+        draw::draw_rect_fill(self.x, self.y, 16, 16, TINT);
+        icons::draw_live(self.name, self.x, self.y, self.phase);
+    }
 }
 #[derive(Clone, Copy)]
 struct Line {
@@ -58,27 +83,27 @@ impl Line {
 fn label_for(step: Step) -> (&'static str, &'static str) {
     use Step::*;
     match step {
-        Preparing => ("Project", "Preparing worktree"),
-        Connecting => ("Link", "Connecting to agent"),
-        Waiting => ("Chat", "Waiting for model"),
+        Preparing => ("Preparing", "Preparing worktree"),
+        Connecting => ("Connecting", "Connecting…"),
+        Waiting => ("Waiting", "Waiting for model"),
         Thinking => ("Thinking", "Thinking"),
-        Searching => ("Find", "Searching project"),
-        Reading => ("File", "Reading files"),
+        Searching => ("Searching", "Searching project"),
+        Reading => ("Reading", "Reading files"),
         Editing => ("Edit", "Editing files"),
         Browsing => ("Globe", "Checking the web"),
-        Command => ("OpenAI Codex", "Running a command"),
+        Command => ("Running", "Running a command"),
         Testing => ("Test", "Running tests"),
         Tool => ("Settings", "Using a tool"),
-        ToolFailed => ("Issue", "Tool reported an error"),
+        ToolFailed => ("Failed", "Tool reported an error"),
         Planning => ("Map", "Planning"),
         Delegating => ("Changes", "Working with a subagent"),
         Permission => ("Shield", "Waiting for permission"),
         Compacting => ("Archive", "Summarizing context"),
-        Retrying => ("Refresh", "Retrying"),
-        Writing => ("Chat", "Writing reply"),
+        Retrying => ("Syncing", "Retrying"),
+        Writing => ("Writing", "Writing…"),
         Stopping => ("Stop", "Stopping"),
         Stopped => ("Stop", "Stopped"),
-        Failed => ("Issue", "Turn failed"),
+        Failed => ("Failed", "Turn failed"),
         Complete => ("Finish", "Reply complete"),
     }
 }
@@ -126,6 +151,23 @@ fn split(s: &str, width: i32, measure: impl Fn(&str) -> i32) -> usize {
     at.max(s.chars().next().map_or(0, char::len_utf8))
 }
 impl Message {
+    fn model_label(&self) -> &str {
+        match self
+            .model
+            .as_deref()
+            .or_else(|| self.saved.as_ref()?.model.as_deref())
+        {
+            Some("") => "Default at send",
+            Some(model) => model,
+            None => "Not recorded",
+        }
+    }
+
+    fn live(&self) -> bool {
+        self.trail
+            .as_ref()
+            .is_some_and(|a| a.snapshot().end.is_none())
+    }
     fn user(&self) -> bool {
         self.role == "You"
     }
@@ -178,7 +220,9 @@ impl Message {
                 if code { 14 } else { 15 },
             );
             loop {
-                let n = split(t, limit, |s| draw::width(s).ceil() as i32);
+                let n = split(t, if code || user { limit } else { limit.min(610) }, |s| {
+                    draw::width(s).ceil() as i32
+                });
                 if user {
                     self.bubble = self.bubble.max(draw::width(&t[..n]).ceil() as i32 + 34);
                 }
@@ -200,16 +244,74 @@ impl Message {
         self.measured = self.body.len();
     }
     fn trail_height(&self) -> i32 {
-        if self.saved.is_some() {
-            return 36;
+        if !self.expanded {
+            return 0;
         }
-        self.trail.as_ref().map_or(0, |a| {
-            36 + if self.expanded {
-                a.snapshot().details().len() as i32 * STEP_H + 6
-            } else {
-                0
+        self.trail
+            .as_ref()
+            .map_or(0, |a| a.snapshot().details().len() as i32 * STEP_H + 8)
+    }
+    fn interrupted(&self) -> bool {
+        self.trail
+            .as_ref()
+            .is_some_and(|a| matches!(a.snapshot().current().step, Step::Stopped | Step::Failed))
+    }
+    fn usage(&self) -> Option<harness::usage::Usage> {
+        if self.body.is_empty() && self.live() {
+            return None;
+        }
+        self.trail
+            .as_ref()
+            .map(|a| a.snapshot().usage)
+            .or_else(|| self.saved.as_deref().map(harness::usage::Counts::reading))
+            .filter(|u| u.has_counts())
+    }
+    fn footer_height(&self) -> i32 {
+        if self.usage().is_none() {
+            0
+        } else if self.usage_open {
+            78
+        } else {
+            32
+        }
+    }
+    fn footer(&self, x: i32, y: i32, w: i32, focused: bool) {
+        let Some(u) = self.usage() else { return };
+        let y = y + 18;
+        let color = if u.context_percent() == Some(100) {
+            ROSE
+        } else {
+            SUB
+        };
+        let caption = u.compact();
+        draw::set_font(FONT, 13);
+        let width = (draw::width(&caption).ceil() as i32).min(w - 32);
+        if focused {
+            focus_ring(x - 5, y - 12, width + 34, 24);
+        }
+        draw::set_draw_color(color);
+        fitted(
+            &caption,
+            x,
+            y + draw::height() / 2 - draw::descent(),
+            width + 1,
+        );
+        icons::draw(
+            if self.usage_open { "Up" } else { "Down" },
+            x + width + 6,
+            y - 7,
+            14,
+            SUB,
+        );
+        if self.usage_open {
+            let model = self.model_label();
+            for (i, row) in [u.breakdown(), format!("Selected model: {model}")]
+                .iter()
+                .enumerate()
+            {
+                fitted(row, x, y + 28 + 22 * i as i32, w - 8);
             }
-        })
+        }
     }
     fn layout(&mut self, w: i32, top: i32) -> i32 {
         self.reflow(w);
@@ -217,7 +319,7 @@ impl Message {
         self.height = if self.user() {
             24
         } else {
-            38 + self.trail_height()
+            38 + self.trail_height() + self.footer_height()
         } + self.lines.len() as i32 * LINE_H;
         self.height + 24
     }
@@ -259,8 +361,18 @@ impl Message {
         self.selection
             .and_then(|(a, b)| (a != b).then_some(a.min(b)..a.max(b)))
     }
-    fn paint(&self, f: &Frame, x: i32, y: i32, w: i32, copied: bool, focused: bool) {
+    fn paint(
+        &self,
+        f: &Frame,
+        x: i32,
+        y: i32,
+        w: i32,
+        copied: bool,
+        focus: Option<Disclosure>,
+    ) -> Option<LiveGlyph> {
+        let mut glyph = None;
         let user = self.user();
+        let live = self.trail.as_ref().map(Activity::snapshot);
         let status = self.role == "Status";
         let mut tx = x + 38;
         let mut ty = y + 36;
@@ -269,55 +381,20 @@ impl Message {
             ty = y + 12;
             draw::draw_rbox(tx - 17, y, self.bubble, self.height, 14, true, SOFT);
         } else {
-            let icon = ALL
-                .iter()
-                .map(|p| p.name())
-                .find(|n| self.role.starts_with(n))
-                .unwrap_or("Issue");
-            let col = if status { ROSE } else { FG };
-            draw::draw_rbox(x, y, 28, 28, 8, true, if status { SOFT } else { TINT });
-            icons::draw(icon, x + 5, y + 5, 18, if status { ROSE } else { ACCENT });
-            text(&self.role, tx, y + 14, 14, BOLD, col);
-            let live = self.trail.as_ref().map(Activity::snapshot);
-            if let Some(t) = &live {
-                let left = tx + draw::width(&self.role).ceil() as i32 + 20;
-                trail(t, self.expanded, left, y, x + w - left - 34, focused);
-            }
-            if let Some(usage) = live
-                .map(|t| t.usage)
-                .or_else(|| self.saved.as_ref().map(|c| c.reading()))
-            {
-                let mut start = tx;
-                if let Some(percent) = usage.context_percent() {
-                    draw::draw_rbox(tx, y + 43, 60, 6, 3, true, LINE);
-                    if percent > 0 {
-                        let fill = (i32::from(percent) * 60 / 100).max(2);
-                        let color = match percent {
-                            100 => ROSE,
-                            80.. => ACCENT,
-                            _ => MINT,
-                        };
-                        draw::draw_rbox(tx, y + 43, fill, 6, 3.min(fill / 2), true, color);
-                    }
-                    start += 70;
-                }
-                draw::set_font(FONT, 12);
-                draw::set_draw_color(if usage.warning() { ROSE } else { SUB });
-                let summary = if self.saved.is_some() {
-                    format!("At reply   ·   {}", usage.tokens())
-                } else {
-                    usage.summary()
-                };
-                fitted(&summary, start, y + 50, x + w - start - 10);
-                ty += self.trail_height();
-            }
+            ty += self.trail_height();
+            self.footer(
+                tx,
+                ty + self.lines.len() as i32 * LINE_H,
+                w - 38,
+                matches!(focus, Some(Disclosure::Usage)),
+            );
         }
-        if !self.body.is_empty() {
-            let cx = if user { tx - 44 } else { x + w - 20 };
+        if user && !self.body.is_empty() {
+            let cx = tx - 44;
             icons::draw(
                 if copied { "Finish" } else { "Copy" },
                 cx,
-                y + if user { 16 } else { 7 },
+                y + 16,
                 15,
                 if copied { MINT } else { SUB },
             );
@@ -373,6 +450,68 @@ impl Message {
                 );
             }
         }
+        if !user {
+            // Pin only the live header, not the reply body or its expanded details.
+            if self.expanded
+                && ty >= f.y()
+                && let Some(t) = &live
+            {
+                draw::set_font(BOLD, 14);
+                details(t, tx, y);
+            }
+            let pinned = y < f.y() && live.is_some_and(|t| t.end.is_none());
+            if pinned {
+                draw::draw_rect_fill(x, f.y(), w, 34, BG);
+            }
+            let y = if pinned { f.y() } else { y };
+            let icon = ALL
+                .iter()
+                .map(|p| p.name())
+                .find(|n| self.role.starts_with(n))
+                .unwrap_or("Issue");
+            let col = if status { ROSE } else { FG };
+            draw::draw_rbox(x, y, 28, 28, 8, true, if status { SOFT } else { TINT });
+            icons::draw(icon, x + 5, y + 5, 18, if status { ROSE } else { ACCENT });
+            text(&self.role, tx, y + 14, 14, BOLD, col);
+
+            if let Some(t) = &live {
+                let left = tx + draw::width(&self.role).ceil() as i32 + 20;
+                let right = x + w - if t.end.is_none() { 0 } else { COPY_W };
+                let space = if t.end.is_none() {
+                    let sx = right - STOP_W;
+                    draw::draw_rbox(sx, y, STOP_W, 28, 7, true, SOFT);
+                    icons::draw("Stop", sx + 9, y + 6, 16, ROSE);
+                    text("Stop", sx + 30, y + 14, 13, BOLD, ROSE);
+                    STOP_W + 8
+                } else if self.interrupted() {
+                    let sx = right - STOP_W;
+                    draw::draw_rbox(sx, y, STOP_W, 28, 7, true, SOFT);
+                    text("Retry…", sx + 13, y + 14, 13, BOLD, FG);
+                    STOP_W + 8
+                } else {
+                    0
+                };
+                glyph = trail(
+                    t,
+                    self.expanded && !pinned,
+                    left,
+                    y,
+                    right - left - space,
+                    matches!(focus, Some(Disclosure::Activity)),
+                );
+            }
+
+            if !self.body.is_empty() && !self.live() {
+                icons::draw(
+                    if copied { "Finish" } else { "Copy" },
+                    x + w - 20,
+                    y + 7,
+                    15,
+                    if copied { MINT } else { SUB },
+                );
+            }
+        }
+        glyph
     }
 }
 fn inline(mut s: &str, mut x: i32, y: i32) {
@@ -405,7 +544,26 @@ fn inline(mut s: &str, mut x: i32, y: i32) {
         text(s, x, y, 15, FONT, FG);
     }
 }
-fn trail(t: &Trail, expanded: bool, x: i32, y: i32, w: i32, focused: bool) {
+fn live_phase(t: &Trail) -> usize {
+    static REDUCED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *REDUCED.get_or_init(|| std::env::var_os("ZEE_REDUCED_MOTION").is_some())
+        || app::focus().is_none()
+        || app::modal().is_some()
+    {
+        return 0;
+    }
+    let entry = t.current();
+    icons::phase(
+        label_for(entry.step).0,
+        t.start.elapsed().saturating_sub(entry.at),
+    )
+}
+fn focus_ring(x: i32, y: i32, w: i32, h: i32) {
+    draw::draw_rbox(x, y, w, h, 6, false, BLUE);
+    draw::draw_rbox(x + 1, y + 1, w - 2, h - 2, 5, false, BLUE);
+}
+
+fn trail(t: &Trail, expanded: bool, x: i32, y: i32, w: i32, focused: bool) -> Option<LiveGlyph> {
     let entry = t.current();
     let (ico, name) = label_for(entry.step);
     let live = t.end.is_none();
@@ -419,30 +577,49 @@ fn trail(t: &Trail, expanded: bool, x: i32, y: i32, w: i32, focused: bool) {
             if t.tools == 1 { "" } else { "s" }
         )
     };
-    let summary = if entry.step == Step::Complete {
-        format!("Worked for {}{}", clock(elapsed), count)
+    let cap = t
+        .usage
+        .alert()
+        .filter(|s| matches!(*s, "Output cap reached" | "Context full"));
+    let summary = if let Some(alert) = t.usage.alert().filter(|_| entry.step == Step::Failed) {
+        format!("Interrupted   ·   {alert}")
+    } else if entry.step == Step::Complete
+        && let Some(cap) = cap
+    {
+        format!("{cap}   ·   {}", clock(elapsed))
+    } else if entry.step == Step::Complete {
+        format!("Worked for {}s{}", elapsed.as_secs(), count)
     } else {
-        format!("{}   ·   {}{}", name, clock(elapsed), count)
+        format!("{}   ·   {}", name, clock(elapsed))
     };
     let col = match entry.step {
         Step::Failed | Step::ToolFailed => ROSE,
-        Step::Complete => MINT,
+        Step::Complete if cap.is_some() => ROSE,
+        Step::Complete => SUB,
         _ if live => ACCENT,
         _ => SUB,
     };
-    if live || (focused && !expanded) {
-        draw::set_font(FONT, 13);
-        draw::draw_rbox(
-            x - 6,
-            y,
-            w.min(draw::width(&summary).ceil() as i32 + 60),
-            28,
-            7,
-            true,
-            if live { TINT } else { TILE },
-        )
+    draw::set_font(FONT, 13);
+    let width = w.min(draw::width(&summary).ceil() as i32 + 60);
+    if live {
+        draw::draw_rbox(x - 6, y, width, 28, 6, true, TINT);
     }
-    icons::draw(ico, x, y + 6, 16, col);
+    if focused {
+        focus_ring(x - 6, y, width, 28);
+    }
+    let glyph = if live && col == ACCENT {
+        let glyph = LiveGlyph {
+            name: ico,
+            x,
+            y: y + 6,
+            phase: live_phase(t),
+        };
+        glyph.draw();
+        Some(glyph)
+    } else {
+        icons::draw(ico, x, y + 6, 16, col);
+        None
+    };
     draw::set_font(FONT, 13);
     draw::set_draw_color(col);
     let available = w - 56;
@@ -454,8 +631,11 @@ fn trail(t: &Trail, expanded: bool, x: i32, y: i32, w: i32, focused: bool) {
     );
     let edge = x + 32 + (draw::width(&summary) as i32).min(available);
     icons::draw(if expanded { "Up" } else { "Down" }, edge, y + 7, 14, SUB);
-    if expanded && !t.details().is_empty() {
-        let start = y + 77;
+    glyph
+}
+fn details(t: &Trail, x: i32, y: i32) {
+    if !t.details().is_empty() {
+        let start = y + 46;
         draw::set_draw_color(LINE);
         draw::draw_line(
             x + 8,
@@ -490,7 +670,7 @@ fn trail(t: &Trail, expanded: bool, x: i32, y: i32, w: i32, focused: bool) {
             } else {
                 clock(e.at)
             };
-            text(&time, x + 210, cy, 12, MONO, SUB);
+            text(&format!("+{time}"), x + 210, cy, 12, MONO, SUB);
         }
     }
 }
@@ -523,7 +703,7 @@ impl Feed {
         self.follow = self.offset >= self.bottom;
     }
     fn width(f: &Frame) -> i32 {
-        (f.w() - 38).min(850)
+        f.w() - 2 * GUTTER
     }
     fn thumb(&self, f: &Frame) -> (i32, i32) {
         let h = f.h();
@@ -536,6 +716,13 @@ impl Feed {
         )
     }
     fn paint(&mut self, f: &Frame) {
+        if f.damage_type() == Damage::User1
+            && let Some(glyph) = self.glyph
+        {
+            glyph.draw();
+            return;
+        }
+        self.glyph = None;
         let w = Self::width(f);
         let x = f.x() + (f.w() - w) / 2;
         let mut top = 12;
@@ -556,7 +743,21 @@ impl Feed {
                 break;
             }
             if y + m.height >= f.y() {
-                m.paint(f, x, y, w, self.copied == Some(i), self.focus == Some(i));
+                let glyph = m.paint(
+                    f,
+                    x,
+                    y,
+                    w,
+                    self.copied == Some(i),
+                    (self.focus == Some(i)).then_some(if self.usage_focus {
+                        Disclosure::Usage
+                    } else {
+                        Disclosure::Activity
+                    }),
+                );
+                if i + 1 == self.items.len() && (self.follow || y + 28 <= f.y() + f.h() - 38) {
+                    self.glyph = glyph;
+                }
             }
         }
         if self.bottom > 0 {
@@ -571,7 +772,24 @@ impl Feed {
                 Color::color_average(SUB, BG, 0.5),
             );
         }
+        if !self.follow && self.bottom > self.offset {
+            let left = x + (w - 146) / 2;
+            let top = f.y() + f.h() - 38;
+            draw::draw_rbox(left, top, 146, 32, 14, true, SOFT);
+            draw::draw_rbox(left, top, 146, 32, 14, false, LINE);
+            icons::draw("Down", left + 9, top + 8, 16, FG);
+            text("Jump to latest", left + 30, top + 16, 13, BOLD, FG);
+            if self.offscreen_reply(f) {
+                draw::draw_rbox(left + 154, top, STOP_W, 32, 12, true, SOFT);
+                text("Stop", left + 175, top + 16, 13, BOLD, ROSE);
+            }
+        }
         draw::pop_clip();
+    }
+    fn offscreen_reply(&self, f: &Frame) -> bool {
+        self.items
+            .back()
+            .is_some_and(|m| m.live() && m.top - self.offset > f.h() - 34)
     }
     fn handle(&mut self, f: &mut Frame, ev: Event) -> bool {
         let w = Self::width(f);
@@ -581,7 +799,16 @@ impl Feed {
             Event::MouseWheel => self.scroll(self.offset + app::event_dy_value() * 42),
             Event::Push => {
                 let _ = f.take_focus();
-                if self.bottom > 0 && app::event_x() >= f.x() + f.w() - 14 {
+                let jump = x - (w - 146) / 2;
+                let on_jump = !self.follow
+                    && self.bottom > self.offset
+                    && (6..=38).contains(&(f.y() + f.h() - y));
+                if on_jump && (0..146).contains(&jump) {
+                    self.scroll(self.bottom);
+                } else if on_jump && (154..154 + STOP_W).contains(&jump) && self.offscreen_reply(f)
+                {
+                    post(Ui::stop_reply);
+                } else if self.bottom > 0 && app::event_x() >= f.x() + f.w() - 14 {
                     let (top, h) = self.thumb(f);
                     if (top..top + h).contains(&y) {
                         self.drag = Some(y - top)
@@ -595,16 +822,36 @@ impl Feed {
                         m.selection = None;
                     }
                     for (i, m) in self.items.iter_mut().enumerate() {
-                        let dy = y - f.y() + self.offset - m.top;
+                        let mut dy = y - f.y() + self.offset - m.top;
+                        if m.top < self.offset && y - f.y() < 34 && m.live() {
+                            dy = y - f.y();
+                        }
                         if !(0..m.height).contains(&dy) {
                             continue;
                         }
                         let cx = if m.user() { w - m.bubble - 27 } else { w - 20 };
-                        if (cx - 7..cx + 23).contains(&x) && dy < 36 && !m.body.is_empty() {
+                        if dy < 28 && (w - STOP_W..w).contains(&x) && m.live() {
+                            post(Ui::stop_reply);
+                        } else if dy < 28
+                            && (w - COPY_W - STOP_W..w - COPY_W).contains(&x)
+                            && m.interrupted()
+                        {
+                            post(move |u| u.retry(i));
+                        } else if (cx - 7..cx + 23).contains(&x) && dy < 36 && !m.body.is_empty() {
                             app::copy(&m.body);
                             self.copied = Some(i);
-                        } else if m.trail.is_some() && dy < 68 {
-                            m.expanded = !m.expanded;
+                        } else if dy >= m.height - m.footer_height() && x >= 38 {
+                            m.usage_open = !m.usage_open;
+                            self.focus = Some(i);
+                            self.usage_focus = true;
+                        } else if m.trail.is_some() && dy < 32 {
+                            self.usage_focus = false;
+                            if m.top < self.offset && m.live() {
+                                self.offset = m.top;
+                                m.expanded = true;
+                            } else {
+                                m.expanded = !m.expanded;
+                            }
                             self.follow = false;
                             self.focus = Some(i);
                         } else if !m.body.is_empty() {
@@ -657,13 +904,27 @@ impl Feed {
             Event::KeyDown => match app::event_key() {
                 Key::PageUp => self.scroll(self.offset - f.h() + 30),
                 Key::PageDown => self.scroll(self.offset + f.h() - 30),
+                k if k == Key::from_char('u') && !app::is_event_command() => {
+                    if let Some(m) = self.items.iter_mut().rev().find(|m| m.usage().is_some()) {
+                        m.usage_open = !m.usage_open;
+                    }
+                }
                 Key::Home => self.scroll(0),
                 Key::End => self.scroll(self.bottom),
                 Key::Up => self.scroll(self.offset - 42),
                 Key::Down => self.scroll(self.offset + 42),
                 Key::Enter if !app::is_event_command() => {
-                    if let Some(m) = self.items.iter_mut().rev().find(|m| m.trail.is_some()) {
-                        m.expanded = !m.expanded
+                    if let Some(i) = self.focus.or_else(|| {
+                        self.items
+                            .iter()
+                            .rposition(|m| m.trail.is_some() || m.usage().is_some())
+                    }) && let Some(m) = self.items.get_mut(i)
+                    {
+                        if m.trail.is_none() || (self.focus.is_some() && self.usage_focus) {
+                            m.usage_open = !m.usage_open;
+                        } else {
+                            m.expanded = !m.expanded;
+                        }
                     }
                 }
                 _ => return false,
@@ -675,6 +936,14 @@ impl Feed {
     }
 }
 impl View {
+    pub fn request(&self, i: usize) -> Option<(Provider, String)> {
+        let feed = self.feed.borrow();
+        let reply = feed.items.get(i)?;
+        let user = feed.items.get(i.checked_sub(1)?)?;
+        let provider = ALL.into_iter().find(|p| p.name() == reply.role)?;
+        (reply.interrupted() && user.user() && user.body.len() <= 32768)
+            .then(|| (provider, user.body.clone()))
+    }
     pub fn len(&self) -> usize {
         self.feed.borrow().bytes
     }
@@ -702,6 +971,20 @@ impl View {
         feed.follow = true;
         feed.trim();
     }
+    pub fn failure(&mut self, error: &str) {
+        // Keep partial provider output distinct from Zee's error when copying.
+        if self
+            .feed
+            .borrow()
+            .items
+            .back()
+            .is_some_and(|m| m.body.is_empty())
+        {
+            self.append(error);
+        } else {
+            self.line("Status", error);
+        }
+    }
     pub fn append(&mut self, part: &str) {
         let mut feed = self.feed.borrow_mut();
         if let Some(m) = feed.items.back_mut() {
@@ -719,14 +1002,15 @@ impl View {
             f.redraw()
         }
     }
-    fn current(&self) -> Option<Activity> {
+    pub fn current(&self) -> Option<Activity> {
         self.feed
             .borrow()
             .items
             .back()
             .and_then(|m| m.trail.clone())
     }
-    pub fn begin(&mut self) -> Activity {
+    pub fn begin(&mut self, model: &str) -> Activity {
+        self.feed.borrow_mut().items.back_mut().unwrap().model = Some(model.to_owned());
         let a = Activity::default();
         self.feed.borrow_mut().items.back_mut().unwrap().trail = Some(a.clone());
         self.last = None;
@@ -751,11 +1035,23 @@ impl View {
                 if let Some(f) = &mut self.widget {
                     f.redraw()
                 }
+            } else if t.end.is_none()
+                && let Some(f) = &mut self.widget
+                && f.visible_r()
+                && let Some(glyph) = &mut self.feed.borrow_mut().glyph
+                && glyph.name == label_for(t.current().step).0
+            {
+                let phase = live_phase(&t);
+                if glyph.phase != phase {
+                    glyph.phase = phase;
+                    f.set_damage_area(Damage::User1, glyph.x, glyph.y, 16, 16);
+                }
             }
         }
     }
     pub fn show(&mut self, x: i32, y: i32, w: i32, h: i32) {
-        let mut f = lifetime::frame(x, y, w, h);
+        self.feed.borrow_mut().glyph = None;
+        let mut f = lifetime::frame(x - GUTTER, y, w + 2 * GUTTER, h);
         f.set_frame(FrameType::FlatBox);
         let feed = self.feed.clone();
         f.draw(move |f| feed.borrow_mut().paint(f));
@@ -770,6 +1066,24 @@ impl View {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn restored_model_distinguishes_default_from_missing() {
+        for (model, label) in [
+            (None, "Not recorded"),
+            (Some(""), "Default at send"),
+            (Some("local/model"), "local/model"),
+        ] {
+            let mut row = serde_json::json!({"input":485, "output":19});
+            if let Some(id) = model {
+                row["model"] = id.into();
+            }
+            let message = Message {
+                saved: Some(serde_json::from_value(row).unwrap()),
+                ..Default::default()
+            };
+            assert_eq!(message.model_label(), label);
+        }
+    }
     #[test]
     fn wraps_before_words_and_handles_unicode() {
         let count = |s: &str| s.chars().count() as i32;
@@ -816,25 +1130,38 @@ mod tests {
         let feed = view.feed.borrow();
         assert!(feed.items.iter().all(|m| m.trail.is_none()));
         assert_eq!(feed.items[0].trail_height(), 0);
-        assert_eq!(feed.items[1].trail_height(), 36);
+        assert_eq!(feed.items[1].trail_height(), 0);
+        assert_eq!(feed.items[1].footer_height(), 32);
         assert_eq!(
-            feed.items[1].saved.as_ref().unwrap().reading().tokens(),
-            "Context 20 / 200 (10%)   ·   Output 7 tokens"
+            feed.items[1].saved.as_ref().unwrap().reading().breakdown(),
+            "20 of 200 context tokens   ·   7 output"
         );
         assert!(feed.items[2].saved.is_none());
         assert_eq!(
-            feed.items[3].saved.as_ref().unwrap().reading().tokens(),
-            "Context unknown   ·   Output 8 tokens"
+            feed.items[3].saved.as_ref().unwrap().reading().breakdown(),
+            "8 output"
         );
+    }
+    #[test]
+    fn retry_matches_only_the_interrupted_request() {
+        let mut v = View::default();
+        v.line("You", "original");
+        v.line("OpenAI Codex", "partial");
+        let a = v.begin("fixture");
+        assert!(v.request(1).is_none());
+        a.mark(Step::Stopped);
+        v.line("You", "newer");
+        assert_eq!(v.request(1), Some((Provider::Codex, "original".into())));
+        assert!(v.request(2).is_none());
     }
     #[test]
     fn separate_turns_keep_their_own_timeline() {
         let mut v = View::default();
         v.line("Codex", "");
-        v.begin().mark(Step::Complete);
+        v.begin("").mark(Step::Complete);
         v.line("You", "next");
         v.line("OpenCode", "");
-        v.begin().mark(Step::Reading);
+        v.begin("").mark(Step::Reading);
         let feed = v.feed.borrow();
         assert_eq!(
             feed.items[0]

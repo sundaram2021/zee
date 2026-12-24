@@ -245,7 +245,43 @@ pub fn run(
     input: Option<Vec<u8>>,
     stop: &Stop,
     seconds: u64,
+    on_bytes: impl FnMut(&[u8]) -> Result<()>,
+) -> Result<Vec<u8>> {
+    run_scoped(dir, name, args, input, stop, seconds, on_bytes, None)
+}
+
+pub fn indexed_git(
+    dir: &Path,
+    args: &[&str],
+    index: &Path,
+    objects: Option<&Path>,
+    input: Option<Vec<u8>>,
+) -> Result<String> {
+    let bytes = run_scoped(
+        dir,
+        "git",
+        args,
+        input,
+        &Stop::default(),
+        90,
+        |_| Ok(()),
+        Some((index, objects)),
+    )?;
+    let mut text = String::from_utf8(bytes)?;
+    text.truncate(text.trim_end_matches(['\r', '\n']).len());
+    Ok(text)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_scoped(
+    dir: &Path,
+    name: &str,
+    args: &[&str],
+    input: Option<Vec<u8>>,
+    stop: &Stop,
+    seconds: u64,
     mut on_bytes: impl FnMut(&[u8]) -> Result<()>,
+    git_index: Option<(&Path, Option<&Path>)>,
 ) -> Result<Vec<u8>> {
     ensure!(!stop.load(Ordering::Acquire), "Stopped");
     let program = executable(name)?;
@@ -287,6 +323,12 @@ pub fn run(
         .env("GIT_PAGER", "cat")
         .env("GH_PAGER", "cat");
     isolate(&mut cmd);
+    if let Some((index, objects)) = git_index {
+        cmd.env("GIT_INDEX_FILE", index);
+        if let Some(objects) = objects {
+            cmd.env("GIT_OBJECT_DIRECTORY", objects);
+        }
+    }
     // Linux may still see a newly installed CLI or test executable as open
     // for writing. Retry only an OS refusal before the program has started.
     let mut attempts = 0;
@@ -300,7 +342,7 @@ pub fn run(
             result => break result.with_context(|| format!("Cannot launch {name}"))?,
         }
     };
-    let stream = input.is_some();
+    let stream = input.is_some() && git_index.is_none();
     let writer = input.map(|data| {
         let mut pipe = child.stdin.take().unwrap();
         thread::spawn(move || pipe.write_all(&data))

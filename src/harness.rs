@@ -269,11 +269,19 @@ impl Options {
 pub enum Account {
     Unchecked,
     Checking,
+    Failed,
+    Unverified,
     Missing,
     SignIn,
     Connected,
     Configured,
     Legacy,
+}
+
+impl Account {
+    pub fn can_send(self) -> bool {
+        matches!(self, Self::Connected | Self::Configured | Self::Unverified)
+    }
 }
 
 pub fn account(
@@ -363,7 +371,7 @@ fn probe(p: Option<Provider>, check_credentials: bool) -> Account {
                     Some(Value::Array(a)) if !a.is_empty() => Account::Connected,
                     // Config files, anonymous models and environment keys work without a login.
                     Some(Value::Array(_)) => Account::Configured,
-                    _ => Account::SignIn,
+                    _ => Account::Unverified,
                 };
             }
             if serde_json::from_slice::<Value>(&out).is_ok_and(|v| v["loggedIn"] == false)
@@ -376,7 +384,21 @@ fn probe(p: Option<Provider>, check_credentials: bool) -> Account {
                 Account::Connected
             }
         }
-        Err(_) => Account::SignIn,
+        Err(e) => {
+            let message = e.to_string().to_ascii_lowercase();
+            if message.contains("not logged in")
+                || message.contains("not authenticated")
+                || message.contains("not signed in")
+            {
+                Account::SignIn
+            } else if p == Some(Provider::Antigravity)
+                && (message.contains("unknown flag") || message.contains("unknown option"))
+            {
+                Account::Unverified
+            } else {
+                Account::Failed
+            }
+        }
     }
 }
 
@@ -740,6 +762,7 @@ fn make_prompt(
 
 #[derive(Default)]
 struct Stream {
+    selected_model: Option<String>,
     activity: Activity,
     partial: Vec<u8>,
     answer: String,
@@ -791,7 +814,10 @@ impl Stream {
                 path,
                 role,
                 &self.answer,
-                self.activity.snapshot().usage.counts(),
+                self.activity.snapshot().usage.counts().map(|mut counts| {
+                    counts.model = self.selected_model.take();
+                    counts
+                }),
             )?
         }
         Ok(())
@@ -959,6 +985,7 @@ pub fn run_turn(
     let log = repo.log(c);
     append(&log, "You", instruction)?;
     let mut stream = Stream {
+        selected_model: Some(options.model.clone()),
         activity: activity.clone(),
         ..Stream::default()
     };
@@ -1046,8 +1073,8 @@ mod stream_tests {
         assert_eq!(rows.len(), 2);
         assert!(rows[0].counts.is_none());
         assert_eq!(
-            rows[1].counts.as_ref().unwrap().reading().tokens(),
-            "Context 123 / 456 (26%)   ·   Output 0 tokens"
+            rows[1].counts.as_ref().unwrap().reading().breakdown(),
+            "123 of 456 context tokens   ·   0 output"
         );
         let raw = std::fs::read_to_string(&path)?;
         let last: Value = serde_json::from_str(raw.lines().last().unwrap())?;
