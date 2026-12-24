@@ -336,6 +336,10 @@ pub fn opencode_for_login() -> Account {
     probe(Some(Provider::OpenCode), false)
 }
 
+pub(crate) fn signed_out_json(out: &[u8]) -> bool {
+    serde_json::from_slice::<Value>(out).is_ok_and(|v| v["loggedIn"] == false)
+}
+
 fn probe(p: Option<Provider>, check_credentials: bool) -> Account {
     let (exe, args, _, _) = account(p);
     if process::executable(exe).is_err() {
@@ -374,7 +378,7 @@ fn probe(p: Option<Provider>, check_credentials: bool) -> Account {
                     _ => Account::Unverified,
                 };
             }
-            if serde_json::from_slice::<Value>(&out).is_ok_and(|v| v["loggedIn"] == false)
+            if signed_out_json(&out)
                 || status.contains("not logged in")
                 || status.contains("not authenticated")
                 || status.contains("not signed in")

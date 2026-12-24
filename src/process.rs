@@ -421,7 +421,12 @@ fn run_scoped(
             return Err(e);
         }
     };
-    if !status.success() {
+    // Claude Code exits 1 for a valid signed-out status response.
+    let signed_out = name == "claude"
+        && args == ["auth", "status"]
+        && status.code() == Some(1)
+        && crate::harness::signed_out_json(&stdout);
+    if !status.success() && !signed_out {
         bail!("{name} {status}  {}", diagnostic(&errors));
     }
     if let Some(w) = writer {

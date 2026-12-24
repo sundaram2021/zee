@@ -1148,6 +1148,20 @@ fn signed_out_json_is_not_a_connection() -> Result<()> {
     fs::set_permissions(&exe, fs::Permissions::from_mode(0o700))?;
     crate::process::TEST_BIN.with(|p| *p.borrow_mut() = Some(d.path().to_owned()));
     assert_eq!(harness::check(Some(Claude)), harness::Account::SignIn);
+    for (json, code, expected) in [
+        (
+            r#"{"loggedIn":false,"authMethod":"none"}"#,
+            1,
+            harness::Account::SignIn,
+        ),
+        (r#"{"loggedIn":false}"#, 2, harness::Account::Failed),
+        (r#"{"loggedIn":true}"#, 1, harness::Account::Failed),
+        ("invalid", 1, harness::Account::Failed),
+    ] {
+        fs::write(&exe, format!("#!/bin/sh\necho '{json}'\nexit {code}\n"))?;
+        assert_eq!(harness::check(Some(Claude)), expected);
+        assert!(!expected.can_send());
+    }
     fs::write(&exe, "#!/bin/sh\necho 'temporary failure' >&2\nexit 2\n")?;
     assert_eq!(harness::check(Some(Claude)), harness::Account::Failed);
     fs::write(&exe, "#!/bin/sh\necho 'Not authenticated' >&2\nexit 1\n")?;
