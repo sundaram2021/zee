@@ -1098,13 +1098,11 @@ fn chat(u: &mut Ui, x: i32, w: i32, h: i32) {
         &profile.model
     };
     let model_w = (w / 3).min(265);
-    let mut choose = button(
+    let mut choose = dropdown(
         x + 10,
         y + 58,
         model_w,
-        28,
-        &format!("Model: {model}   ▾"),
-        SOFT,
+        &format!("Model: {model}"),
         FG,
         |u| u.choose_model(u.provider),
     );
@@ -1114,13 +1112,11 @@ fn chat(u: &mut Ui, x: i32, w: i32, h: i32) {
         model
     ));
     let access = u.settings.access;
-    let mut permissions = button(
+    let mut permissions = dropdown(
         x + 17 + model_w,
         y + 58,
         166,
-        28,
-        &format!("Access: {}   ▾", access.name()),
-        SOFT,
+        &format!("Access: {}", access.name()),
         if access == Access::Full { ACCENT } else { FG },
         |u| u.choose_access(u.provider),
     );

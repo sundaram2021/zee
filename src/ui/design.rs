@@ -85,6 +85,31 @@ pub fn button(
     fg: Color,
     action: impl Fn(&mut Ui) -> Result<()> + Clone + Send + Sync + 'static,
 ) -> Button {
+    action_button(x, y, w, h, text, bg, fg, false, action)
+}
+
+pub fn dropdown(
+    x: i32,
+    y: i32,
+    w: i32,
+    text: &str,
+    fg: Color,
+    action: impl Fn(&mut Ui) -> Result<()> + Clone + Send + Sync + 'static,
+) -> Button {
+    action_button(x, y, w, 28, text, SOFT, fg, true, action)
+}
+
+fn action_button(
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    text: &str,
+    bg: Color,
+    fg: Color,
+    dropdown: bool,
+    action: impl Fn(&mut Ui) -> Result<()> + Clone + Send + Sync + 'static,
+) -> Button {
     let mark = match text {
         "Chat" => Some("Chat"),
         "Code" => Some("Code"),
@@ -155,7 +180,14 @@ pub fn button(
         let tw = draw::width(&txt).ceil() as i32;
         let ink = mark.filter(|_| tw + 27 <= b.w());
         let extra = if ink.is_some() { 22 } else { 0 };
-        let xx = b.x() + ((b.w() - tw - extra) / 2).max(3);
+        let trailing = if dropdown { 20 } else { 0 };
+        let xx = b.x() + ((b.w() - tw - extra - trailing) / 2).max(3);
+        if dropdown {
+            let cx = b.x() + b.w() - 14;
+            let cy = b.y() + b.h() / 2;
+            draw::draw_line(cx - 4, cy - 2, cx, cy + 2);
+            draw::draw_line(cx, cy + 2, cx + 4, cy - 2);
+        }
         if let Some(name) = ink {
             icons::draw(name, xx, b.y() + (b.h() - 16) / 2, 16, fg);
         }
@@ -163,7 +195,7 @@ pub fn button(
             &txt,
             xx + extra,
             b.y() + (b.h() + draw::height()) / 2 - draw::descent(),
-            b.x() + b.w() - xx - extra - 4,
+            b.x() + b.w() - xx - extra - trailing - 4,
         );
         draw::pop_clip();
     });
