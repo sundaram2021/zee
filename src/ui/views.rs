@@ -526,7 +526,7 @@ fn settings(u: &Ui, w: i32, h: i32) {
         &u.settings.editor_size.to_string(),
         14,
         FG,
-        MONO,
+        FONT,
     );
     rect(x, y + 242, 748, 1, 0, LINE);
     label(x, y + 262, 180, 27, "Accounts", 16, FG, BOLD);
@@ -789,7 +789,7 @@ fn nav(u: &Ui, w: i32, h: i32) {
         },
         12,
         SUB,
-        MONO,
+        FONT,
     );
     for (i, (name, page)) in [
         ("Chat", Page::Chat),
@@ -848,7 +848,7 @@ fn nav(u: &Ui, w: i32, h: i32) {
         } else {
             format!("{} / {}", chat.base, &chat.id[24..])
         };
-        label(w - 196, 14, 183, 34, &status, 13, SUB, MONO);
+        label(w - 196, 14, 183, 34, &status, 13, SUB, FONT);
     }
     rect(RAIL, 62, w - RAIL, 1, 0, LINE);
 }
