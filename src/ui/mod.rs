@@ -13,7 +13,7 @@ mod theme;
 mod views;
 use crate::{
     github::{self, Detail, Item},
-    harness::{self, ALL, Account, Provider},
+    harness::{self, ALL, Access, Account, Provider},
     process::Stop,
     workspace::{self, Chat, Repo},
 };
@@ -115,6 +115,9 @@ pub(crate) fn approve_opencode(data: &serde_json::Value, stop: &Stop) -> bool {
             .collect::<Vec<_>>()
             .join("\n")
     );
+    approve_once(Provider::OpenCode, details, stop)
+}
+pub(crate) fn approve_once(provider: Provider, details: String, stop: &Stop) -> bool {
     if details.is_empty() || details.len() > 1500 || details.chars().any(|c| c == '\0') {
         return false;
     }
@@ -128,7 +131,7 @@ pub(crate) fn approve_opencode(data: &serde_json::Value, stop: &Stop) -> bool {
         let allow = current
             && !cancelled.load(Ordering::Acquire)
             && confirm(
-                &format!("OpenCode requests permission\n\n{details}"),
+                &format!("{} requests permission\n\n{details}", provider.name()),
                 "Allow once",
             );
         let _ = tx.send(allow);
@@ -464,8 +467,9 @@ impl Ui {
     }
     fn save_settings(&mut self, next: Settings) -> Result<()> {
         workspace::save(&self.home.join("settings.json"), &next)?;
-        if self.settings.agents[Provider::OpenCode as usize].power
-            != next.agents[Provider::OpenCode as usize].power
+        if self.settings.access != next.access
+            || self.settings.agents[Provider::OpenCode as usize].power
+                != next.agents[Provider::OpenCode as usize].power
         {
             harness::opencode::release_async();
         }
@@ -861,6 +865,7 @@ impl Ui {
             return Ok(());
         }
         let input = read_range(&self.draft, 0, self.draft.length().min(32769));
+        self.settings.access.check(self.provider)?;
         ensure!(
             !input.trim().is_empty() && input.len() <= 32768,
             "Enter a message up to 32 KiB"
@@ -878,6 +883,22 @@ impl Ui {
             return self.prepare_chat(Some(input), Page::Chat, false);
         }
         let mut c = self.active()?;
+        let mut options = self.settings.agents[c.provider as usize].clone();
+        options.access = self.settings.access;
+        options.access.check(c.provider)?;
+        options.validate(c.provider)?;
+        if options.access == Access::Full
+            && !confirm(
+                &format!(
+                    "Full Access for this {} request?\n\n{}\n\nOnly continue for trusted work. Provider and organization rules still apply.",
+                    c.provider.name(),
+                    Access::full_scope(c.provider)
+                ),
+                "Allow this turn",
+            )
+        {
+            return Ok(());
+        }
         if c.title == "New chat" {
             let first = input.trim().lines().next().unwrap_or_default();
             c.title = match first {
@@ -911,7 +932,6 @@ impl Ui {
         self.busy = true;
         self.redraw = true;
         self.notice.clear();
-        let options = self.settings.agents[c.provider as usize].clone();
         let stop = Stop::default();
         self.stop = Some(stop.clone());
         let progress = self.activity.begin();

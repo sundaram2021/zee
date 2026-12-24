@@ -31,13 +31,26 @@ send(id=1,result={"userAgent":"Zee-test"})
 get("initialized")
 params=get("thread/start")
 (root/"selected-model").write_text(params.get("model", "default"))
-assert params["sandbox"]=="workspace-write" and params["ephemeral"] and params["approvalPolicy"]=="never"
+restricted = params["sandbox"] == "read-only"
+full = params["approvalPolicy"] == "on-request"
+assert params["ephemeral"] and not (restricted and full)
+assert params["sandbox"] in ("workspace-write", "read-only")
+assert params["approvalPolicy"] in ("never", "on-request")
 assert Path(params["cwd"]).resolve()==Path.cwd()
-send(id=2,result={"thread":{"id":"private-thread"}})
+send(id=2,result={"thread":{"id":"private-thread"}, "approvalPolicy":params["approvalPolicy"],
+                  "approvalsReviewer":params.get("approvalsReviewer", "auto_review"),
+                  "sandbox":{"type":"readOnly" if restricted else "workspaceWrite"}})
 p=get("turn/start")
 assert p["threadId"]=="private-thread"
-(root/"received").write_text(p["input"][0]["text"])
+text=p["input"][0]["text"]
+assert text.startswith("Restricted:" if restricted else "Full Access:" if full else "Default:")
+(root/"received").write_text(text)
 send(id=3,result={"turn":{"id":"t1","status":"inProgress"}})
+if full:
+    send(method="item/commandExecution/requestApproval",id=4,params=dict(
+        threadId="private-thread",turnId="t1",command="cargo test",cwd=str(Path.cwd())))
+    assert json.loads(input()) == {"id":4,"result":{"decision":"decline"}}
+    (root/"declined").touch()
 if (root/"quota-next").exists():
     (root/"quota-next").unlink()
     event("turn/completed",turn={"id":"t1","status":"failed","error":{

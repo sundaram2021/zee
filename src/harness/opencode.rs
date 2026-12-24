@@ -19,6 +19,7 @@ pub enum Power {
 }
 
 struct Server {
+    access: Access,
     dir: PathBuf,
     lease: Lease,
     agent: ureq::Agent,
@@ -79,6 +80,7 @@ impl Server {
         let old = IDLE.lock().unwrap().take();
         if let Some(server) = old
             && options.power != Power::Eco
+            && server.access == options.access
             && server.dir == dir
             && server.lease.resume(stop, options.seconds())
         {
@@ -110,6 +112,7 @@ impl Server {
             .build()
             .into();
         Ok(Self {
+            access: options.access,
             dir: dir.to_owned(),
             lease,
             agent,
@@ -162,7 +165,7 @@ struct Bookmark {
     offset: u64,
     model: String,
     effort: String,
-    plan: bool,
+    access: Access,
 }
 fn safe_id(id: &str) -> bool {
     !id.is_empty()
@@ -171,12 +174,34 @@ fn safe_id(id: &str) -> bool {
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
 }
-fn verified(value: &Value, dir: &Path, chat: &Chat) -> bool {
+fn restricted_rules() -> Value {
+    // Session rules have the last word. Never add an allow that could override a user denial.
+    Value::Array(
+        [
+            "edit",
+            "shell",
+            "execute",
+            "subagent",
+            "skill",
+            "webfetch",
+            "websearch",
+            "*_*",
+        ]
+        .map(|action| json!({"action":action,"resource":"*","effect":"deny"}))
+        .into(),
+    )
+}
+fn verified(value: &Value, dir: &Path, chat: &Chat, access: Access) -> bool {
     value["location"]["directory"]
         .as_str()
         .and_then(|path| fs::canonicalize(path).ok())
         .is_some_and(|p| dir.canonicalize().is_ok_and(|root| p == root))
         && value["metadata"]["zeeChat"] == chat.id
+        && if access == Access::Restricted {
+            value["agent"] == "plan" && value["permissions"] == restricted_rules()
+        } else {
+            value["agent"] == "build"
+        }
 }
 pub struct Session {
     server: Server,
@@ -196,7 +221,7 @@ impl Session {
         if let Some(old) = prior
             && old.model == opt.model
             && old.effort == opt.effort
-            && old.plan == opt.plan
+            && old.access == opt.access
             && old.offset > 0
             && fs::metadata(repo.log(chat)).is_ok_and(|m| m.len() >= old.offset)
             && safe_id(&old.id)
@@ -205,8 +230,9 @@ impl Session {
             let existing = server.json(&format!("session/{}", old.id), None)?;
             if !existing.is_null() {
                 ensure!(
-                    existing["data"]["id"] == old.id && verified(&existing["data"], dir, chat),
-                    "OpenCode session belongs to another chat or directory"
+                    existing["data"]["id"] == old.id
+                        && verified(&existing["data"], dir, chat, opt.access),
+                    "OpenCode session did not confirm the chat, directory or access policy"
                 );
                 return Ok(Self {
                     server,
@@ -219,9 +245,12 @@ impl Session {
         let mut payload = json!({
             "location": {"directory": dir},
             "title": format!("Zee · {}",chat.id),
-            "agent": if opt.plan {"plan"}else{"build"},
+            "agent": if opt.access == Access::Restricted {"plan"}else{"build"},
             "metadata": {"zeeChat":chat.id}
         });
+        if opt.access == Access::Restricted {
+            payload["permissions"] = restricted_rules();
+        }
         if let Some((provider, name)) = opt.model.split_once('/') {
             payload["model"] = json!({"providerID":provider,"id":name});
             if !opt.effort.is_empty() && opt.effort != "default" {
@@ -233,8 +262,8 @@ impl Session {
             .as_str()
             .context("OpenCode returned no session")?;
         ensure!(
-            safe_id(id) && id.starts_with("ses_") && verified(&new["data"], dir, chat),
-            "Invalid OpenCode session or worktree"
+            safe_id(id) && id.starts_with("ses_") && verified(&new["data"], dir, chat, opt.access),
+            "OpenCode did not confirm the session, worktree or access policy. Check your OpenCode 2 version."
         );
         Ok(Self {
             server,
@@ -355,7 +384,8 @@ impl Session {
                         .filter(|s| safe_id(s))
                         .context("Bad permission ID")?;
                     activity.mark(Step::Permission);
-                    let allow = crate::ui::approve_opencode(data, stop);
+                    let allow = self.server.access == Access::Full
+                        && crate::ui::approve_opencode(data, stop);
                     activity.mark(Step::Waiting);
                     let reply = json!({"decision":if allow{"once"}else{"reject"}});
                     self.server
@@ -401,7 +431,7 @@ impl Session {
             offset: fs::metadata(log)?.len(),
             model: opt.model.clone(),
             effort: opt.effort.clone(),
-            plan: opt.plan,
+            access: opt.access,
         };
         workspace::save(&self.path, &entry)?;
         let timeout = match opt.power {

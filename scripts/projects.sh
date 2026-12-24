@@ -101,7 +101,11 @@ sleep .2
 xdotool key Return
 sleep .35
 xdotool windowfocus "$win"
-click 876 429 # plan
+click 876 429 # access
+popup=$(timeout 6 xdotool search --sync --onlyvisible --name '^Agent access$'|tail -1)
+xdotool windowfocus "$popup" key Return
+sleep .35
+xdotool windowfocus "$win"
 click 876 502 # extended
 click 876 575 # duration
 python3 - "$ZEE_DATA/settings.json" <<'PY'
@@ -109,8 +113,8 @@ import sys,json
 s=json.load(open(sys.argv[1]))
 assert not s["line_numbers"],s
 p=s["agents"][0]
-assert p["effort"]=="high" and p["plan"] and p["extended"] and p["duration"]=="FourHours",s
-assert not s["agents"][1]["plan"]
+assert p["effort"]=="high" and p["extended"] and p["duration"]=="FourHours",s
+assert s["access"]=="Restricted" and all("plan" not in a for a in s["agents"])
 PY
 click 940 135 # worktrees
 echo 'preserve' > "$(dirname "$tree")/untracked"

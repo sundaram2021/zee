@@ -150,8 +150,15 @@ grep -q 'I found the entry point' "$ZEE_DATA"/repo-*/*.jsonl
 accept_dialog() {
     dialog_id=$(xwininfo -root -tree | awk '/Zee .*Review/ && /[0-9]+x[0-9]+[+]/ { print $1; exit }')
     test -n "$dialog_id"
-    xdotool windowfocus "$dialog_id" key Return
+    xdotool windowfocus "$dialog_id" key "${1:-Return}"
     sleep .5
+    xdotool windowfocus "$win"
+}
+access() {
+    click_zee 621 684
+    picker=$(timeout 5 xdotool search --sync --onlyvisible --name '^Agent access$' | tail -1)
+    xdotool windowfocus "$picker" key "$@" Return
+    sleep .35
     xdotool windowfocus "$win"
 }
 handoff() {
@@ -174,14 +181,23 @@ grep -q 'handoff received by Google' "$base/native-prompt"
 grep -q 'handoff received by Claude' "$base/native-prompt"
 grep -q 'found the entry point' "$base/native-prompt"
 # Exercise one-time permissions through the native confirmation dialog.
+access Down Down
 click_zee 340 650
 xdotool type --delay 8 'approve'
 xdotool key ctrl+Return
+sleep .35
+accept_dialog Escape
+grep -q '^Default:' "$base/native-prompt"
+xdotool key ctrl+Return
+sleep .35
+accept_dialog
+grep -q '^Full Access:' "$base/native-prompt"
 sleep .8
 accept_dialog
 sleep .4
 test "$(grep -c 'OpenCode received' "$ZEE_DATA"/repo-*/*.jsonl)" = 2
 test ! -e "$base/native.pid"
+access Down
 # Toggle live activity while the agent is working. The worktree, pending
 # draft and shared context must survive, with private events excluded.
 click_zee 340 650
@@ -265,6 +281,23 @@ xdotool key ctrl+Return
 sleep .8
 test "$(grep -c 'Typed during streaming' "$ZEE_DATA"/repo-*/*.jsonl)" -eq 2
 echo "Verified model selection, burst typing, quota failure and retry"
+access
+click_zee 340 650
+xdotool type 'Inspect only'
+xdotool key ctrl+Return
+sleep .8
+grep -q '^Restricted:' "$base/received"
+access Down Down
+click_zee 340 650
+xdotool type 'Ask before commands'
+xdotool key ctrl+Return
+sleep .35
+accept_dialog
+accept_dialog Escape
+test -e "$base/declined"
+grep -q '^Full Access:' "$base/received"
+access Down
+echo "Verified Restricted and Full Access, cancelled send, allowed and declined actions"
 click_zee 387 32
 click_zee 279 139 # parent
 click_zee 279 139 # src/
@@ -328,6 +361,35 @@ kill -0 "$pid"
 echo end > "$base/phase"
 wait "$meter"
 meter=""
+kill "$pid"
+wait "$pid" || true
+pid=""
+# Reopen the same profile after selecting Full Access. A fresh message must
+# use the read-only sandbox without needing to change anything in the UI.
+reopen() {
+    target/release/zee &
+    pid=$!
+    win=$(timeout 12 xdotool search --sync --onlyvisible --name '^Zee$' | tail -1)
+    xdotool windowfocus "$win"
+    sleep .8
+}
+reopen
+access Down Down
+grep -q '"Full"' "$ZEE_DATA/settings.json"
+kill "$pid"
+wait "$pid" || true
+reopen
+rm -f "$base/received"
+click_zee 340 650
+xdotool type 'Inspect after restart'
+xdotool key ctrl+Return
+for _ in {1..60}; do
+    if test -s "$base/received"; then break; fi
+    sleep .1
+done
+grep -q '^Restricted:' "$base/received"
+grep -q 'Inspect after restart' "$base/received"
+echo "Verified restart drops Full Access"
 kill "$pid"
 wait "$pid" || true
 pid=""

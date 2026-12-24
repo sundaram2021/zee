@@ -1061,9 +1061,7 @@ fn chat(u: &mut Ui, x: i32, w: i32, h: i32) {
     rect(x, y, w, 137, 16, LINE);
     rect(x + 1, y + 1, w - 2, 135, 15, TILE);
     let profile = &u.settings.agents[u.provider as usize];
-    let mut status = if profile.plan {
-        "Plan only".to_owned()
-    } else if chat.as_ref().is_some_and(|c| !c.notes.is_empty()) {
+    let mut status = if chat.as_ref().is_some_and(|c| !c.notes.is_empty()) {
         "Pinned notes".into()
     } else {
         String::new()
@@ -1089,7 +1087,22 @@ fn chat(u: &mut Ui, x: i32, w: i32, h: i32) {
         u.provider.name(),
         model
     ));
+    let access = u.settings.access;
+    let mut permissions = button(
+        x + 17 + model_w,
+        y + 58,
+        166,
+        28,
+        &format!("Access: {}   ▾", access.name()),
+        SOFT,
+        if access == Access::Full { ACCENT } else { FG },
+        |u| u.choose_access(u.provider),
+    );
+    permissions.set_tooltip(
+        "Access across all agents and chats. Full Access requires confirmation for every send.",
+    );
     if u.busy {
+        permissions.deactivate();
         choose.deactivate();
     }
     let item = &profile.effort;
@@ -1154,11 +1167,11 @@ fn chat(u: &mut Ui, x: i32, w: i32, h: i32) {
     } else {
         "Ctrl + Enter"
     };
-    if !status.is_empty() {
+    if !status.is_empty() && w - model_w > 444 {
         label(
-            x + 22 + model_w,
+            x + 192 + model_w,
             y + 63,
-            w - 215 - model_w,
+            w - 385 - model_w,
             20,
             &status,
             12,

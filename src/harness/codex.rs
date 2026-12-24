@@ -3,6 +3,28 @@
 use super::*;
 use crate::process::rpc::Peer;
 
+fn command_details(p: &Value) -> Option<String> {
+    if !p["networkApprovalContext"].is_null()
+        || !p["additionalPermissions"].is_null()
+        || (!p["availableDecisions"].is_null()
+            && !p["availableDecisions"]
+                .as_array()?
+                .iter()
+                .any(|d| d == "accept"))
+    {
+        return None;
+    }
+    let command = p["command"].as_str()?;
+    let cwd = p["cwd"].as_str()?;
+    if command.trim().is_empty() || cwd.trim().is_empty() {
+        return None;
+    }
+    Some(format!(
+        "Run outside the sandbox?\nDirectory: {}\nCommand: {}",
+        p["cwd"], p["command"]
+    ))
+}
+
 pub struct Session {
     peer: Peer,
     thread: String,
@@ -31,13 +53,29 @@ impl Session {
         peer.send(json!({"method":"initialize","id":1,"params":{"clientInfo":{"name":"zee","title":"Zee","version":env!("CARGO_PKG_VERSION")}}}))?;
         reply(&peer, 1)?;
         peer.send(json!({"method":"initialized","params":{}}))?;
-        let mut params = json!({"cwd":dir,"ephemeral":true,"approvalPolicy":"never",
-            "sandbox":if options.plan {"read-only"} else {"workspace-write"}});
+        let mut params = json!({"cwd":dir,"ephemeral":true,
+            "approvalPolicy": if options.access == Access::Full {"on-request"} else {"never"},
+            "sandbox":options.access.sandbox()});
+        if options.access == Access::Full {
+            params["approvalsReviewer"] = json!("user");
+        }
         if !options.model.is_empty() {
             params["model"] = json!(options.model);
         }
         peer.send(json!({"id":2,"method":"thread/start","params":params}))?;
         let result = reply(&peer, 2)?;
+        let sandbox = result["sandbox"]["type"].as_str();
+        ensure!(
+            match options.access {
+                Access::Restricted => sandbox == Some("readOnly"),
+                Access::Default => matches!(sandbox, Some("workspaceWrite" | "readOnly")),
+                Access::Full =>
+                    sandbox == Some("workspaceWrite")
+                        && result["approvalPolicy"] == "on-request"
+                        && result["approvalsReviewer"] == "user",
+            },
+            "Codex did not confirm the selected access policy. Check your CLI version and settings."
+        );
         let thread = result["thread"]["id"]
             .as_str()
             .filter(|s| !s.is_empty())
@@ -50,6 +88,7 @@ impl Session {
         &self,
         input: &str,
         options: &Options,
+        stop: &Stop,
         activity: &Activity,
         mut emit: impl FnMut(&str) -> Result<()>,
     ) -> Result<()> {
@@ -80,6 +119,19 @@ impl Session {
                 continue;
             }
             if v.get("id").is_some() && v.get("method").is_some() {
+                if v["method"] == "item/commandExecution/requestApproval" {
+                    let allow = options.access == Access::Full
+                        && p["threadId"] == self.thread
+                        && turn.as_ref().is_some_and(|t| p["turnId"] == *t)
+                        && command_details(p).is_some_and(|details| {
+                            activity.mark(Step::Permission);
+                            let approved = crate::ui::approve_once(Provider::Codex, details, stop);
+                            activity.mark(Step::Waiting);
+                            approved
+                        });
+                    self.peer.send(json!({"id":v["id"],"result":{"decision":if allow {"accept"} else {"decline"}}}))?;
+                    continue;
+                }
                 self.peer.send(json!({"id":v["id"],"error":{"code":-32601,"message":"Unsupported client request"}}))?;
                 continue;
             }
@@ -178,6 +230,18 @@ impl Output {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_offer_plain_one_time_command_approvals() {
+        let mut p =
+            json!({"command":"cargo test","cwd":"/work","availableDecisions":["accept","decline"]});
+        assert!(command_details(&p).unwrap().contains("cargo test"));
+        p["networkApprovalContext"] = json!({"host":"example.invalid"});
+        assert!(command_details(&p).is_none());
+        p["networkApprovalContext"] = Value::Null;
+        p["availableDecisions"] = json!(["acceptForSession"]);
+        assert!(command_details(&p).is_none());
+        assert!(command_details(&json!({"command":"cargo test"})).is_none());
+    }
     #[test]
     fn streams_deltas_and_only_the_missing_final_suffix() -> Result<()> {
         let mut out = Output::default();

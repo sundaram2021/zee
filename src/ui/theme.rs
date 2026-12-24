@@ -27,6 +27,7 @@ impl Theme {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub(super) struct Settings {
+    pub access: Access,
     pub theme: Theme,
     #[serde(deserialize_with = "read_agents")]
     pub agents: [harness::Options; ALL.len()],
@@ -47,6 +48,7 @@ fn read_agents<'de, D: serde::Deserializer<'de>>(
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            access: Access::Default,
             theme: Theme::System,
             agents: Default::default(),
             recent_models: Default::default(),
@@ -60,10 +62,18 @@ impl Default for Settings {
 }
 impl Settings {
     pub fn load(home: &Path) -> Self {
-        let mut value: Self = fs::read(home.join("settings.json"))
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default();
+        let restricted = || Self {
+            access: Access::Restricted,
+            ..Self::default()
+        };
+        let mut value: Self = match fs::read(home.join("settings.json")) {
+            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|_| restricted()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Self::default(),
+            Err(_) => restricted(),
+        };
+        if value.access == Access::Full || value.agents.iter().any(|a| a.legacy_plan) {
+            value.access = Access::Restricted;
+        }
         value.editor_size = value.editor_size.clamp(12, 22);
         value
     }
@@ -209,6 +219,22 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn restart_never_restores_elevated_access() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let file = dir.path().join("settings.json");
+        assert_eq!(Settings::load(dir.path()).access, Access::Default);
+        for raw in [
+            r#"{"access":"Full"}"#,
+            r#"{"access":"Restricted"}"#,
+            r#"{"access":"unknown"}"#,
+            "{",
+        ] {
+            fs::write(&file, raw)?;
+            assert_eq!(Settings::load(dir.path()).access, Access::Restricted);
+        }
+        Ok(())
+    }
+    #[test]
     fn three_agent_profiles_migrate_to_eco() -> Result<()> {
         let dir = tempfile::tempdir()?;
         fs::write(
@@ -218,7 +244,8 @@ mod tests {
         let s = Settings::load(dir.path());
         assert_eq!(s.theme, Theme::Dark);
         assert_eq!(s.agents[0].model, "custom");
-        assert!(s.agents[1].plan && s.agents[2].extended);
+        assert_eq!(s.access, Access::Restricted);
+        assert!(s.agents[2].extended);
         assert_eq!(s.agents[3].power, harness::opencode::Power::Eco);
         Ok(())
     }

@@ -356,6 +356,48 @@ esac"#
         Ok(())
     }
     #[test]
+    fn restricted_rejects_unsupported_or_unconfirmed_policies_before_prompt() -> Result<()> {
+        let (d, repo) = fixture()?;
+        let mut chat = repo.create("policy", Antigravity)?;
+        stub(d.path(), "agy", "touch unexpected")?;
+        stub(
+            d.path(),
+            "codex",
+            r#"
+read -r _
+echo '{"id":1,"result":{}}'
+read -r _
+read -r thread
+echo "$thread" | grep -q read-only
+echo '{"id":2,"result":{"thread":{"id":"chat"},"sandbox":{"type":"workspaceWrite"}}}'
+read -r _ && touch unexpected
+"#,
+        )?;
+        for (p, reason) in [
+            (Antigravity, "not a permission boundary"),
+            (Codex, "did not confirm"),
+        ] {
+            chat.provider = p;
+            let err = harness::run_turn(
+                &repo,
+                &chat,
+                "inspect",
+                &Stop::default(),
+                &harness::Options {
+                    access: harness::Access::Restricted,
+                    ..Default::default()
+                },
+                &Default::default(),
+                |_| {},
+            )
+            .unwrap_err();
+            assert!(err.to_string().contains(reason), "{err}");
+            assert!(!repo.tree(&chat).join("unexpected").exists());
+            assert!(harness::history(&repo.log(&chat))?.0.is_empty());
+        }
+        Ok(())
+    }
+    #[test]
     fn interrupted_codex_never_replays_or_commits_partial_text() -> Result<()> {
         let (d, r) = fixture()?;
         let chat = r.create("chat", Codex)?;
@@ -368,7 +410,7 @@ read -r _
 echo '{"id":1,"result":{}}'
 read -r _
 read -r _
-echo '{"id":2,"result":{"thread":{"id":"chat"}}}'
+echo '{"id":2,"result":{"thread":{"id":"chat"},"sandbox":{"type":"workspaceWrite"}}}'
 read -r _
 echo once >> turn_count
 echo '{"id":3,"result":{"turn":{"id":"t"}}}'
@@ -411,7 +453,7 @@ echo '{"id":1,"result":{}}'
 read -r ready
 read -r thread
 echo "$thread"|grep -q workspace-write
-echo '{"id":2,"result":{"thread":{"id":"chat"}}}'
+echo '{"id":2,"result":{"thread":{"id":"chat"},"sandbox":{"type":"workspaceWrite"}}}'
 read -r prompt
 echo "$prompt"|grep -q 'first task'
 echo edited > file.rs
@@ -424,7 +466,7 @@ echo '{"method":"turn/completed","params":{"threadId":"chat","turn":{"id":"t","s
             d.path(),
             "claude",
             r#"
-test "$*" = '-p --no-session-persistence --output-format stream-json --verbose --permission-mode acceptEdits'
+test "$*" = '-p --no-session-persistence --output-format stream-json --verbose --permission-mode default'
 test "$(cat file.rs)" = edited
 grep -q 'Codex reply'
 echo '{"type":"assistant","message":{"content":[{"type":"text","text":"Claude reply"}]}}'
@@ -1117,11 +1159,42 @@ fn opencode_native_failures_stop_and_context_integrity() -> Result<()> {
             Step::Writing
         ]
     );
-    let prompt = fs::read_to_string(d.path().join("native-prompt"))?;
+    let marker = d.path().join("native-prompt");
+    let prompt = fs::read_to_string(&marker)?;
     assert!(prompt.contains("pinned work"));
     for hidden in ["unfinished", "partial", "private", "unrelated", "sk-proj-"] {
         assert!(!prompt.contains(hidden));
     }
+    let restricted = || {
+        harness::run_turn(
+            &repo,
+            &chat,
+            "inspect",
+            &Stop::default(),
+            &harness::Options {
+                access: harness::Access::Restricted,
+                ..Default::default()
+            },
+            &Default::default(),
+            |_| {},
+        )
+    };
+    restricted()?;
+    let mut session: serde_json::Value = serde_json::from_slice(&fs::read(&data)?)?;
+    assert_eq!(session["agent"], "plan");
+    assert!(
+        session["permissions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["action"] == "shell" && r["effect"] == "deny")
+    );
+    assert!(fs::read_to_string(&marker)?.starts_with("Restricted:"));
+    session["permissions"] = serde_json::json!([]);
+    save(&data, &session)?;
+    fs::remove_file(&marker)?;
+    assert!(restricted().is_err());
+    assert!(!marker.exists());
     process::TEST_BIN.with(|p| *p.borrow_mut() = None);
     Ok(())
 }

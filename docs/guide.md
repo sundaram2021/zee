@@ -97,13 +97,34 @@ The reply header shows reported context tokens / window size, output tokens and 
 
 ![Expanded activity for a scripted Codex reply](activity.png)
 
+### Agent access
+
+Choose **Access** beside **Model** or in **Settings → Agents**. This choice applies across chats and agents. Switching agents does not change it. **Full Access** asks for confirmation on every send, including retries. Cancel keeps your draft. Restarting with Full Access, upgrading from any Plan profile or loading damaged settings selects **Restricted**. New installations start on **Default**.
+
+Zee adds a short instruction to every turn and separately sets native controls:
+
+| Mode | What Zee asks the agent to do |
+| --- | --- |
+| Restricted | Inspect and explain. Propose changes without editing, running mutating commands or requesting more access. |
+| Default | Make focused changes, run relevant checks and report blocked steps. |
+| Full Access | Use permitted tools to complete and verify this request. Respect approvals and stop before destructive or external actions. |
+
+| Agent | Restricted | Default | Full Access |
+| --- | --- | --- | --- |
+| [Codex](https://developers.openai.com/codex/app-server/) | Read-only sandbox. App-server must confirm it. | Workspace writes, no escalation. | Same sandbox, plus individual command approval requests. Only accept a command if you trust it outside the sandbox. Not available with `ZEE_CODEX_EXEC`. |
+| [Claude Code](https://code.claude.com/docs/en/cli-reference) | Plan mode with Read, Glob and Grep built-ins and MCP tools denied. | Native default permission checks instead of automatic edits. | [acceptEdits](https://code.claude.com/docs/en/permission-modes) permits edits and common filesystem commands without prompting. |
+| [Antigravity](https://antigravity.google/docs/cli/modes/) | Unavailable: the CLI adds a planning instruction, not an enforceable read-only policy. Switch agents to inspect. | Configured CLI mode, which may already allow edits and commands. | Explicit accept-edits mode. [Command rules](https://antigravity.google/docs/permissions/) still apply. |
+| [OpenCode 2](https://opencode.ai/docs/permissions/) | Plan agent plus verified [session denials](https://opencode.ai/docs/server/) for edits, shell, code execution, subagents, skills, web tools and underscore-named actions including MCP. | Build agent. Zee rejects extra permission requests. | Build with one-time approval dialogs for extra permissions. |
+
+**Full Access is not a policy bypass.** There is no blanket approval. Headless CLIs may refuse interactive steps. OpenCode Build can already access paths outside the checkout under its own defaults. Restricted limits native tools, not all local processes, hooks or third-party plugins. It does not prevent the agent from receiving chat history or sending project data to its provider. Review your CLI configuration and only use trusted projects.
+
 ### OpenCode 2
 
 **Connect** opens the provider picker in a terminal using the installed executable. Choose an integration, finish signing in, then return to Zee. Use **Check** if the account status hasn’t refreshed. Zee checks for a saved integration separately from the CLI installation. A locally configured model can work without a saved login.
 
 Zee searches PATH and common user install folders, including `~/.opencode/bin`, npm, pnpm, Bun, Scoop and WinGet. On Windows, restart Zee if you just installed OpenCode. If Zee reports OpenCode 1, you can still sign in, but the native chat API needs OpenCode 2.
 
- In **Settings → Agents → OpenCode**, keep the default or enter a `provider/model` and a supported effort variant. **Plan** uses the plan agent. **Work on files** uses build.
+In **Settings → Agents → OpenCode**, keep the default or enter a `provider/model` and a supported effort variant. Changing [access](#agent-access) releases the warm server and prevents reusing a session from a different mode.
 
 | Power setting | When the private server closes |
 | --- | --- |
@@ -115,7 +136,7 @@ Zee starts the installed binary on demand using the [native v2 API](https://open
 
 Each chat has its own OpenCode session ID and journal offset. On return, Zee checks the session and checkout, then supplies intervening messages, pinned notes and Git status. A missing session, failed turn or change of model, effort or mode starts a fresh session from bounded history.
 
-Zee prompts for individual permissions. Interactive forms require a new prompt. OpenCode maintains its own history and may keep [file snapshots](https://opencode.ai/docs/snapshots/) after worktree removal.
+Interactive forms require a new prompt. OpenCode maintains its own history and may keep [file snapshots](https://opencode.ai/docs/snapshots/) after worktree removal.
 
 ## Edit and review
 
@@ -155,7 +176,7 @@ Choose a profile under **Settings → Agents**. Changes apply on the next reques
 | --- | --- |
 | Model | Choose a CLI-supported ID or alias, or select Provider default to reset. |
 | Reasoning effort | Higher settings can take longer and consume more quota. Zee reports unsupported options and never silently changes providers. |
-| Mode | Choose **Work on files** or **Plan**. Plan requests Codex read-only, Claude plan mode, Antigravity plan mode or the OpenCode plan agent. |
+| Access | [Restricted, Default or Full Access](#agent-access). Shared across profiles and unaffected by Reset agent. |
 | Shared history | Standard or Extended sets the [handoff budget](#switch-agents). The model’s own limits still apply. |
 | Run time | One hour, four hours or Until stopped. |
 
@@ -191,7 +212,7 @@ The file picker searches tracked and non-ignored untracked paths on demand. In p
 
 Zee has no built-in telemetry. The selected agent can read files, run commands and send data to its provider. Check the CLI configuration, plugins, permissions and project trust settings before starting. Worktrees separate checkouts. They provide no security sandbox.
 
-Zee uses Codex workspace-write, Claude acceptEdits and Antigravity’s configured headless policy for file work. Some tools may be unavailable without interaction. Zee filters common provider and GitHub credential variables from unrelated children. Shell profiles, credentials on disk and provider tools remain accessible according to OS permissions.
+Review [agent access](#agent-access) before sending a request. Zee filters common provider and GitHub credential variables from unrelated children. Shell profiles, credentials on disk and provider tools remain accessible according to OS permissions.
 
 Plain-text messages, metadata and linked checkouts live under `zee-native` in your local data directory. Protect this directory and its backups.
 

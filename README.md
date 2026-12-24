@@ -63,6 +63,8 @@ You need [Git](https://git-scm.com/downloads) and **one** [coding agent](#coding
 > [!IMPORTANT]
 > A worktree separates files, not permissions. Agents can run commands as you and send project data to their providers. Review [permissions and local storage](docs/guide.md#privacy-and-local-data) before starting.
 
+On `main`, choose **Access** beside **Model** to inspect with **Restricted**, work with **Default**, or confirm **Full Access** for each request. [Compare the four agents’ controls and limits](docs/guide.md#agent-access).
+
 ## Coding agents
 
 | Agent | Setup | How Zee runs it on `main` |

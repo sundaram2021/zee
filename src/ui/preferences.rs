@@ -10,6 +10,36 @@ pub(super) enum Section {
     Worktrees,
 }
 impl Ui {
+    pub(super) fn choose_access(&mut self, p: Provider) -> Result<()> {
+        self.idle()?;
+        let modes = [Access::Restricted, Access::Default, Access::Full];
+        let rows = modes.map(|mode| {
+            format!(
+                "{} · {}",
+                mode.name(),
+                match mode {
+                    Access::Restricted if mode.check(p).is_err() => "Unavailable for this agent",
+                    Access::Restricted => "Inspect and plan only",
+                    Access::Default => "Work with standard permissions",
+                    Access::Full if mode.check(p).is_err() => "Requires Codex app-server",
+                    Access::Full => "Confirm each send · resets on restart",
+                }
+            )
+        });
+        let Some(choice) = picker::select("Agent access", rows.to_vec()) else {
+            return Ok(());
+        };
+        let Some(index) = rows.iter().position(|row| row == &choice) else {
+            return Ok(());
+        };
+        let access = modes[index];
+        access.check(p)?;
+        self.save_settings(Settings {
+            access,
+            ..self.settings.clone()
+        })
+    }
+
     pub(super) fn choose_model(&mut self, p: Provider) -> Result<()> {
         self.idle()?;
         let i = p as usize;
@@ -277,9 +307,9 @@ fn agents(u: &Ui, x: i32, y: i32) {
             effort,
         ),
         (
-            "Mode",
-            "Plan requests analysis without edits.",
-            if s.plan { "Plan" } else { "Work on files" },
+            "Access · all agents",
+            "Full Access asks before each turn. Restricted limits tools.",
+            u.settings.access.name(),
         ),
         (
             "Shared history",
@@ -322,7 +352,7 @@ fn agents(u: &Ui, x: i32, y: i32) {
                     };
                     opt.effort = choice;
                 }
-                2 => opt.plan = !opt.plan,
+                2 => return u.choose_access(p),
                 3 => opt.extended = !opt.extended,
                 _ => {
                     opt.duration = match opt.duration {
