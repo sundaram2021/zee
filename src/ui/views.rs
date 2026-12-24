@@ -273,13 +273,29 @@ fn setup(u: &Ui, w: i32, h: i32) {
         Ui::toggle_settings,
     );
     rect(x, y + 66, 880, 1, 0, LINE);
-    label(x, y + 95, 328, 40, "Open a project", 23, FG, BOLD);
+    let project = dir
+        .and_then(|path| path.file_name())
+        .map(|name| name.to_string_lossy());
+    label(
+        x,
+        y + 95,
+        328,
+        40,
+        project.as_deref().unwrap_or("Open a project"),
+        23,
+        FG,
+        BOLD,
+    );
     label(
         x,
         y + 136,
         336,
         24,
-        "Start with a folder or a GitHub repository.",
+        if dir.is_some() {
+            "Project selected. Or choose another below."
+        } else {
+            "Start with a folder or a GitHub repository."
+        },
         14,
         SUB,
         FONT,
@@ -346,13 +362,13 @@ fn setup(u: &Ui, w: i32, h: i32) {
             }
         });
     }
-    label(rx, y + 95, rw, 40, "Connect your tools", 23, FG, BOLD);
+    label(rx, y + 95, rw, 40, "Choose one agent", 23, FG, BOLD);
     label(
         rx,
         y + 136,
         rw,
         24,
-        "Choose an agent now or sign in later from Settings.",
+        "Check a sign-in now or later in chat. GitHub is optional.",
         14,
         SUB,
         FONT,
@@ -410,7 +426,20 @@ fn settings(u: &Ui, w: i32, h: i32) {
     let x = (w - 748) / 2;
     let y = (h - 564) / 2;
     rect(0, 0, w, h, 0, BG);
-    button(x - 4, y, 84, 34, "Back", SIDE, FG, Ui::toggle_settings);
+    button(
+        x - 4,
+        y,
+        96,
+        34,
+        if u.page == Page::Chat {
+            "To chat"
+        } else {
+            "Back"
+        },
+        SIDE,
+        FG,
+        Ui::toggle_settings,
+    );
     label(x + 105, y - 2, 340, 38, "Settings", 23, FG, BOLD);
     if preferences::body(u, x, y) {
         return;
@@ -844,7 +873,10 @@ fn suggestions(u: &Ui, x: i32, w: i32, available: i32) {
         y + 43,
         width,
         25,
-        &format!("Start in {name} with {}", u.provider.name()),
+        &format!(
+            "Pick a draft or write your own, then send to {} in {name}.",
+            u.provider.name()
+        ),
         14,
         SUB,
         FONT,
@@ -918,6 +950,57 @@ fn suggestions(u: &Ui, x: i32, w: i32, available: i32) {
     }
 }
 
+fn agent_setup(u: &Ui, x: i32) {
+    let provider = u.provider;
+    let name = provider.name();
+    let (status, color) = match u.accounts[provider as usize + 1] {
+        Account::Connected => ("connected", MINT),
+        Account::Configured => ("using config", SUB),
+        Account::Checking => ("checking…", SUB),
+        Account::Unchecked => {
+            button(
+                x,
+                83,
+                216,
+                34,
+                &format!("Check {name}"),
+                TINT,
+                ACCENT,
+                move |u| {
+                    u.idle()?;
+                    u.check_on_demand(provider, |_| Ok(()));
+                    Ok(())
+                },
+            )
+            .set_tooltip("Check your sign-in without sending a message");
+            return;
+        }
+        Account::Missing | Account::Legacy | Account::SignIn => {
+            button(
+                x,
+                83,
+                216,
+                34,
+                &format!("Set up {name}"),
+                TINT,
+                ACCENT,
+                Ui::toggle_settings,
+            );
+            return;
+        }
+    };
+    label(
+        x,
+        83,
+        216,
+        34,
+        &format!("{name} · {status}"),
+        14,
+        color,
+        FONT,
+    );
+}
+
 fn chat(u: &mut Ui, x: i32, w: i32, h: i32) {
     let chat = u.chat().ok();
     let done = chat.as_ref().is_some_and(|c| c.done);
@@ -926,6 +1009,9 @@ fn chat(u: &mut Ui, x: i32, w: i32, h: i32) {
         .map(|c| c.title.as_str())
         .unwrap_or("New chat");
     label(x, 83, w - 236, 33, title, 17, FG, BOLD);
+    if chat.is_none() && !u.busy {
+        agent_setup(u, x + w - 216);
+    }
     if chat.is_some() && !done && !u.busy {
         button(x + w - 216, 83, 112, 34, "Pin notes", TILE, SUB, |u| {
             u.idle()?;

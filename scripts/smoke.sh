@@ -72,8 +72,12 @@ echo "interactive" > "$base/phase"
 test ! -e "$base/homes"
 test ! -e "$base/checked-claude"
 test ! -e "$base/checked-agy"
-click_zee 1010 372 # Check
-click_zee 1010 372 # Connect
+click_zee 830 637 # Open workspace before signing in
+click_zee 342 650
+xdotool type --delay 8 'Walk me through this project.'
+test ! -e "$base/homes"
+click_zee 1100 100 # Check Codex from the empty chat
+click_zee 950 391 # Connect in Settings
 home=$(head -1 "$base/homes")
 test -f "$home/fixture-login"
 # Root can write through mode 0500. All ordinary users exercise fallback.
@@ -82,13 +86,12 @@ if [[ ! -w "$CODEX_HOME" ]]; then
     test "$(stat -c %a "$home")" = 700
     test ! -e "$CODEX_HOME/fixture-login"
 fi
-click_zee 1010 372 # Check again
-click_zee 830 637
+click_zee 950 391 # Check again
+click_zee 285 133 # To chat
+test ! -e "$base/received"
 click_zee 459 720
 click_zee 327 720
 test ! -e "$base/checked-claude"
-click_zee 342 650
-xdotool type --delay 8 'Walk me through this project.'
 click_zee 431 684
 picker=$(timeout 5 xdotool search --sync --onlyvisible --name '^Choose model$' | tail -1)
 xdotool windowfocus "$picker" key Down Return
