@@ -159,7 +159,7 @@ impl Activity {
         use Step::*;
         match kind {
             "agentMessage" => self.mark(Writing),
-            "reasoning" => self.mark(Thinking),
+            "reasoning" => self.mark(if done { Waiting } else { Thinking }),
             "plan" => self.mark(Planning),
             "contextCompaction" => self.mark(Compacting),
             "commandExecution"
@@ -232,7 +232,7 @@ impl Activity {
             }
             (Provider::Codex, "item.completed") => match v["item"]["type"].as_str() {
                 Some("agent_message") => self.mark(Writing),
-                Some("reasoning") => self.mark(Thinking),
+                Some("reasoning") => self.mark(Waiting),
                 Some(
                     "command_execution" | "file_change" | "mcp_tool_call" | "dynamic_tool_call"
                     | "web_search" | "collab_tool_call",
@@ -394,6 +394,16 @@ mod tests {
             &json!({"item":{"type":"reasoning","text":"hidden"}}),
         );
         assert_eq!(last(&a), Thinking);
+        a.cli(
+            Codex,
+            "item.completed",
+            &json!({"item":{"type":"reasoning"}}),
+        );
+        assert_eq!(last(&a), Waiting);
+        a.codex_item(&Value::Null, "reasoning", false);
+        assert_eq!(last(&a), Thinking);
+        a.codex_item(&Value::Null, "reasoning", true);
+        assert_eq!(last(&a), Waiting);
         for (command, expected) in [
             ("/bin/bash -lc 'cargo test --locked'", Testing),
             ("rg -n key", Searching),

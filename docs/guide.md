@@ -76,7 +76,9 @@ Sign-in, status, logs and turns use that same profile. Zee leaves your original 
 
 Choose a different agent below the draft. Switching in Chat is local: review what will be shared, then confirm or cancel. Nothing is sent until you send a message. Zee checks an unverified account on send and keeps the draft if setup is needed.
 
-Use **Model** above the agent buttons or **Choose model** in Commands. Choose the provider default, a recent ID or a custom ID (`provider/model` for OpenCode). Claude also offers aliases. Each agent remembers its own choice across chats. These are local choices, not a live list of models your subscription supports.
+Use **Model** above the agent buttons or **Choose model** in Commands. Type to filter, then press Enter. Each agent remembers its own choice across chats. Choose the provider default, a recent ID or a custom ID (`provider/model` for OpenCode).
+
+Zee checks local files only when you open the picker. Suggestions come from the active Codex profile’s visible cached models, Claude settings and aliases, or OpenCode user and project `opencode.json` files. Local lists may be stale and don’t confirm account access. If a list is missing or unreadable, or for Antigravity, use the default or enter an ID supported by your CLI.
 
 The new agent works in the same checkout. A fresh handoff includes the original request, recent conversation, earlier user requests, pinned instructions, branch, base commit, current commit and a Git status excerpt. Use **Pin notes** for constraints that should survive a long chat.
 

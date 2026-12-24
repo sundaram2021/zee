@@ -172,6 +172,7 @@ impl Session {
                 }
                 "turn/plan/updated" => activity.mark(Step::Planning),
                 "error" if p["willRetry"] == true => activity.mark(Step::Retrying),
+                "error" => activity.usage(Provider::Codex, kind, p),
                 "turn/completed" => {
                     let t = &p["turn"];
                     if t["status"] != "completed" {

@@ -42,23 +42,58 @@ impl Ui {
 
     pub(super) fn choose_model(&mut self, p: Provider) -> Result<()> {
         self.idle()?;
+        let repo = self.repo.clone();
+        let chat = self.active().ok();
+        self.busy = true;
+        thread::spawn(move || {
+            let project = repo
+                .filter(|_| p == Provider::OpenCode)
+                .and_then(|repo| match chat {
+                    Some(c) => repo.checked(&c).ok(),
+                    None => Some(repo.root),
+                });
+            let suggestions = harness::models::suggestions(p, project.as_deref());
+            post(move |u| {
+                u.busy = false;
+                u.model_picker(p, suggestions)
+            });
+        });
+        Ok(())
+    }
+
+    fn model_picker(
+        &mut self,
+        p: Provider,
+        suggestions: Vec<(String, &'static str)>,
+    ) -> Result<()> {
         let i = p as usize;
         let current = &self.settings.agents[i].model;
         let mut rows = vec!["Provider default".to_owned(), "Custom model ID…".to_owned()];
+        let mut ids = Vec::new();
         for model in std::iter::once(current).chain(self.settings.recent_models[i].iter().take(6)) {
-            if !model.is_empty() && !rows.contains(model) {
-                rows.push(model.clone());
+            if !model.is_empty() && !ids.contains(model) {
+                let label = if model == current {
+                    "Current"
+                } else {
+                    "Recent"
+                };
+                rows.push(format!("{model}   ·   {label}"));
+                ids.push(model.clone());
             }
         }
-        if p == Provider::Claude {
-            for alias in ["sonnet", "opus", "haiku"] {
-                if !rows.iter().any(|row| row == alias) {
-                    rows.push(alias.into());
-                }
+        let note = if suggestions.is_empty() {
+            "No local list"
+        } else {
+            "Access unverified"
+        };
+        for (model, source) in suggestions {
+            if !ids.contains(&model) {
+                rows.push(format!("{model}   ·   {source}"));
+                ids.push(model);
             }
         }
-        let initial = rows.iter().position(|row| row == current).unwrap_or(0);
-        let heading = format!("{}   /   Current: {}", p.name(), rows[initial]);
+        let initial = if current.is_empty() { 0 } else { 2 };
+        let heading = format!("{}   /   {note}   /   {}", p.name(), rows[initial]);
         let rows = std::rc::Rc::new(rows);
         let Some(index) = picker::select_index("Choose model", rows.clone(), &heading, initial)
         else {
@@ -77,7 +112,7 @@ impl Ui {
                 };
                 id.trim().to_owned()
             }
-            _ => rows[index].clone(),
+            _ => ids[index - 2].clone(),
         };
         let mut next = self.settings.clone();
         let opt = &mut next.agents[i];

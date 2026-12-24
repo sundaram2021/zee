@@ -67,6 +67,19 @@ fn read_only(e: &std::io::Error) -> bool {
     )
 }
 
+fn codex_source() -> Result<PathBuf> {
+    let source = std::env::var_os("CODEX_HOME")
+        .filter(|p| !p.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| dirs::home_dir().map(|p| p.join(".codex")))
+        .context("Missing Codex home")?;
+    Ok(std::path::absolute(source)?)
+}
+
+pub fn codex_home() -> Result<PathBuf> {
+    codex()?.map_or_else(codex_source, |dir| Ok(dir.to_owned()))
+}
+
 pub fn codex() -> Result<Option<&'static Path>> {
     #[cfg(test)]
     if crate::process::TEST_BIN.with(|p| p.borrow().is_some()) {
@@ -74,14 +87,7 @@ pub fn codex() -> Result<Option<&'static Path>> {
     }
     static PROFILE: OnceLock<Result<Option<PathBuf>, String>> = OnceLock::new();
     let result = PROFILE.get_or_init(|| {
-        let resolve = || -> Result<_> {
-            let source = std::env::var_os("CODEX_HOME")
-                .filter(|p| !p.is_empty())
-                .map(PathBuf::from)
-                .or_else(|| dirs::home_dir().map(|p| p.join(".codex")))
-                .context("Missing Codex home")?;
-            choose(&std::path::absolute(source)?, &data_home()?)
-        };
+        let resolve = || -> Result<_> { choose(&codex_source()?, &data_home()?) };
         resolve().map_err(|err| format!("{err:#}"))
     });
     result

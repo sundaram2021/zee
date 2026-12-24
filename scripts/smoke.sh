@@ -100,6 +100,14 @@ xdotool windowfocus "$dialog" type --delay 10 'fixture-model'
 xdotool key Return
 sleep .35
 xdotool windowfocus "$win"
+# Select a model from the active Codex profile without launching another CLI.
+echo '{"models":[{"slug":"fixture-cached","visibility":"list"}]}' > "$home/models_cache.json"
+click_zee 431 684
+picker=$(timeout 5 xdotool search --sync --onlyvisible --name '^Choose model$' | tail -1)
+xdotool windowfocus "$picker" type --delay 15 'cached'
+xdotool key Return
+sleep .35
+xdotool windowfocus "$win"
 # Reopening the model picker selects the configured model, not the default.
 click_zee 431 684
 picker=$(timeout 5 xdotool search --sync --onlyvisible --name '^Choose model$' | tail -1)
@@ -155,7 +163,7 @@ xdotool windowfocus "$win"
 click_zee 1120 725
 sleep .8
 grep -q 'Walk me through' "$base/received"
-grep -qx 'fixture-model' "$base/selected-model"
+grep -qx 'fixture-cached' "$base/selected-model"
 test "$(sort -u "$base/homes")" = "$home"
 test "$(wc -l < "$base/homes")" -eq 4
 test ! -e "$base/checked-claude"
@@ -404,6 +412,7 @@ for _ in {1..60}; do
 done
 grep -q '^Restricted:' "$base/received"
 grep -q 'Inspect after restart' "$base/received"
+grep -qx 'fixture-cached' "$base/selected-model"
 echo "Verified restart drops Full Access"
 kill "$pid"
 wait "$pid" || true

@@ -19,31 +19,40 @@ impl Usage {
         } else {
             &v["error"]
         };
-        let code = error["code"]
-            .as_str()
-            .or(error["type"].as_str())
-            .or(error["name"].as_str())
-            .or(error["status"].as_str())
-            .or(error["codexErrorInfo"].as_str())
-            .or(error.as_str());
-        match code {
-            Some("context_length_exceeded" | "contextWindowExceeded" | "ContextOverflowError") => {
-                self.limit = Some("Context full")
+        let limit = [
+            &error["codexErrorInfo"],
+            &error["code"],
+            &error["type"],
+            &error["name"],
+            &error["status"],
+            &error["data"]["code"],
+            error,
+        ]
+        .into_iter()
+        .filter_map(Value::as_str)
+        .find_map(|code| match code {
+            "context_length_exceeded" | "contextWindowExceeded" | "ContextOverflowError" => {
+                Some("Context full")
             }
-            Some("usageLimitExceeded" | "insufficient_quota" | "quota_exceeded") => {
-                self.limit = Some("Quota exhausted")
+            "usageLimitExceeded" | "insufficient_quota" | "quota_exceeded" => {
+                Some("Quota exhausted")
             }
-            Some(
-                "rate_limit_error" | "rate_limit" | "rate_limit_exceeded" | "rateLimitExceeded",
-            ) => self.limit = Some("Rate limited"),
-            Some("RESOURCE_EXHAUSTED") => self.limit = Some("Resource exhausted"),
-            _ if error["data"]["statusCode"] == 429 || error["statusCode"] == 429 => {
-                self.limit = Some("Rate limited");
+            "rate_limit_error" | "rate_limit" | "rate_limit_exceeded" | "rateLimitExceeded" => {
+                Some("Rate limited")
             }
-            _ => {}
+            "RESOURCE_EXHAUSTED" => Some("Resource exhausted"),
+            _ => None,
+        });
+        if let Some(label) = limit {
+            self.limit = Some(label);
+        } else if error["data"]["statusCode"] == 429
+            || error["statusCode"] == 429
+            || error["code"] == 429
+        {
+            self.limit = Some("Rate limited");
         }
         match (provider, kind) {
-            (Codex, "thread/tokenUsage/updated") => {
+            (Codex, "thread/tokenUsage/updated") if v["tokenUsage"]["last"].is_object() => {
                 let usage = &v["tokenUsage"];
                 self.context = usage["last"]["totalTokens"].as_u64();
                 self.window = usage["modelContextWindow"].as_u64();
@@ -62,7 +71,7 @@ impl Usage {
                 self.primary = percent("primary");
                 self.secondary = percent("secondary");
             }
-            (Claude, "assistant") => {
+            (Claude, "assistant") if v["message"]["usage"].is_object() => {
                 let u = &v["message"]["usage"];
                 self.context = u["input_tokens"].as_u64().and_then(|n| {
                     n.checked_add(u["cache_read_input_tokens"].as_u64().unwrap_or(0))?
@@ -78,6 +87,8 @@ impl Usage {
                 }
                 if v["stop_reason"] == "max_tokens" {
                     self.limit = Some("Output cap reached");
+                } else if v["stop_reason"] == "model_context_window_exceeded" {
+                    self.limit = Some("Context full");
                 }
             }
             (Claude, "rate_limit_event") => {
@@ -85,7 +96,7 @@ impl Usage {
                     Some("rejected") => Some("Rate limited"),
                     Some("allowed_warning") => Some("Rate warning"),
                     Some("allowed") => Some("Rate OK"),
-                    _ => None,
+                    _ => self.limit,
                 };
             }
             (Antigravity, "result") => {
@@ -148,6 +159,60 @@ impl Usage {
 mod tests {
     use super::{Provider::*, *};
     use serde_json::json;
+    #[test]
+    fn structured_limits_survive_generic_codes_and_missing_measurements() {
+        for (p, kind, event, label) in [
+            (
+                Codex,
+                "error",
+                json!({"error":{"code":"generic","codexErrorInfo":"usageLimitExceeded"}}),
+                "Quota exhausted",
+            ),
+            (
+                Claude,
+                "result",
+                json!({"stop_reason":"model_context_window_exceeded"}),
+                "Context full",
+            ),
+            (
+                OpenCode,
+                "session.execution.failed",
+                json!({"error":{"name":"APIError","data":{"statusCode":429}}}),
+                "Rate limited",
+            ),
+            (
+                Antigravity,
+                "result",
+                json!({"result":{"error":{"code":429,"status":"RESOURCE_EXHAUSTED"}}}),
+                "Resource exhausted",
+            ),
+        ] {
+            let mut u = Usage::default();
+            u.update(p, kind, &event);
+            assert!(u.warning());
+            assert!(u.summary().contains(label));
+        }
+        let mut u = Usage::default();
+        u.update(
+            Claude,
+            "assistant",
+            &json!({"message":{"usage":{"input_tokens":20}}}),
+        );
+        u.update(Claude, "assistant", &json!({"message":{"content":[]}}));
+        assert_eq!(u.context, Some(20));
+        u.update(
+            Codex,
+            "thread/tokenUsage/updated",
+            &json!({"tokenUsage":{"last":{"totalTokens":5,"outputTokens":0}}}),
+        );
+        u.update(
+            Codex,
+            "thread/tokenUsage/updated",
+            &json!({"tokenUsage":null}),
+        );
+        assert_eq!(u.context, Some(5));
+        assert_eq!(u.output, Some(0));
+    }
     #[test]
     fn context_meter_requires_a_window_and_never_rounds_up_to_full() {
         let mut u = Usage::default();
