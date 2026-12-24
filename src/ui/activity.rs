@@ -47,7 +47,6 @@ struct Line {
     len: u16,
     code: bool,
     heading: bool,
-    width: u16,
 }
 impl Line {
     fn range(&self) -> std::ops::Range<usize> {
@@ -98,11 +97,16 @@ fn text(s: &str, x: i32, y: i32, size: i32, font: Font, col: Color) {
 fn split(s: &str, width: i32, measure: impl Fn(&str) -> i32) -> usize {
     // Bound work even for a minified file, a long URL or a CJK paragraph.
     let end = s.floor_char_boundary(s.len().min(1024));
-    if measure(&s[..end]) <= width {
-        return end;
-    }
     let mut lo = 0;
-    let mut hi = end;
+    // Most rows fit well under 128 bytes. Avoid shaping a whole KiB for each one.
+    let mut hi = s.floor_char_boundary(end.min(128));
+    while measure(&s[..hi]) <= width {
+        if hi == end {
+            return end;
+        }
+        lo = hi;
+        hi = s.floor_char_boundary(end.min(hi * 2));
+    }
     while hi > lo + 1 {
         let mid = s.floor_char_boundary((lo + hi) / 2);
         if mid <= lo {
@@ -129,9 +133,11 @@ impl Message {
             return;
         }
         let user = self.user();
-        if self.width != w {
+        // Only assistant messages stream. Measure user bubble width in one pass.
+        if self.width != w || user {
             self.lines.clear();
             self.width = w;
+            self.bubble = if user { 34 } else { 0 };
         }
         let mut start = 0;
         let mut code = false;
@@ -172,17 +178,14 @@ impl Message {
             );
             loop {
                 let n = split(t, limit, |s| draw::width(s).ceil() as i32);
-                let width = if user {
-                    draw::width(&t[..n]).ceil() as u16
-                } else {
-                    0
-                };
+                if user {
+                    self.bubble = self.bubble.max(draw::width(&t[..n]).ceil() as i32 + 34);
+                }
                 self.lines.push(Line {
                     start: start as u32,
                     len: n as u16,
                     code,
                     heading,
-                    width,
                 });
                 if n == t.len() {
                     break;
@@ -194,16 +197,6 @@ impl Message {
             start = end;
         }
         self.measured = self.body.len();
-        self.bubble = if user {
-            self.lines
-                .iter()
-                .map(|l| i32::from(l.width))
-                .max()
-                .unwrap_or(0)
-                + 34
-        } else {
-            0
-        };
     }
     fn trail_height(&self) -> i32 {
         self.trail.as_ref().map_or(0, |a| {
@@ -671,12 +664,16 @@ impl View {
     pub fn len(&self) -> usize {
         self.feed.borrow().bytes
     }
-    pub fn line(&mut self, role: &str, text: &str) {
+    pub fn line(&mut self, role: impl Into<String>, text: impl Into<String>) {
         let mut feed = self.feed.borrow_mut();
-        let body = text.replace('\0', "�");
+        let role = role.into();
+        let mut body = text.into();
+        if body.contains('\0') {
+            body = body.replace('\0', "�");
+        }
         feed.bytes += body.len() + role.len();
         feed.items.push_back(Message {
-            role: role.into(),
+            role,
             body,
             ..Message::default()
         });
@@ -757,6 +754,31 @@ mod tests {
         assert_eq!(split("hello world", 8, count), 5);
         assert_eq!(split("🦀🦀🦀", 1, count), 4);
         assert_eq!(split("", 100, count), 0);
+    }
+    #[test]
+    fn narrow_wrap_skips_distant_text_and_wide_wrap_respects_utf8() {
+        let text = "x".repeat(4096);
+        assert_eq!(
+            split(&text, 80, |s| {
+                assert!(s.len() <= 128);
+                s.len() as i32
+            }),
+            80
+        );
+        let mixed = format!("a{}", "中".repeat(500));
+        assert_eq!(split(&mixed, 600, |s| s.len() as i32), 598);
+        assert_eq!(split(&mixed, 2000, |s| s.len() as i32), 1024);
+    }
+    #[test]
+    fn history_keeps_owned_text_and_sanitizes_nuls() {
+        let mut v = View::default();
+        let text = "long reply".repeat(1000);
+        let original = text.as_ptr();
+        v.line("Codex", text);
+        v.line("You", "one\0two");
+        let feed = v.feed.borrow();
+        assert_eq!(feed.items[0].body.as_ptr(), original);
+        assert_eq!(feed.items[1].body, "one�two");
     }
     #[test]
     fn separate_turns_keep_their_own_timeline() {
