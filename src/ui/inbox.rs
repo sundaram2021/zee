@@ -409,6 +409,20 @@ pub(super) fn show(u: &mut Ui, x: i32, w: i32, h: i32) {
     );
     let mut input = lifetime::input(x + 14, y + 34, w - 76, 32);
     input.set_tooltip("Write a reply visible to repository readers");
+    input.super_handle_first(false);
+    input.handle(|field, event| {
+        if event != Event::Paste || field.readonly() {
+            return false;
+        }
+        // FLTK strips trailing spaces. Override only that case; leave
+        // multiline and other pastes to the native single-line handler.
+        let text = app::event_text();
+        let line = text.trim_end_matches(['\r', '\n']);
+        text.len() == app::event_length() as usize
+            && line.ends_with([' ', '\t'])
+            && !line.contains(['\r', '\n'])
+            && field.insert(line).is_ok()
+    });
     input.draw(|b| {
         let color = if b.has_focus() { BLUE } else { TILE };
         for inset in 0..2 {
