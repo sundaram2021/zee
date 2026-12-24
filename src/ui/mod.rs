@@ -235,6 +235,10 @@ pub fn run() -> Result<()> {
         }
         if matches!(ev, Event::Shortcut | Event::KeyDown) && app::is_event_command() {
             let k = app::event_key();
+            if k == Key::from_char('j') {
+                post(picker::chats);
+                return true;
+            }
             if k == Key::from_char('p') {
                 post(picker::files);
                 return true;

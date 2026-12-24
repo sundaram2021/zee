@@ -112,7 +112,7 @@ pub fn button(
         "Back" => Some("Back"),
         "Comment" => Some("Chat"),
         "Label" => Some("Label"),
-        "Open file" | "Commands" => Some("Find"),
+        "Open file" | "Commands" | "Find chat" => Some("Find"),
         "Save" => Some("Save"),
         "Choose folder" => Some("Project"),
         "New issue" => Some("New chat"),
@@ -126,8 +126,14 @@ pub fn button(
     b.set_color(bg);
     b.super_draw(false);
     b.draw(move |b| {
-        let over = app::belowmouse::<fltk::widget::Widget>()
-            .is_some_and(|widget| widget.as_widget_ptr() == b.as_widget_ptr());
+        let fg = if b.active() {
+            fg
+        } else {
+            Color::color_average(fg, bg, 0.72)
+        };
+        let over = b.active()
+            && app::belowmouse::<fltk::widget::Widget>()
+                .is_some_and(|widget| widget.as_widget_ptr() == b.as_widget_ptr());
         let fill = if b.value() {
             Color::color_average(bg, SIDE, 0.7)
         } else if over {

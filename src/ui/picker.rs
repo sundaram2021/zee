@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 const ACTIONS: &[&str] = &[
     "New chat",
+    "Find chat…",
     "Open file…",
     "Go to chat",
     "Choose model",
@@ -39,30 +40,43 @@ fn matches(rows: &[String], query: &str) -> Vec<usize> {
 }
 
 pub(super) fn select(title: &'static str, rows: Vec<String>) -> Option<String> {
+    let rows = Rc::new(rows);
+    let index = select_index(title, rows.clone(), title, 0)?;
+    Some(rows[index].clone())
+}
+
+pub(super) fn select_index(
+    title: &'static str,
+    rows: Rc<Vec<String>>,
+    heading: &str,
+    initial: usize,
+) -> Option<usize> {
     let mark = lifetime::mark();
-    let mut dialog = lifetime::modal(0, 0, 610, 428)
+    let height = 162 + rows.len().clamp(2, 12) as i32 * 24;
+    let mut dialog = lifetime::modal(0, 0, 610, height)
         .with_label(title)
         .center_screen();
     dialog.make_modal(true);
     dialog.set_color(BG);
-    icons::icon("Find", 20, 22, 20, SUB);
-    let mut input = lifetime::input(54, 14, 535, 36);
+    label(22, 10, 566, 28, heading, 14, FG, BOLD);
+    rect(18, 46, 574, 40, 8, TILE);
+    icons::icon("Find", 29, 56, 20, ACCENT);
+    let mut input = lifetime::input(58, 49, 525, 34);
     input.set_frame(FrameType::FlatBox);
-    input.set_color(BG);
+    input.set_color(TILE);
     input.set_text_color(FG);
     input.set_text_size(17);
     input.set_cursor_color(ACCENT);
-    rect(16, 62, 578, 1, 0, LINE);
-    let mut list = lifetime::browser(18, 78, 574, 286);
+    let mut list = lifetime::browser(18, 98, 574, height - 158);
     list.set_frame(FrameType::FlatBox);
     list.set_color(BG);
     list.set_selection_color(HIGHLIGHT);
     list.set_text_size(16);
     list.set_format_char('\x1f');
-    rect(16, 374, 578, 1, 0, LINE);
+    rect(16, height - 50, 578, 1, 0, LINE);
     label(
         22,
-        384,
+        height - 42,
         557,
         32,
         "Type to filter       ↑ ↓  Move       Enter  Open       Esc  Cancel",
@@ -71,7 +85,6 @@ pub(super) fn select(title: &'static str, rows: Vec<String>) -> Option<String> {
         FONT,
     );
     dialog.end();
-    let rows = Rc::new(rows);
     let lower: Vec<_> = rows.iter().map(|s| s.to_lowercase()).collect();
     let shown = Rc::new(RefCell::new(Vec::new()));
     let chosen = Rc::new(RefCell::new(None));
@@ -90,7 +103,12 @@ pub(super) fn select(title: &'static str, rows: Vec<String>) -> Option<String> {
             if ids.is_empty() {
                 l.add("  No matches");
             } else {
-                l.select(1);
+                let selected = if q.is_empty() {
+                    ids.iter().position(|&i| i == initial).unwrap_or(0)
+                } else {
+                    0
+                };
+                l.select(selected as i32 + 1);
             }
             *shown.borrow_mut() = ids;
         }
@@ -104,7 +122,7 @@ pub(super) fn select(title: &'static str, rows: Vec<String>) -> Option<String> {
         let mut win = dialog.clone();
         move |line: i32| {
             if let Some(index) = shown.borrow().get(line.wrapping_sub(1) as usize) {
-                *chosen.borrow_mut() = Some(rows[*index].clone());
+                *chosen.borrow_mut() = Some(*index);
                 win.hide();
             }
         }
@@ -140,6 +158,45 @@ pub(super) fn select(title: &'static str, rows: Vec<String>) -> Option<String> {
     chosen.take()
 }
 
+pub(super) fn chats(u: &mut Ui) -> Result<()> {
+    if u.page == Page::Setup || u.preferences || u.busy {
+        return Ok(());
+    }
+    if u.chats.is_empty() {
+        return views::navigate(u, Page::Chat);
+    }
+    let rows = u
+        .chats
+        .iter()
+        .map(|c| {
+            let state = if c.done { "Archived" } else { "Active" };
+            format!(
+                "{}  ·  {state}  ·  {}  ·  {}",
+                c.title,
+                c.provider.name(),
+                &c.id[24..]
+            )
+        })
+        .collect();
+    if let Some(i) = select_index(
+        "Find chat",
+        Rc::new(rows),
+        "Find chat   /   Active and archived",
+        0,
+    ) {
+        if u.selected == Some(i) {
+            views::navigate(u, Page::Chat)?;
+        } else if u.ready_to_leave()? {
+            u.select(Some(i))?;
+        } else {
+            return Ok(());
+        }
+        u.archive = u.chats[i].done;
+        u.redraw = true;
+    }
+    Ok(())
+}
+
 pub(super) fn commands(u: &mut Ui) -> Result<()> {
     if u.page == Page::Setup || u.preferences {
         return Ok(());
@@ -153,6 +210,7 @@ pub(super) fn commands(u: &mut Ui) -> Result<()> {
     };
     match choice.as_str() {
         "New chat" => u.new_chat(),
+        "Find chat…" => chats(u),
         "Open file…" => files(u),
         "Go to chat" => views::navigate(u, Page::Chat),
         "Choose model" => u.choose_model(u.provider),

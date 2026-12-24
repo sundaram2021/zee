@@ -57,12 +57,16 @@ impl Ui {
                 }
             }
         }
-        let Some(choice) = picker::select("Choose model", rows) else {
+        let initial = rows.iter().position(|row| row == current).unwrap_or(0);
+        let heading = format!("{}   /   Current: {}", p.name(), rows[initial]);
+        let rows = std::rc::Rc::new(rows);
+        let Some(index) = picker::select_index("Choose model", rows.clone(), &heading, initial)
+        else {
             return Ok(());
         };
-        let model = match choice.as_str() {
-            "Provider default" => String::new(),
-            "Custom model ID…" => {
+        let model = match index {
+            0 => String::new(),
+            1 => {
                 let title = if p == Provider::OpenCode {
                     "OpenCode · provider/model ID"
                 } else {
@@ -73,7 +77,7 @@ impl Ui {
                 };
                 id.trim().to_owned()
             }
-            _ => choice,
+            _ => rows[index].clone(),
         };
         let mut next = self.settings.clone();
         let opt = &mut next.agents[i];

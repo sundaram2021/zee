@@ -100,6 +100,12 @@ xdotool windowfocus "$dialog" type --delay 10 'fixture-model'
 xdotool key Return
 sleep .35
 xdotool windowfocus "$win"
+# Reopening the model picker selects the configured model, not the default.
+click_zee 431 684
+picker=$(timeout 5 xdotool search --sync --onlyvisible --name '^Choose model$' | tail -1)
+xdotool windowfocus "$picker" key Return
+sleep .35
+xdotool windowfocus "$win"
 # Create the first checkout from an unsent draft, open a file and change
 # appearance while editing. Neither input should be lost.
 xdotool key ctrl+p
@@ -136,6 +142,15 @@ xdotool type --delay 15 'go to chat'
 sleep .3
 xdotool key Return
 sleep .45
+xdotool windowfocus "$win"
+# Jump back from Code via chat search without discarding the current draft.
+xdotool key ctrl+2
+sleep .3
+xdotool key ctrl+j
+popup=$(timeout 5 xdotool search --sync --onlyvisible --name '^Find chat$' | tail -1)
+xdotool windowfocus "$popup" type --delay 12 'codex active'
+xdotool key Return
+sleep .35
 xdotool windowfocus "$win"
 click_zee 1120 725
 sleep .8

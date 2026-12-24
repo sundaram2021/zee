@@ -199,6 +199,7 @@ Use Command in place of Ctrl on macOS.
 | Shortcut | Action |
 | --- | --- |
 | `Ctrl+K` | Search commands, including agent switches |
+| `Ctrl+J` | Find active and archived chats by title, agent or short ID |
 | `Ctrl+P` | Find a file in the current checkout |
 | `Ctrl+1` through `Ctrl+4` | Chat, Code, Changes or GitHub |
 | `Ctrl+,` | Toggle Settings |

@@ -661,20 +661,19 @@ fn nav(u: &Ui, w: i32, h: i32) {
         draw::draw_line(b.x() + 178, b.y() + 21, b.x() + 182, b.y() + 17);
     });
     button(14, 113, 194, 37, "New chat", SOFT, FG, Ui::new_chat).set_tooltip("New isolated chat");
-    label(
-        19,
-        172,
-        96,
-        25,
-        if u.archive { "Archive" } else { "Chats" },
-        13,
-        SUB,
-        BOLD,
-    );
+    let mut find = button(12, 168, 102, 32, "Find chat", SIDE, SUB, picker::chats);
+    find.set_tooltip(if cfg!(target_os = "macos") {
+        "Search active and archived chats · Cmd + J"
+    } else {
+        "Search active and archived chats · Ctrl + J"
+    });
+    if u.chats.is_empty() || u.busy {
+        find.deactivate();
+    }
     button(
-        109,
+        115,
         168,
-        97,
+        95,
         32,
         if u.archive { "Active" } else { "Archive" },
         SIDE,
@@ -712,7 +711,10 @@ fn nav(u: &Ui, w: i32, h: i32) {
             let c = &u.chats[i];
             let current = u.selected == Some(i);
             let mut item = button(12, 208 + n as i32 * 38, 198, 35, "", SIDE, FG, move |u| {
-                if u.selected != Some(i) && u.ready_to_leave()? {
+                if u.selected == Some(i) {
+                    return navigate(u, Page::Chat);
+                }
+                if u.ready_to_leave()? {
                     u.select(Some(i))?;
                 }
                 Ok(())
@@ -722,7 +724,7 @@ fn nav(u: &Ui, w: i32, h: i32) {
             let provider = c.provider;
             item.draw(move |b| {
                 let fill = if current {
-                    SOFT
+                    TINT
                 } else if b.has_focus() || b.value() {
                     LINE
                 } else {
@@ -758,7 +760,10 @@ fn nav(u: &Ui, w: i32, h: i32) {
             if let Some(&i) = indices.get(b.value().wrapping_sub(1) as usize) {
                 post(move |u| {
                     u.redraw = true;
-                    if u.selected != Some(i) && u.ready_to_leave()? {
+                    if u.selected == Some(i) {
+                        return navigate(u, Page::Chat);
+                    }
+                    if u.ready_to_leave()? {
                         u.select(Some(i))?;
                     }
                     Ok(())
@@ -808,8 +813,8 @@ fn nav(u: &Ui, w: i32, h: i32) {
             100,
             36,
             name,
-            if active { SOFT } else { BG },
-            if active { FG } else { SUB },
+            if active { TINT } else { BG },
+            if active { ACCENT } else { SUB },
             move |u| navigate(u, page),
         );
         tab.set_tooltip(&format!(
@@ -822,13 +827,22 @@ fn nav(u: &Ui, w: i32, h: i32) {
             i + 1
         ));
     }
-    if w >= 1060 {
+    {
+        let width = (w - 885).clamp(75, 156);
         button(
-            w - 386,
+            w - 232 - width,
             15,
-            142,
+            width,
             32,
-            "Commands",
+            if width < 120 {
+                if cfg!(target_os = "macos") {
+                    "Cmd K"
+                } else {
+                    "Ctrl K"
+                }
+            } else {
+                "Commands"
+            },
             SIDE,
             SUB,
             picker::commands,
@@ -853,10 +867,10 @@ fn nav(u: &Ui, w: i32, h: i32) {
     rect(RAIL, 62, w - RAIL, 1, 0, LINE);
 }
 fn suggestions(u: &Ui, x: i32, w: i32, available: i32) {
-    let width = w.min(480);
+    let width = w.min(520);
     let left = x + (w - width) / 2;
-    let tall = available > 310;
-    let top = 130 + (available - if tall { 265 } else { 186 }) / 2;
+    let tall = available >= 360;
+    let top = 130 + (available - if tall { 330 } else { 224 }) / 2;
     if tall {
         logo(left, top, 38);
     }
@@ -874,38 +888,42 @@ fn suggestions(u: &Ui, x: i32, w: i32, available: i32) {
         width,
         25,
         &format!(
-            "Pick a draft or write your own, then send to {} in {name}.",
+            "Start a draft with {} in {name}. You can edit it before sending.",
             u.provider.name()
         ),
         14,
         SUB,
         FONT,
     );
-    for (i, (kind, title, prompt)) in [
+    for (i, (kind, title, hint, prompt)) in [
         (
             "Map",
             "Explore this project",
+            "Map the architecture, entry points and run commands.",
             "Explain the architecture, entry points and how to run this project.",
         ),
         (
             "Bug",
             "Find a bug",
+            "Review the code and propose a fix with evidence.",
             "Review this codebase for a concrete bug. Show the evidence and a fix.",
         ),
         (
             "Code",
             "Add test coverage",
+            "Find an untested behavior, write a test and run it.",
             "Find a missing test for an important behavior, add it and run the relevant tests.",
         ),
     ]
     .into_iter()
     .enumerate()
     {
+        let step = if tall { 66 } else { 48 };
         let mut b = button(
-            left - 8,
-            y + 77 + i as i32 * 38,
-            width + 16,
-            36,
+            left,
+            y + 80 + i as i32 * step,
+            width,
+            step - 7,
             title,
             BG,
             FG,
@@ -921,6 +939,7 @@ fn suggestions(u: &Ui, x: i32, w: i32, available: i32) {
                 Ok(())
             },
         );
+        b.set_tooltip(prompt);
         b.draw(move |b| {
             let over = b.has_focus()
                 || b.value()
@@ -931,21 +950,28 @@ fn suggestions(u: &Ui, x: i32, w: i32, available: i32) {
                 b.y(),
                 b.w(),
                 b.h(),
-                6,
+                10,
                 true,
-                if over { SOFT } else { BG },
+                if over { SOFT } else { TILE },
             );
+            let mid = b.y() + b.h() / 2;
+            draw::draw_rbox(b.x() + 10, mid - 14, 28, 28, 7, true, TINT);
+            icons::draw(kind, b.x() + 15, mid - 9, 18, ACCENT);
+            draw::set_font(BOLD, 14);
+            draw::set_draw_color(FG);
+            draw::draw_text(title, b.x() + 50, mid + if tall { -4 } else { 5 });
+            if tall {
+                draw::set_font(FONT, 13);
+                draw::set_draw_color(SUB);
+                fitted(hint, b.x() + 50, mid + 16, b.w() - 88);
+            }
             icons::draw(
-                kind,
-                b.x() + 9,
-                b.y() + 9,
-                17,
+                "Next",
+                b.x() + b.w() - 30,
+                mid - 8,
+                16,
                 if over { ACCENT } else { SUB },
             );
-            draw::set_font(FONT, 14);
-            draw::set_draw_color(FG);
-            draw::draw_text(title, b.x() + 38, b.y() + 23);
-            icons::draw("Next", b.x() + b.w() - 26, b.y() + 10, 16, SUB);
         });
     }
 }
@@ -1161,7 +1187,7 @@ fn chat(u: &mut Ui, x: i32, w: i32, h: i32) {
     }
     u.composer = Some(composer);
     let help = if u.stop.is_some() {
-        "Send after this reply"
+        "Draft for next turn"
     } else if cfg!(target_os = "macos") {
         "Cmd + Enter"
     } else {

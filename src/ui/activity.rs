@@ -285,9 +285,23 @@ impl Message {
                 let t = a.snapshot();
                 let left = tx + draw::width(&self.role).ceil() as i32 + 20;
                 trail(&t, self.expanded, left, y, x + w - left - 34, focused);
+                let mut start = tx;
+                if let Some(percent) = t.usage.context_percent() {
+                    draw::draw_rbox(tx, y + 43, 60, 6, 3, true, LINE);
+                    if percent > 0 {
+                        let fill = (i32::from(percent) * 60 / 100).max(2);
+                        let color = match percent {
+                            100 => ROSE,
+                            80.. => ACCENT,
+                            _ => MINT,
+                        };
+                        draw::draw_rbox(tx, y + 43, fill, 6, 3.min(fill / 2), true, color);
+                    }
+                    start += 70;
+                }
                 draw::set_font(FONT, 12);
                 draw::set_draw_color(if t.usage.warning() { ROSE } else { SUB });
-                fitted(&t.usage.summary(), tx, y + 50, w - 70);
+                fitted(&t.usage.summary(), start, y + 50, x + w - start - 10);
                 ty += self.trail_height();
             }
         }
@@ -403,7 +417,12 @@ fn trail(t: &Trail, expanded: bool, x: i32, y: i32, w: i32, focused: bool) {
     } else {
         format!("{}   ·   {}{}", name, clock(elapsed), count)
     };
-    let col = if live { ACCENT } else { SUB };
+    let col = match entry.step {
+        Step::Failed | Step::ToolFailed => ROSE,
+        Step::Complete => MINT,
+        _ if live => ACCENT,
+        _ => SUB,
+    };
     if live || (focused && !expanded) {
         draw::set_font(FONT, 13);
         draw::draw_rbox(
@@ -417,8 +436,16 @@ fn trail(t: &Trail, expanded: bool, x: i32, y: i32, w: i32, focused: bool) {
         )
     }
     icons::draw(ico, x, y + 6, 16, col);
-    text(&summary, x + 24, y + 14, 13, FONT, col);
-    let edge = x + 32 + draw::width(&summary) as i32;
+    draw::set_font(FONT, 13);
+    draw::set_draw_color(col);
+    let available = w - 56;
+    fitted(
+        &summary,
+        x + 24,
+        y + 14 + draw::height() / 2 - draw::descent(),
+        available,
+    );
+    let edge = x + 32 + (draw::width(&summary) as i32).min(available);
     icons::draw(if expanded { "Up" } else { "Down" }, edge, y + 7, 14, SUB);
     if expanded && !t.details().is_empty() {
         let start = y + 77;

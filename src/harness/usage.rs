@@ -113,7 +113,16 @@ impl Usage {
             || matches!((self.context, self.window), (Some(n), Some(w)) if w > 0 && n >= w)
     }
 
+    pub fn context_percent(self) -> Option<u8> {
+        let window = self.window.filter(|&n| n > 0)?;
+        let used = self.context?.min(window);
+        Some((100 * u128::from(used) / u128::from(window)) as u8)
+    }
+
     pub fn summary(self) -> String {
+        if self == Self::default() {
+            return "Token usage and limits unknown".into();
+        }
         let number = |v: Option<u64>| v.map_or_else(|| "unknown".into(), |n| n.to_string());
         let rate = match (self.limit, self.primary, self.secondary) {
             (Some(label), _, _) => label.into(),
@@ -125,12 +134,13 @@ impl Usage {
         let window = self.window.filter(|&n| n > 0);
         let context = match (self.context, window) {
             (None, None) => "unknown".into(),
+            (Some(n), Some(w)) => format!("{n} / {w} ({}%)", self.context_percent().unwrap()),
             (used, limit) => format!("{} / {}", number(used), number(limit)),
         };
-        format!(
-            "{rate}   ·   Context {context}   ·   Output {}",
-            number(self.output)
-        )
+        let output = self
+            .output
+            .map_or_else(|| "unknown".into(), |n| format!("{n} tokens"));
+        format!("Context {context}   ·   Output {output}   ·   {rate}")
     }
 }
 
@@ -139,14 +149,24 @@ mod tests {
     use super::{Provider::*, *};
     use serde_json::json;
     #[test]
+    fn context_meter_requires_a_window_and_never_rounds_up_to_full() {
+        let mut u = Usage::default();
+        assert_eq!(u.context_percent(), None);
+        u.context = Some(u64::MAX - 1);
+        u.window = Some(0);
+        assert_eq!(u.context_percent(), None);
+        u.window = Some(u64::MAX);
+        assert_eq!(u.context_percent(), Some(99));
+        u.window = Some(1);
+        assert_eq!(u.context_percent(), Some(100));
+        assert!(u.warning());
+    }
+    #[test]
     fn measurements_are_not_guesses() {
         for p in super::super::ALL {
             let mut u = Usage::default();
             u.update(p, "result", &json!({"text":"quota_exceeded"}));
-            assert_eq!(
-                u.summary(),
-                "Limit unknown   ·   Context unknown   ·   Output unknown"
-            );
+            assert_eq!(u.summary(), "Token usage and limits unknown");
             u.update(p, "error", &json!({"error":{"code":"quota_exceeded"}}));
             assert!(u.warning());
         }
@@ -162,7 +182,7 @@ mod tests {
         let mut u = Usage::default();
         u.update(Claude,"assistant",&json!({"message":{"usage":{"input_tokens":4,"cache_read_input_tokens":10,"cache_creation_input_tokens":2}}}));
         u.update(Claude,"result",&json!({"usage":{"input_tokens":100,"output_tokens":7},"modelUsage":{"a":{"contextWindow":200}}}));
-        assert!(u.summary().contains("16 / 200   ·   Output 7"));
+        assert!(u.summary().contains("16 / 200 (8%)   ·   Output 7 tokens"));
         u.update(
             Antigravity,
             "result",
