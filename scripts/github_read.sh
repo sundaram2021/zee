@@ -60,10 +60,10 @@ sleep 1
 echo "github-open" > "$base/phase"
 click_zee 830 637
 await_event inbox 1
-click_zee 570 31
+click_zee 743 22 # GitHub tab
 await_event inbox 2
 sleep .6
-click_zee 282 179
+click_zee 78 160 # First inbox item in the sidebar
 await_event detail 1
 echo "github-watch" > "$base/phase"
 started=$SECONDS
