@@ -35,6 +35,7 @@ SH
 cp scripts/codex_fixture.py "$base/bin/codex"
 cat >"$base/bin/gh" <<'SH'
 #!/bin/sh
+if [ "$1" = api ] && [ "$5" = GET ]; then echo "$6" >> "$ZEE_FIXTURE/reads"; fi
 case "$*" in
  *status*) exit 0;;
  *"POST repos/example/river/issues/7/comments"*) cat > "$ZEE_FIXTURE/reply"; echo '{}';;
@@ -510,6 +511,19 @@ sleep .5
 click_zee 78 160
 sleep .45
 test -s "$base/request"
+# A quick return reuses both the list and selected issue. Refresh bypasses it.
+reads=$(wc -l < "$base/reads")
+click_zee 563 22
+click_zee 743 22
+test "$(wc -l < "$base/reads")" -eq "$reads"
+click_zee 1179 62
+# The detail request starts only after the list response arrives.
+for _ in {1..50}; do
+    if test "$(wc -l < "$base/reads")" -ge "$((reads + 2))"; then break; fi
+    sleep .1
+done
+test "$(wc -l < "$base/reads")" -eq "$((reads + 2))"
+tail -1 "$base/reads" | grep -qx 'repos/example/river/issues/7'
 # A draft belongs to its thread, survives refresh and is never posted on cancel.
 click_zee 714 734
 xdotool type 'Fixture reply'

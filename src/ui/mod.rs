@@ -523,8 +523,11 @@ impl Ui {
         ensure!(!self.editor.dirty(), "Save your editor changes first");
         Ok(())
     }
-    fn ready_to_leave(&self) -> Result<bool> {
+    fn ready_to_leave(&mut self) -> Result<bool> {
         self.idle()?;
+        if !self.save_replies() {
+            return Ok(false);
+        }
         if self
             .chat()
             .is_ok_and(|c| self.diff.edited_message(&c.title))
@@ -1345,27 +1348,25 @@ impl Ui {
             || !self.win.visible()
             || !self.win.has_focus() && app::focus().is_none()
         {
-            60
+            Duration::from_secs(60)
         } else {
-            12
+            inbox::FOREGROUND_INTERVAL
         };
         let delay = if self.failures == 0 {
             interval
         } else {
-            (15u64 << self.failures.min(5)).min(300)
+            Duration::from_secs((15u64 << self.failures.min(5)).min(300))
         };
-        if !force
-            && self
-                .last
-                .is_some_and(|t| t.elapsed() < Duration::from_secs(delay))
-        {
+        if !force && self.last.is_some_and(|t| t.elapsed() < delay) {
             return;
         }
         self.sync = true;
         let epoch = self.epoch;
         let detail = if self.page == Page::GitHub {
+            self.inbox.read = inbox::ReadScope::Foreground(self.request);
             self.request
         } else {
+            self.inbox.read = inbox::ReadScope::Background;
             None
         };
         let linked: Vec<_> = self

@@ -13,6 +13,20 @@ pub fn mark() -> usize {
     CONTROLS.with(|v| v.borrow().len())
 }
 
+// cfltk copies each row icon. Only remove_icon releases that copy;
+// destroying the native browser just discards its pointers.
+pub fn retire_icons(mut list: fltk::browser::HoldBrowser) {
+    CONTROLS.with(|controls| {
+        controls.borrow_mut().push(Box::new(move || {
+            if !list.was_deleted() {
+                for line in 1..=list.size() {
+                    list.remove_icon(line);
+                }
+            }
+        }));
+    });
+}
+
 // Modal windows only retire controls created since they opened.
 pub fn retire(mark: usize) {
     CONTROLS.with(|controls| {

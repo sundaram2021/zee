@@ -8,20 +8,83 @@ use fltk::{
 };
 use std::collections::HashMap;
 
+pub(super) const FOREGROUND_INTERVAL: Duration = Duration::from_secs(12);
+
+#[derive(Default, PartialEq)]
+pub(super) enum ReadScope {
+    #[default]
+    Background,
+    Foreground(Option<(u64, bool)>),
+}
+
+impl ReadScope {
+    fn covers_visit(
+        &self,
+        request: Option<(u64, bool)>,
+        syncing: bool,
+        age: Option<Duration>,
+        failed: bool,
+    ) -> bool {
+        *self == Self::Foreground(request)
+            && (syncing || (!failed && age.is_some_and(|age| age < FOREGROUND_INTERVAL)))
+    }
+}
+
+struct Reply {
+    saved: String,
+    text: String,
+}
+
+impl Reply {
+    fn flush(&mut self, repo: &Repo, id: u64) -> Result<()> {
+        if self.text != self.saved {
+            ensure!(
+                repo.save_reply(id, &self.saved, &self.text)?,
+                "Reply #{id} changed on disk"
+            );
+            self.saved.clone_from(&self.text);
+        }
+        Ok(())
+    }
+
+    fn posted(&mut self, repo: &Repo, id: u64, sent: &str) -> Result<()> {
+        if self.text != sent {
+            return self.flush(repo, id);
+        }
+        self.text.clear();
+        if !self.saved.is_empty() {
+            // The post succeeded. A different draft on disk needs no cleanup.
+            let _ = repo.save_reply(id, &self.saved, "")?;
+            self.saved.clear();
+        }
+        Ok(())
+    }
+}
+
 #[derive(Default)]
 pub(super) struct State {
+    pub(super) read: ReadScope,
     filter: Option<bool>,
     list: Option<HoldBrowser>,
     offset: i32,
     reader: Option<(u64, TextDisplay, Input)>,
     top: Option<(u64, i32)>,
-    drafts: HashMap<u64, String>,
+    drafts: HashMap<u64, Reply>,
     pub(super) pr_drafts: HashMap<String, (String, String)>,
     focus: Option<(u64, i32, i32)>,
 }
 
 impl State {
+    fn snapshot_reply(&mut self) {
+        if let Some((id, _, input)) = &self.reader
+            && let Some(reply) = self.drafts.get_mut(id)
+        {
+            reply.text = input.value();
+        }
+    }
+
     pub fn capture(&mut self) {
+        self.snapshot_reply();
         if let Some(list) = self.list.take() {
             self.offset = list.position();
         }
@@ -32,17 +95,50 @@ impl State {
             if input.has_focus() {
                 self.focus = Some((id, input.position(), input.mark()));
             }
-            let draft = input.value();
-            if draft.is_empty() {
-                self.drafts.remove(&id);
-            } else {
-                self.drafts.insert(id, draft);
-            }
         }
     }
 }
 
 impl Ui {
+    pub(super) fn save_replies(&mut self) -> bool {
+        let Some(repo) = &self.repo else { return true };
+        self.inbox.snapshot_reply();
+        let drafts = &mut self.inbox.drafts;
+        let mut dirty: Vec<_> = drafts
+            .iter()
+            .filter_map(|(&id, reply)| (reply.text != reply.saved).then_some(id))
+            .collect();
+        dirty.sort_unstable();
+        for id in dirty {
+            let reply = drafts.get_mut(&id).unwrap();
+            if let Err(error) = reply.flush(repo, id) {
+                if !sheet::discard_reply(id, &reply.text, &error) {
+                    return false;
+                }
+                // A later prompt or folder picker can still cancel navigation.
+                // Reload only this reply on the next paint, never the stale input.
+                drafts.remove(&id);
+                if self.inbox.reader.as_ref().is_some_and(|r| r.0 == id) {
+                    self.inbox.reader = None;
+                }
+                self.redraw = true;
+            }
+        }
+        true
+    }
+
+    pub(super) fn visit_github(&mut self) {
+        self.start_github();
+        if !self.inbox.read.covers_visit(
+            self.request,
+            self.sync,
+            self.last.map(|last| last.elapsed()),
+            !self.sync_error.is_empty(),
+        ) {
+            self.poll(true);
+        }
+    }
+
     pub(super) fn open_pull_request(
         &mut self,
         mut c: Chat,
@@ -283,6 +379,29 @@ pub(super) fn show(u: &mut Ui, x: i32, w: i32, h: i32) {
         view.scroll(line, 0);
     }
     let y = h - 116;
+    let repo = u.repo.as_ref().unwrap();
+    let reply = match u.inbox.drafts.entry(id) {
+        std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+        std::collections::hash_map::Entry::Vacant(entry) => {
+            let Ok(text) = repo.reply(id) else {
+                label(
+                    x,
+                    y,
+                    w,
+                    36,
+                    "Cannot read local reply draft. Posting disabled.",
+                    14,
+                    ROSE,
+                    BOLD,
+                );
+                return;
+            };
+            entry.insert(Reply {
+                saved: text.clone(),
+                text,
+            })
+        }
+    };
     rect(x, y, w, 79, 6, LINE);
     rect(x + 1, y + 1, w - 2, 77, 5, TILE);
     label(
@@ -317,9 +436,7 @@ pub(super) fn show(u: &mut Ui, x: i32, w: i32, h: i32) {
     input.set_selection_color(HIGHLIGHT);
     input.set_text_color(FG);
     input.set_text_size(15);
-    if let Some(text) = u.inbox.drafts.get(&id) {
-        input.set_value(text);
-    }
+    input.set_value(&reply.text);
     if let Some((number, pos, mark)) = u.inbox.focus
         && number == id
     {
@@ -356,8 +473,11 @@ pub(super) fn show(u: &mut Ui, x: i32, w: i32, h: i32) {
                     move |r| github::submit(&r, github::Action::Comment(id, text)),
                     move |u, notice| {
                         u.inbox.capture();
-                        if u.inbox.drafts.get(&id) == Some(&draft) {
-                            u.inbox.drafts.remove(&id);
+                        if let Some(reply) = u.inbox.drafts.get_mut(&id)
+                            && let Some(repo) = &u.repo
+                            && let Err(error) = reply.posted(repo, id, &draft)
+                        {
+                            return format!("Posted; local reply not updated: {error}");
                         }
                         notice
                     },
@@ -405,6 +525,7 @@ fn threads(u: &mut Ui, x: i32, y: i32, w: i32, h: i32) {
     list.set_selection_color(SOFT);
     list.set_text_size(13);
     draw::set_font(FONT, 13);
+    lifetime::retire_icons(list.clone());
     let row_icon = (draw::height() + 6).clamp(20, 24);
     let available = f64::from(w - row_icon - app::scrollbar_size() - 8);
     let mut ids = vec![];
@@ -468,4 +589,61 @@ fn threads(u: &mut Ui, x: i32, y: i32, w: i32, h: i32) {
         }
     });
     u.inbox.list = Some(list);
+}
+
+#[test]
+fn only_matching_foreground_reads_cover_visits() {
+    let fresh = Some(Duration::ZERO);
+    let issue = Some((7, false));
+    let read = ReadScope::Foreground(issue);
+    assert!(
+        !State::default()
+            .read
+            .covers_visit(None, false, fresh, false)
+    );
+    assert!(!ReadScope::Background.covers_visit(None, true, fresh, false));
+    assert!(ReadScope::Foreground(None).covers_visit(None, false, fresh, false));
+    assert!(read.covers_visit(issue, true, None, true));
+    assert!(read.covers_visit(issue, false, fresh, false));
+    assert!(!read.covers_visit(issue, false, Some(FOREGROUND_INTERVAL), false));
+    assert!(!read.covers_visit(issue, false, fresh, true));
+    assert!(!read.covers_visit(issue, false, None, false));
+    assert!(!read.covers_visit(Some((8, false)), true, fresh, false));
+    assert!(!read.covers_visit(Some((7, true)), false, fresh, false));
+}
+
+#[test]
+fn posting_only_retires_the_reviewed_reply() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let repo = Repo {
+        root: tmp.path().join("project"),
+        data: tmp.path().to_owned(),
+        github: Some("example/a".into()),
+        local: false,
+    };
+    workspace::save(&repo.data.join("root.json"), &repo.root)?;
+    let mut reply = Reply {
+        saved: String::new(),
+        text: "  café\n  ".into(),
+    };
+    reply.flush(&repo, 7)?;
+    assert_eq!(repo.reply(7)?, "  café\n  ");
+    assert!(repo.reply(9)?.is_empty());
+    let mut other = repo.clone();
+    other.github = Some("example/b".into());
+    assert!(other.reply(7)?.is_empty());
+    reply.text.push('!');
+    reply.posted(&repo, 7, "  café\n  ")?;
+    assert_eq!(repo.reply(7)?, "  café\n  !");
+    reply.posted(&repo, 7, "  café\n  !")?;
+    assert!(repo.reply(7)?.is_empty());
+
+    reply.text = "reviewed".into();
+    reply.flush(&repo, 7)?;
+    assert!(repo.save_reply(7, "reviewed", "external edit")?);
+    reply.posted(&repo, 7, "reviewed")?;
+    assert!(reply.text.is_empty());
+    reply.flush(&repo, 7)?;
+    assert_eq!(repo.reply(7)?, "external edit");
+    Ok(())
 }

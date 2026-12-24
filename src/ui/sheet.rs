@@ -101,11 +101,41 @@ fn body_height(text: &str, width: i32, font: Font, max: i32) -> i32 {
 }
 
 fn show(heading: &str, text: &str, action: &str, initial: Option<&mut String>) -> bool {
+    show_with_copy(heading, text, action, initial, None)
+}
+
+pub(super) fn discard_reply(id: u64, draft: &str, error: &anyhow::Error) -> bool {
+    let local = if draft.is_empty() {
+        "Your local edit cleared the reply."
+    } else {
+        "To keep a copy, paste it elsewhere before leaving.\n\nYour local edit:"
+    };
+    show_with_copy(
+        &format!("Could not save GitHub reply #{id}"),
+        &format!(
+            "{error}\n\nCancel to keep editing. Discard edit keeps the version on disk and drops only your local change to #{id}.\n\n{local}\n{draft}"
+        ),
+        "Discard edit",
+        None,
+        (!draft.is_empty()).then_some(draft),
+    )
+}
+
+fn show_with_copy(
+    heading: &str,
+    text: &str,
+    action: &str,
+    initial: Option<&mut String>,
+    copy: Option<&str>,
+) -> bool {
     let mark = lifetime::mark();
     let focus = app::focus();
     let permission = action == "Allow once";
     let fatal = action == "Close";
-    let destructive = matches!(action, "Discard" | "Reload" | "Remove" | "Finish");
+    let destructive = matches!(
+        action,
+        "Discard" | "Discard edit" | "Reload" | "Remove" | "Finish"
+    );
     let commit = action == "Commit locally";
     draw::set_font(BOLD, 17);
     let (heading, body) = if heading.contains('\n') || draw::width(heading) > (INNER - 32) as f64 {
@@ -245,6 +275,24 @@ fn show(heading: &str, text: &str, action: &str, initial: Option<&mut String>) -
     let primary = (draw::width(action).ceil() as i32 + 36).clamp(88, 310);
     let secondary = (draw::width(safe).ceil() as i32 + 36).max(84);
     let right = WIDTH - PAD - primary;
+    let copy_button = copy.map(|text| {
+        let mut b = button(
+            PAD,
+            h - PAD - button_h,
+            132,
+            button_h,
+            "Copy reply",
+            SOFT,
+            FG,
+            |_| Ok(()),
+        );
+        let text = text.to_owned();
+        b.set_callback(move |b| {
+            app::copy(&text);
+            b.set_label("Copied");
+        });
+        b
+    });
     let mut buttons = Vec::new();
     for (x, w, name, yes) in [
         (right - 12 - secondary, secondary, safe, false),
@@ -291,6 +339,8 @@ fn show(heading: &str, text: &str, action: &str, initial: Option<&mut String>) -
                     {
                         accept.set(true);
                         win.hide();
+                    } else if let Some(mut b) = copy_button.clone().filter(|b| b.has_focus()) {
+                        b.do_callback();
                     } else if cancel.has_focus() {
                         win.hide();
                     }

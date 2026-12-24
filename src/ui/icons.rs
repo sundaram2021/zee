@@ -168,7 +168,7 @@ fn path(icon: &str) -> &'static str {
 pub fn draw(name: &'static str, x: i32, y: i32, size: i32, color: Color) {
     image(name, size, color).draw(x, y, size, size);
 }
-// HoldBrowser borrows its icon. Keep a reference in GLYPHS for the UI lifetime.
+// HoldBrowser copies this icon; retire its row copies with the list.
 pub fn image(name: &'static str, size: i32, color: Color) -> SvgImage {
     cached(name, size, color, 0)
 }

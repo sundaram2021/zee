@@ -282,8 +282,7 @@ pub(super) fn navigate(u: &mut Ui, page: Page) -> Result<()> {
     u.page = page;
     u.redraw = true;
     if page == Page::GitHub {
-        u.start_github();
-        u.poll(true);
+        u.visit_github();
     }
     Ok(())
 }
@@ -1115,6 +1114,7 @@ fn explorer(u: &mut Ui, dir: PathBuf, (x, y, w, h): (i32, i32, i32, i32)) -> boo
         },
     );
     let mut files = browser(x, y + 68, w, h - 68, SIDE);
+    lifetime::retire_icons(files.clone());
     files.set_has_scrollbar(fltk::browser::BrowserScrollbar::Both);
     files.set_text_size(13);
     files.set_selection_color(SOFT);

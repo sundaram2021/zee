@@ -177,6 +177,67 @@ impl Repo {
         }
         Ok(())
     }
+    fn reply_path(&self, id: u64) -> Result<PathBuf> {
+        use sha2::{Digest, Sha256};
+        ensure!(!self.data.is_symlink(), "Refusing a linked data directory");
+        let slug = self.github.as_ref().context("Missing GitHub origin")?;
+        let origin = Sha256::digest(slug.as_bytes());
+        Ok(self.data.join(format!("reply-{origin:x}-{id}.json")))
+    }
+
+    pub fn reply(&self, id: u64) -> Result<String> {
+        let Some((root, slug, number, text)) =
+            read_state::<(PathBuf, String, u64, String)>(&self.reply_path(id)?)?
+        else {
+            return Ok(String::new());
+        };
+        ensure!(
+            root == self.root
+                && Some(&slug) == self.github.as_ref()
+                && number == id
+                && !text.contains('\0'),
+            "Invalid GitHub reply draft"
+        );
+        Ok(text)
+    }
+
+    /// Returns false if a different draft replaced the expected version.
+    pub fn save_reply(&self, id: u64, previous: &str, text: &str) -> Result<bool> {
+        let path = self.reply_path(id)?;
+        let marker = self.data.join("root.json");
+        ensure!(
+            marker.symlink_metadata()?.is_file(),
+            "Invalid project marker"
+        );
+        let lock = fs::File::open(marker)?;
+        lock.try_lock().context("Project data is busy")?;
+        let result = self.update_reply(&path, id, previous, text);
+        // A concurrently spawned child may still hold a copy of this descriptor.
+        lock.unlock()?;
+        result
+    }
+
+    fn update_reply(&self, path: &Path, id: u64, previous: &str, text: &str) -> Result<bool> {
+        let current = self.reply(id)?;
+        if current == text {
+            return Ok(true);
+        }
+        if current != previous {
+            return Ok(false);
+        }
+        if text.is_empty() {
+            fs::remove_file(path)?;
+        } else {
+            let value = (&self.root, &self.github, id, text);
+            ensure!(
+                serde_json::to_vec(&value)?.len() < 1 << 20,
+                "Reply #{id} too large"
+            );
+            save(path, &value)?;
+        }
+        Ok(true)
+    }
+
     fn draft_path(&self, c: &Chat) -> Result<PathBuf> {
         ensure!(!self.data.is_symlink(), "Refusing a linked data directory");
         ensure!(valid_id(&c.id), "Invalid chat id");
@@ -642,4 +703,33 @@ impl Repo {
         list.sort_by(|a, b| b.id.cmp(&a.id));
         Ok(list)
     }
+}
+
+#[test]
+fn refuse_to_overwrite_changed_or_invalid_replies() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let repo = Repo {
+        root: tmp.path().join("a"),
+        data: tmp.path().to_owned(),
+        github: Some("example/a".into()),
+        local: false,
+    };
+    save(&repo.data.join("root.json"), &repo.root)?;
+    repo.save_reply(7, "", "newer")?;
+    assert!(!repo.save_reply(7, "older", "")?);
+    assert_eq!(repo.reply(7)?, "newer");
+    let path = repo.reply_path(7)?;
+    fs::copy(&path, repo.reply_path(9)?)?;
+    assert!(repo.reply(9).is_err());
+    fs::write(&path, b"{")?;
+    assert!(repo.save_reply(7, "", "replacement").is_err());
+    assert_eq!(fs::read(&path)?, b"{");
+    #[cfg(unix)]
+    {
+        fs::remove_file(&path)?;
+        std::os::unix::fs::symlink(repo.reply_path(9)?, &path)?;
+        assert!(repo.reply(7).is_err());
+        assert!(repo.save_reply(7, "", "replacement").is_err());
+    }
+    Ok(())
 }
