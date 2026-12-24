@@ -2,10 +2,25 @@
 // when --test-threads=1, so this target supplies its own entry point.
 #[path = "../src/ui/editor.rs"]
 mod editor;
+#[path = "../src/ui/logo_pixels.rs"]
+mod logo_pixels;
 use editor::{Editor, read_range, syntax};
+
+fn logo_matches_png() {
+    use fltk::{enums::ColorDepth, image::PngImage, prelude::ImageExt};
+
+    let png = PngImage::from_data(include_bytes!("../assets/128x128.png")).unwrap();
+    assert_eq!(
+        (png.w(), png.h(), png.depth()),
+        (128, 128, ColorDepth::Rgba8)
+    );
+    assert!(png.to_rgb_data() == logo_pixels::LOGO_RGBA);
+}
+
 fn main() {
     #[cfg(target_os = "macos")]
     let _app = fltk::app::App::default();
+    logo_matches_png();
     let mut editor = Editor::new();
     editor.buf.set_text("fn test() {\n    // comment\n}\n");
     editor.buf.insert(12, "let x = \"🦀\";\n");

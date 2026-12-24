@@ -193,7 +193,7 @@ impl Ui {
             .get(index)
             .cloned()
             .context("Refresh the worktree list")?;
-        if self.chat().is_ok_and(|selected| selected.id == c.id) {
+        if self.chat().is_ok_and(|selected| selected.id() == c.id) {
             self.saved()?;
             ensure!(
                 self.draft.length() == 0,
@@ -219,22 +219,26 @@ impl Ui {
             post(move |u| {
                 u.busy = false;
                 u.redraw = true;
-                result?;
-                let active = u.chat().is_ok_and(|s| s.id == c.id);
-                let selected = u.chat().ok().map(|s| s.id);
-                u.chats = repo.chats()?;
+                if !c.done {
+                    return result;
+                }
+                let active = u.chat().is_ok_and(|s| s.id() == c.id);
+                let selected = u.chat().ok().map(|s| s.id().to_owned());
+                u.chats = repo.chat_list()?;
                 u.selected = u
                     .chats
                     .iter()
-                    .position(|s| Some(&s.id) == selected.as_ref());
+                    .position(|s| Some(s.id()) == selected.as_deref());
                 if active {
                     u.editor.reset();
                     u.page = Page::Chat;
                     u.archive = true;
                     u.diff.clear();
                 }
+                u.refresh_worktrees()?;
+                result?;
                 u.notice = "Worktree removed. Branch and chat kept.".into();
-                u.refresh_worktrees()
+                Ok(())
             })
         });
         Ok(())
@@ -1151,7 +1155,7 @@ fn worktrees(u: &Ui, x: i32, y: i32, w: i32) {
         let idx = first + offset;
         let py = y + 78 + offset as i32 * 104;
         rect(x, py, w, 1, 0, LINE);
-        let current = if u.chat().is_ok_and(|s| s.id == c.id) {
+        let current = if u.chat().is_ok_and(|s| s.id() == c.id) {
             "Current  ·  "
         } else {
             ""

@@ -715,6 +715,7 @@ fn same_request(a: &str, b: &str) -> bool {
 
 #[cfg(test)]
 pub fn prompt(repo: &Repo, c: &Chat, instruction: &str) -> Result<String> {
+    repo.check_chat(c)?;
     make_prompt(
         repo,
         c,
@@ -947,6 +948,7 @@ pub fn run_turn(
         !instruction.trim().is_empty() && instruction.len() <= 32768,
         "Enter a prompt up to 32 KiB"
     );
+    let _guard = repo.lock_live_chat(c)?;
     let dir = repo.checked(c)?;
     let p = c.provider;
     options.access.check(p)?;
@@ -986,6 +988,10 @@ pub fn run_turn(
         ),
         _ => context,
     };
+    if codex.is_some() || native.is_some() {
+        ensure!(repo.checked(c)? == dir, "Worktree changed during startup");
+    }
+    repo.check_chat(c)?;
     let log = repo.log(c);
     append(&log, "You", instruction)?;
     let mut stream = Stream {
@@ -995,13 +1001,11 @@ pub fn run_turn(
     };
     let result = (|| {
         if let Some(session) = codex.as_ref() {
-            ensure!(repo.checked(c)? == dir, "Worktree changed during startup");
             session.prompt(&input, options, stop, activity, |part| {
                 stream.push(part, &mut publish)
             })?;
             stream.finished = true;
         } else if let Some(session) = native.as_mut() {
-            ensure!(repo.checked(c)? == dir, "Worktree changed during startup");
             session.prompt(&input, stop, activity, |part| {
                 stream.push(part, &mut publish)
             })?;

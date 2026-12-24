@@ -2,6 +2,8 @@ use crate::{
     harness::Provider,
     process::{self, Stop, call},
 };
+mod chat_list;
+pub use chat_list::ChatRow;
 mod project;
 mod review;
 use anyhow::{Context, Result, ensure};
@@ -10,18 +12,24 @@ pub use review::CommitReview;
 pub(crate) use review::STALE as STALE_REVIEW;
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::BTreeSet,
     fs,
     io::Write,
     path::{Component, Path, PathBuf},
+    sync::Mutex,
 };
 use tempfile::NamedTempFile;
 
 pub fn save(path: &Path, value: &impl Serialize) -> Result<()> {
+    stage(path, value)?.persist(path)?;
+    Ok(())
+}
+
+fn stage(path: &Path, value: &impl Serialize) -> Result<NamedTempFile> {
     let mut file = NamedTempFile::new_in(path.parent().context("Missing parent")?)?;
     serde_json::to_writer(&mut file, value)?;
     file.as_file().sync_all()?;
-    file.persist(path)?;
-    Ok(())
+    Ok(file)
 }
 
 pub fn private(path: &Path) -> Result<()> {
@@ -53,7 +61,7 @@ pub struct Change {
     pub kind: char,
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone)]
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
 pub struct Chat {
     pub id: String,
     pub title: String,
@@ -63,6 +71,19 @@ pub struct Chat {
     pub notes: String,
     pub pr: Option<u64>,
     pub done: bool,
+    #[serde(skip)]
+    missing_record: bool,
+}
+
+// The desktop holds instance.lock. Only overlapping tasks in this process
+// need to serialize the same record's compare-and-save.
+static BUSY_CHATS: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+pub struct ChatLock(PathBuf);
+
+impl Drop for ChatLock {
+    fn drop(&mut self) {
+        BUSY_CHATS.lock().unwrap().remove(&self.0);
+    }
 }
 
 impl Chat {
@@ -142,33 +163,63 @@ impl Repo {
     }
 
     pub fn chats(&self) -> Result<Vec<Chat>> {
+        Ok(self.load_chats(|c| c, |c| &c.id)?.0)
+    }
+
+    fn load_chats<T>(
+        &self,
+        row: impl Fn(Chat) -> T,
+        id: impl Fn(&T) -> &str,
+    ) -> Result<(Vec<T>, String)> {
         let mut chats = vec![];
+        let mut warning = String::new();
         if self.local {
-            return Ok(chats);
+            return Ok((chats, warning));
         }
+        let mut pending = Vec::new();
         for entry in fs::read_dir(&self.data)? {
             let path = entry?.path();
             if path.extension().is_some_and(|ext| ext == "chat") {
-                ensure!(
-                    !path.is_symlink() && path.metadata()?.len() < 1 << 20,
-                    "Invalid chat metadata"
-                );
-                let c: Chat = serde_json::from_slice(&fs::read(&path)?)?;
-                ensure!(valid_id(&c.id) && path == self.meta(&c), "Invalid chat id");
-                chats.push(c);
+                match self
+                    .read_chat(&path)
+                    .and_then(|chat| chat.context("Missing chat metadata"))
+                {
+                    Ok(c) => chats.push(row(c)),
+                    Err(_) if path.with_extension("archiving").try_exists()? => continue,
+                    Err(err) => return Err(err),
+                }
+            } else if path.extension().is_some_and(|ext| ext == "archiving") {
+                pending.push(path);
             }
         }
-        chats.sort_by(|a, b| b.id.cmp(&a.id));
-        Ok(chats)
+        for path in pending {
+            let Some(key) = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .filter(|s| valid_id(s))
+            else {
+                continue;
+            };
+            chats.retain(|item| id(item) != key);
+            match self.recover_archive(&path) {
+                Ok(Some(c)) => chats.push(row(c)),
+                Ok(None) => (),
+                Err(err) => {
+                    warning = format!("Cleanup pending for {}: {err:#}", &key[24..]);
+                }
+            }
+        }
+        chats.sort_by(|a, b| id(b).cmp(id(a)));
+        Ok((chats, warning))
     }
-    pub fn initial_chat(&self, chats: &[Chat]) -> Option<usize> {
+    pub fn initial_chat(&self, chats: &[ChatRow]) -> Option<usize> {
         let saved = read_state::<String>(&self.data.join("active.json"))
             .ok()
             .flatten();
         chats
             .iter()
-            .position(|c| !c.done && Some(&c.id) == saved.as_ref())
-            .or_else(|| chats.iter().position(|c| !c.done))
+            .position(|c| !c.done() && Some(c.id()) == saved.as_deref())
+            .or_else(|| chats.iter().position(|c| !c.done()))
     }
     pub fn remember_chat(&self, c: &Chat) -> Result<()> {
         if !c.done {
@@ -286,9 +337,70 @@ impl Repo {
     pub fn log(&self, c: &Chat) -> PathBuf {
         self.data.join(format!("{}.jsonl", c.id))
     }
-    pub fn write(&self, c: &Chat) -> Result<()> {
-        ensure!(valid_id(&c.id), "Invalid chat id");
-        save(&self.meta(c), c)
+    fn read_chat(&self, path: &Path) -> Result<Option<Chat>> {
+        ensure!(!self.data.is_symlink(), "Refusing a linked data directory");
+        let chat: Option<Chat> = read_state(path)?;
+        if let Some(c) = &chat {
+            ensure!(valid_id(&c.id) && path == self.meta(c), "Invalid chat id");
+        }
+        Ok(chat)
+    }
+    fn lock_chat(&self, c: &Chat) -> Result<ChatLock> {
+        ensure!(
+            !self.local && valid_id(&c.id) && !self.data.is_symlink(),
+            "Invalid chat"
+        );
+        let path = self.meta(c);
+        ensure!(
+            BUSY_CHATS.lock().unwrap().insert(path.clone()),
+            "Chat is busy"
+        );
+        Ok(ChatLock(path))
+    }
+    pub fn current_chat(&self, c: &Chat) -> Result<Chat> {
+        ensure!(
+            !self.local && !c.done && valid_id(&c.id) && !self.pending(c).try_exists()?,
+            "Chat changed or cleanup is pending."
+        );
+        self.read_chat(&self.meta(c))?
+            .filter(|chat| !chat.done)
+            .context("Chat changed. The record is missing or archived.")
+    }
+    pub fn check_chat(&self, c: &Chat) -> Result<()> {
+        ensure!(
+            self.current_chat(c)? == *c,
+            "Chat changed. Choose Pin notes to review and reload without losing your draft."
+        );
+        Ok(())
+    }
+    pub fn lock_live_chat(&self, c: &Chat) -> Result<ChatLock> {
+        let lock = self.lock_chat(c)?;
+        self.check_chat(c)?;
+        Ok(lock)
+    }
+    pub fn update_chat(&self, c: &mut Chat, edit: impl FnOnce(&mut Chat)) -> Result<()> {
+        let _guard = self.lock_live_chat(c)?;
+        let mut next = c.clone();
+        edit(&mut next);
+        ensure!(next.id == c.id && !next.done, "Invalid chat update");
+        self.save_chat(&next, Some(c))?;
+        *c = next;
+        Ok(())
+    }
+    fn save_chat(&self, next: &Chat, expected: Option<&Chat>) -> Result<()> {
+        let path = self.meta(next);
+        let staged = stage(&path, next)?;
+        // Recheck after sync, as close as possible to the atomic rename.
+        ensure!(
+            self.read_chat(&path)?.as_ref() == expected,
+            "Chat changed. Choose Pin notes to review and reload."
+        );
+        if expected.is_some() {
+            staged.persist(path)?;
+        } else {
+            staged.persist_noclobber(path)?;
+        }
+        Ok(())
     }
     // A concurrent worktree add may observe another add before Git writes
     // its commondir file. Lock only the shared administrative mutations,
@@ -324,6 +436,7 @@ impl Repo {
             notes: String::new(),
             pr: None,
             done: false,
+            missing_record: false,
         };
         let dir = self.tree(&c);
         ensure!(
@@ -341,15 +454,16 @@ impl Repo {
                 &c.start,
             ],
         )?;
-        self.write(&c)
+        save(&self.meta(&c), &c)
             .with_context(|| format!("Checkout preserved at {}", dir.display()))?;
         Ok(c)
     }
     pub fn checked(&self, c: &Chat) -> Result<PathBuf> {
-        ensure!(
-            !self.local && !c.done && valid_id(&c.id),
-            "Chat is archived or invalid"
-        );
+        ensure!(!c.done, "Chat is archived");
+        self.checked_checkout(c)
+    }
+    fn checked_checkout(&self, c: &Chat) -> Result<PathBuf> {
+        ensure!(!self.local && valid_id(&c.id), "Invalid chat");
         let dir = self.tree(c);
         ensure!(
             !self.data.is_symlink()
@@ -533,10 +647,10 @@ impl Repo {
     // Git ignores ignored files when removing worktrees. Check them explicitly.
     // Keep the branch as a recovery point even after the checkout is gone.
     pub fn finish(&self, c: &mut Chat, merged_head: Option<&str>) -> Result<()> {
+        let _chat = self.lock_chat(c)?;
         crate::harness::opencode::release_for(&self.tree(c));
-        ensure!(!self.local, "Not a worktree");
         let _guard = self.lock_worktrees()?;
-        let dir = self.checked(c)?;
+        let dir = self.checked_checkout(c)?;
         ensure!(
             !git(&dir, &["ls-files", "-v", "-z"])?
                 .split_terminator('\0')
@@ -568,12 +682,116 @@ impl Repo {
             git(&dir, &["rev-parse", "HEAD"])? == before,
             "Branch changed during cleanup"
         );
-        git(
-            &self.root,
-            &["worktree", "remove", dir.to_str().context("Invalid path")?],
-        )?;
-        c.done = true;
-        self.write(c)
+        let path = self.meta(c);
+        let expected = (!c.missing_record).then_some(&*c);
+        let dir = dir.to_str().context("Invalid path")?;
+        let pending = self.pending(c);
+        ensure!(
+            !pending.try_exists()?,
+            "Cleanup pending. Reopen the project."
+        );
+        // Keep the real record untouched until Git succeeds. A separate snapshot
+        // also covers recovered checkouts that never had a chat file.
+        stage(&pending, &(!c.missing_record, &*c))?.persist_noclobber(&pending)?;
+        let remove = || {
+            ensure!(
+                self.read_chat(&path)?.as_ref() == expected,
+                "Chat changed. Refresh before cleanup."
+            );
+            git(&self.root, &["worktree", "remove", dir])
+        };
+        let result = remove().map(|_| ());
+        // Git can remove the checkout and then fail to delete its administrative files.
+        match self.reconcile_removal(c) {
+            Ok(()) => {
+                result?;
+                ensure!(c.done, "Git retained the checkout");
+                Ok(())
+            }
+            Err(err) => {
+                let message = if c.done {
+                    "Worktree removed; archive pending"
+                } else {
+                    "Worktree retained or uncertain; pending cleanup"
+                };
+                let detail = format!("{message}. Reopen the project to retry: {err:#}");
+                match result {
+                    Err(original) => Err(original.context(detail)),
+                    Ok(()) => Err(anyhow::anyhow!(detail)),
+                }
+            }
+        }
+    }
+
+    fn reconcile_removal(&self, c: &mut Chat) -> Result<()> {
+        if self.checkout_present(c)? {
+            self.checked_checkout(c)
+                .context("Repair the checkout before retrying cleanup")?;
+            ensure!(
+                self.read_chat(&self.meta(c))?.is_some() || c.missing_record,
+                "Missing chat record. Reopen to recover pinned notes."
+            );
+            fs::remove_file(self.pending(c))?;
+        } else {
+            c.done = true;
+            if let Some(archived) = self.complete_archive(c)? {
+                *c = archived;
+            }
+        }
+        Ok(())
+    }
+
+    fn pending(&self, c: &Chat) -> PathBuf {
+        self.data.join(format!("{}.archiving", c.id))
+    }
+
+    fn checkout_present(&self, c: &Chat) -> Result<bool> {
+        let tree = self.tree(c);
+        Ok(tree.is_symlink() || tree.try_exists()?)
+    }
+
+    fn complete_archive(&self, snapshot: &Chat) -> Result<Option<Chat>> {
+        let path = self.meta(snapshot);
+        let current = self.read_chat(&path)?;
+        let mut latest = current
+            .clone()
+            .or_else(|| (!snapshot.missing_record).then(|| snapshot.clone()));
+        if let Some(c) = &mut latest {
+            c.done = true;
+            if current.as_ref() != Some(c) {
+                self.save_chat(c, current.as_ref())?;
+            }
+        }
+        fs::remove_file(self.pending(snapshot))?;
+        Ok(latest)
+    }
+
+    fn recover_archive(&self, path: &Path) -> Result<Option<Chat>> {
+        ensure!(!self.data.is_symlink(), "Invalid data directory");
+        let Some((had_record, mut snapshot)) = read_state::<(bool, Chat)>(path)? else {
+            return Ok(None);
+        };
+        ensure!(
+            valid_id(&snapshot.id) && self.pending(&snapshot) == path,
+            "Invalid cleanup marker"
+        );
+        snapshot.missing_record = !had_record;
+        let _guard = self.lock_chat(&snapshot)?;
+        if !path.try_exists()? {
+            return self.read_chat(&self.meta(&snapshot));
+        }
+        if !self.checkout_present(&snapshot)? {
+            return self.complete_archive(&snapshot);
+        }
+        self.checked_checkout(&snapshot)
+            .context("Repair the checkout and reopen the project")?;
+        let mut current = self.read_chat(&self.meta(&snapshot))?;
+        if current.is_none() && had_record {
+            self.save_chat(&snapshot, None)?;
+            current = Some(snapshot);
+        }
+        fs::remove_file(path)?;
+        Ok(current)
     }
 }
 
@@ -670,18 +888,14 @@ impl Repo {
             let Some(id) = name.to_str().filter(|x| valid_id(x)) else {
                 continue;
             };
-            if !entry.file_type()?.is_dir() {
+            if !entry.file_type()?.is_dir()
+                || self.data.join(format!("{id}.archiving")).try_exists()?
+            {
                 continue;
             }
             if let Some(chat) = chats.remove(id) {
-                if !chat.done {
+                if !chat.done || self.checked_checkout(&chat).is_ok() {
                     list.push(chat);
-                    continue;
-                }
-                let mut recovered = chat;
-                recovered.done = false;
-                if self.checked(&recovered).is_ok() {
-                    list.push(recovered)
                 }
             } else {
                 let mut c = Chat {
@@ -693,6 +907,7 @@ impl Repo {
                     notes: String::new(),
                     pr: None,
                     done: false,
+                    missing_record: true,
                 };
                 if let Ok(head) = self.head(&c) {
                     c.start = head;

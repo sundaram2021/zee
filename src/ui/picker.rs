@@ -527,7 +527,7 @@ pub(super) fn agents(u: &mut Ui) -> Result<()> {
     if u.preferences
         || u.page != Page::Chat
         || (u.busy && u.stop.is_none())
-        || u.selected.is_some_and(|i| u.chats[i].done)
+        || u.selected.is_some_and(|i| u.chats[i].done())
     {
         return Ok(());
     }
@@ -577,12 +577,12 @@ pub(super) fn chats(u: &mut Ui) -> Result<()> {
         .chats
         .iter()
         .map(|c| {
-            let state = if c.done { "Archived" } else { "Active" };
+            let state = if c.done() { "Archived" } else { "Active" };
             format!(
                 "{}   ·   {state}   ·   {}  ·  {}",
-                c.title,
-                c.provider.name(),
-                &c.id[24..]
+                c.title(),
+                c.provider().name(),
+                &c.id()[24..]
             )
         })
         .collect();
@@ -594,7 +594,7 @@ pub(super) fn chats(u: &mut Ui) -> Result<()> {
         } else {
             return Ok(());
         }
-        u.archive = u.chats[i].done;
+        u.archive = u.chats[i].done();
         u.redraw = true;
     }
     Ok(())

@@ -9,6 +9,7 @@ use editor::{Editor, read_range, readonly};
 mod icons;
 mod inbox;
 mod lifetime;
+mod logo_pixels;
 mod picker;
 mod preferences;
 mod projects;
@@ -18,7 +19,7 @@ use crate::{
     github::{self, Detail, Item},
     harness::{self, ALL, Access, Account, Provider},
     process::Stop,
-    workspace::{self, Chat, Repo},
+    workspace::{self, Chat, ChatRow, Repo},
 };
 use anyhow::{Context, Result, ensure};
 use design::*;
@@ -58,7 +59,7 @@ struct Ui {
     recent: Vec<PathBuf>,
     draft_view: Option<(i32, i32)>,
     repo: Option<Repo>,
-    chats: Vec<Chat>,
+    chats: Vec<ChatRow>,
     selected: Option<usize>,
     accounts: [Account; ALL.len() + 1],
     signing_in: Option<Stop>,
@@ -196,9 +197,7 @@ pub fn run() -> Result<()> {
     win.set_color(BG);
     win.size_range(888, 620, 0, 0);
     win.make_resizable(true);
-    if let Ok(icon) = fltk::image::PngImage::from_data(include_bytes!("../../assets/128x128.png")) {
-        win.set_icon(Some(icon));
-    }
+    win.set_icon(Some(logo_image()));
     win.set_callback(|_| {
         post(|u| {
             if let Some(stop) = &u.signing_in {
@@ -484,30 +483,33 @@ impl Ui {
         else {
             return;
         };
-        let slot = &mut self.limits[chat.provider as usize];
+        let slot = &mut self.limits[chat.provider() as usize];
         if slot.is_some_and(|(old, _)| old == limits) {
             return;
         }
         *slot = Some((limits, Instant::now()));
-        if chat.provider == self.provider
+        if chat.provider() == self.provider
             && let Some(b) = &mut self.limit_button
         {
-            b.set_label(&format!("{} · {}", chat.provider.name(), limits.brief()));
+            b.set_label(&format!("{} · {}", chat.provider().name(), limits.brief()));
         }
     }
     fn repo(&self) -> Result<Repo> {
         self.repo.clone().context("Choose a repository first")
     }
-    fn chat(&self) -> Result<Chat> {
+    fn chat(&self) -> Result<ChatRow> {
         self.selected
             .and_then(|i| self.chats.get(i))
             .cloned()
             .context("Start a chat first")
     }
     fn active(&self) -> Result<Chat> {
-        let c = self.chat()?;
-        ensure!(!c.done, "This chat is archived");
-        Ok(c)
+        self.selected
+            .and_then(|i| self.chats.get(i))
+            .context("Start a chat first")?
+            .active()
+            .cloned()
+            .context("This chat is archived")
     }
     fn idle(&self) -> Result<()> {
         ensure!(
@@ -531,7 +533,7 @@ impl Ui {
         }
         if self
             .chat()
-            .is_ok_and(|c| self.diff.edited_message(&c.title))
+            .is_ok_and(|c| self.diff.edited_message(c.title()))
         {
             return Ok(confirm(
                 "Discard the edited commit message?\n\nAny unsaved editor changes and unsent prompt will also be discarded.",
@@ -760,7 +762,7 @@ impl Ui {
             });
         });
     }
-    fn install(&mut self, repo: Repo, chats: Vec<Chat>) -> Result<()> {
+    fn install(&mut self, repo: Repo, chats: Vec<ChatRow>) -> Result<()> {
         self.epoch += 1;
         self.sync = false;
         self.refresh_pending = false;
@@ -815,9 +817,9 @@ impl Ui {
         self.diff.clear();
         self.reload_transcript()?;
         if self.page != Page::Setup
-            && let Some(index) = i
+            && let Some(c) = i.and_then(|index| self.chats[index].active())
         {
-            self.repo()?.remember_chat(&self.chats[index])?;
+            self.repo()?.remember_chat(c)?;
         }
         self.page = Page::Chat;
         self.redraw = true;
@@ -827,8 +829,8 @@ impl Ui {
         self.activity = activity::View::default();
         if let Some(index) = self.selected {
             let c = &self.chats[index];
-            self.provider = c.provider;
-            let (messages, trimmed) = harness::history(&self.repo()?.log(c))?;
+            self.provider = c.provider();
+            let (messages, trimmed) = harness::history(&c.log(&self.repo()?))?;
             if trimmed {
                 self.line(
                     "Status",
@@ -892,7 +894,7 @@ impl Ui {
                 u.notice.clear();
                 let chat = created?;
                 u.archive = false;
-                u.chats.insert(0, chat);
+                u.chats.insert(0, chat.into());
                 if u.selected.is_none() && page != Page::Chat {
                     // Opening Code or Changes for the first time materializes
                     // the draft's checkout. It is still the same conversation.
@@ -960,7 +962,7 @@ impl Ui {
     }
     fn handoff(&mut self, p: Provider) -> Result<bool> {
         if let Some(i) = self.selected
-            && self.chats[i].provider != p
+            && self.chats[i].provider() != p
         {
             let model = &self.settings.agents[p as usize].model;
             let sending = self.provider == p;
@@ -979,7 +981,7 @@ impl Ui {
                     } else {
                         model
                     },
-                    if self.chats[i].notes.is_empty() {
+                    if !self.chats[i].has_notes() {
                         ""
                     } else {
                         "pinned notes, "
@@ -990,9 +992,8 @@ impl Ui {
                 return Ok(false);
             }
             let mut c = self.active()?;
-            c.provider = p;
-            self.repo()?.write(&c)?;
-            self.chats[i] = c;
+            self.repo()?.update_chat(&mut c, |chat| chat.provider = p)?;
+            self.chats[i] = c.into();
         }
         harness::opencode::release_async();
         self.provider = p;
@@ -1066,7 +1067,7 @@ impl Ui {
         // A draft chosen during streaming is local until this explicit send.
         if self
             .selected
-            .is_some_and(|i| self.chats[i].provider != self.provider)
+            .is_some_and(|i| self.chats[i].provider() != self.provider)
             && !self.handoff(self.provider)?
         {
             return Ok(());
@@ -1108,7 +1109,7 @@ impl Ui {
         }
         if c.title == "New chat" {
             let first = input.trim().lines().next().unwrap_or_default();
-            c.title = match first {
+            let title = match first {
                 "Explain the architecture, entry points and how to run this project." => {
                     "Project overview".into()
                 }
@@ -1127,8 +1128,8 @@ impl Ui {
                 }
                 _ => first.into(),
             };
-            repo.write(&c)?;
-            self.chats[self.selected.unwrap()] = c.clone();
+            repo.update_chat(&mut c, |chat| chat.title = title)?;
+            self.chats[self.selected.unwrap()] = c.clone().into();
         }
         if self.activity.len() > 512 * 1024 {
             self.reload_transcript()?;
@@ -1232,10 +1233,10 @@ impl Ui {
             post(move |u| {
                 u.busy = false;
                 u.redraw = true;
-                let id = u.chat().ok().map(|c| c.id);
-                u.chats = repo.chats()?;
-                u.selected = u.chats.iter().position(|c| Some(&c.id) == id.as_ref());
-                if u.chat().is_ok_and(|c| c.done) {
+                let id = u.chat().ok().map(|c| c.id().to_owned());
+                u.chats = repo.chat_list()?;
+                u.selected = u.chats.iter().position(|c| Some(c.id()) == id.as_deref());
+                if u.chat().is_ok_and(|c| c.done()) {
                     u.page = Page::Chat;
                     u.archive = true;
                     u.editor.reset();
@@ -1345,7 +1346,11 @@ impl Ui {
             return;
         }
         let interval = if (self.page != Page::GitHub
-            && !self.chats.iter().any(|c| !c.done && c.pr.is_some()))
+            && !self
+                .chats
+                .iter()
+                .filter_map(ChatRow::active)
+                .any(|c| c.pr.is_some()))
             || !self.win.visible()
             || !self.win.has_focus() && app::focus().is_none()
         {
@@ -1373,7 +1378,8 @@ impl Ui {
         let linked: Vec<_> = self
             .chats
             .iter()
-            .filter(|c| !c.done && c.pr.is_some())
+            .filter_map(ChatRow::active)
+            .filter(|c| c.pr.is_some())
             .collect();
         let chat = linked
             .get(self.rotation % linked.len().max(1))
@@ -1432,12 +1438,17 @@ impl Ui {
                 if !u.busy
                     && !(u.preferences && u.section == preferences::Section::Worktrees)
                     && let Some((id, sha)) = landed
-                    && let Some(i) = u.chats.iter().position(|c| c.id == id && !c.done)
+                    && let Some(i) = u.chats.iter().position(|c| c.id() == id && !c.done())
                     && (u.selected != Some(i) || (!u.editor.dirty() && u.draft.length() == 0))
+                    && let Some(c) = u.chats[i].active_mut()
                 {
-                    let c = &mut u.chats[i];
-                    if repo.finish(c, Some(&sha)).is_ok() {
-                        u.notice = "Merged on GitHub. Clean worktree removed.".into();
+                    let result = repo.finish(c, Some(&sha));
+                    if c.done {
+                        u.chats[i].compact();
+                        u.notice = match result {
+                            Ok(()) => "Merged on GitHub. Clean worktree removed.".into(),
+                            Err(err) => format!("{err:#}"),
+                        };
                         if u.selected == Some(i) {
                             u.page = Page::Chat;
                             u.archive = true;

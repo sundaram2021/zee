@@ -142,8 +142,8 @@ impl Ui {
                         workspace::clone_github(&parent, &input, &home, &stop)?
                     }
                 };
-                let chats = repo.chats()?;
-                Ok((repo, chats))
+                let (chats, warning) = repo.chat_list_with_warning()?;
+                Ok((repo, chats, warning))
             })();
             post(move |u| {
                 u.opening = None;
@@ -153,7 +153,7 @@ impl Ui {
                     u.notice = "Clone cancelled".into();
                     return Ok(());
                 }
-                let (repo, chats) = match result {
+                let (repo, chats, warning) = match result {
                     Ok(r) => r,
                     Err(e) => {
                         u.notice = format!("{e:#}");
@@ -161,6 +161,7 @@ impl Ui {
                     }
                 };
                 u.install(repo, chats)?;
+                u.notice = warning;
                 u.start()
             })
         });
@@ -219,7 +220,7 @@ impl Ui {
                         u.notice.clear();
                         let repo = result?;
                         ensure!(!repo.local, "Reopen the folder to load the new branch");
-                        let chats = repo.chats()?;
+                        let chats = repo.chat_list()?;
                         let draft = if page != Page::Chat {
                             Some(u.draft.text())
                         } else {

@@ -61,11 +61,16 @@ pub fn label(x: i32, y: i32, w: i32, h: i32, text: &str, size: i32, color: Color
         draw::pop_clip();
     });
 }
+pub(super) fn logo_image() -> fltk::image::RgbImage {
+    // SAFETY: the immutable pixels have static lifetime. Each image has its
+    // own scaling state; FLTK borrows the data without taking ownership.
+    unsafe { fltk::image::RgbImage::from_data(logo_pixels::LOGO_RGBA, 128, 128, ColorDepth::Rgba8) }
+        .unwrap()
+}
+
 pub fn logo(x: i32, y: i32, size: i32) {
     thread_local! {
-        static LOGO: std::cell::RefCell<fltk::image::PngImage> = std::cell::RefCell::new(
-            fltk::image::PngImage::from_data(include_bytes!("../../assets/128x128.png")).unwrap()
-        );
+        static LOGO: std::cell::RefCell<fltk::image::RgbImage> = std::cell::RefCell::new(logo_image());
     }
     let mut f = lifetime::frame(x, y, size, size);
     f.draw(move |b| {

@@ -341,7 +341,7 @@ fn nav(u: &Ui, w: i32, h: i32) -> fltk::button::Button {
             let title = u
                 .selected
                 .and_then(|i| u.chats.get(i))
-                .map_or("Switch chat", |c| c.title.as_str());
+                .map_or("Switch chat", |c| c.title());
             let chat = u.page == Page::Chat;
             let mut switch = disclosure(
                 12,
@@ -488,10 +488,10 @@ fn nav(u: &Ui, w: i32, h: i32) -> fltk::button::Button {
     let status = if u.is_local() {
         "Local folder".to_string()
     } else if let Some(chat) = u.selected.and_then(|i| u.chats.get(i)) {
-        if chat.done {
-            "Archived".into()
+        if let Some(c) = chat.active() {
+            format!("{} / {}", c.base, &c.id[24..])
         } else {
-            format!("{} / {}", chat.base, &chat.id[24..])
+            "Archived".into()
         }
     } else {
         String::new()
@@ -552,7 +552,7 @@ fn conversations(u: &Ui, rail: i32, h: i32) {
         .chats
         .iter()
         .enumerate()
-        .filter(|(_, c)| c.done == u.archive)
+        .filter(|(_, c)| c.done() == u.archive)
         .map(|(i, _)| i)
         .collect();
     if indices.is_empty() {
@@ -592,9 +592,9 @@ fn conversations(u: &Ui, rail: i32, h: i32) {
                     Ok(())
                 },
             );
-            item.set_tooltip(&c.title);
-            let title = c.title.replace(['\r', '\n', '\t'], " ");
-            let provider = c.provider;
+            item.set_tooltip(c.title());
+            let title = c.title().replace(['\r', '\n', '\t'], " ");
+            let provider = c.provider();
             item.draw(move |b| {
                 let fill = if current {
                     SOFT
@@ -627,7 +627,7 @@ fn conversations(u: &Ui, rail: i32, h: i32) {
         for &i in &indices {
             list.add(&format!(
                 "  {}",
-                u.chats[i].title.replace(['\n', '\t'], " ")
+                u.chats[i].title().replace(['\n', '\t'], " ")
             ));
             if u.selected == Some(i) {
                 list.select(list.size());
@@ -796,24 +796,46 @@ fn agent_setup(u: &Ui, x: i32, w: i32, y: i32) {
 
 fn chat(u: &mut Ui, x: i32, w: i32, h: i32) {
     let chat = u.chat().ok();
-    let done = chat.as_ref().is_some_and(|c| c.done);
+    let done = chat.as_ref().is_some_and(|c| c.done());
     let width = w.min(820);
     let x = x + (w - width) / 2;
     let w = width;
     if let Some(c) = &chat {
-        label(x, 44, w - 236, 36, &c.title, 13, FG, BOLD);
+        label(x, 44, w - 236, 36, c.title(), 13, FG, BOLD);
     }
     if chat.is_some() && !done && !u.busy {
         button(x + w - 216, 48, 112, 28, "Pin notes", BG, SUB, |u| {
             u.idle()?;
             let mut c = u.active()?;
+            let repo = u.repo()?;
+            let latest = repo.current_chat(&c)?;
+            if latest != c {
+                let notes = if latest.notes.is_empty() {
+                    "(none)"
+                } else {
+                    &latest.notes
+                };
+                if confirm(
+                    &format!(
+                        "Reload changed chat?\n\nYour draft will stay here. Nothing will be sent.\n\nAgent: {}\nCurrent pinned notes:\n{notes}",
+                        latest.provider.name()
+                    ),
+                    "Reload",
+                ) {
+                    repo.check_chat(&latest)?;
+                    u.chats[u.selected.unwrap()] = latest.into();
+                    u.reload_transcript()?;
+                    u.notice = "Chat reloaded. Review your draft before sending.".into();
+                    u.redraw = true;
+                }
+                return Ok(());
+            }
             if let Some(notes) =
                 sheet::input("Always include these instructions with this chat", &c.notes)
             {
                 ensure!(notes.len() <= 8192, "Keep notes under 8 KiB");
-                c.notes = notes;
-                u.repo()?.write(&c)?;
-                u.chats[u.selected.unwrap()] = c;
+                repo.update_chat(&mut c, |chat| chat.notes = notes)?;
+                u.chats[u.selected.unwrap()] = c.into();
                 u.redraw = true;
             }
             Ok(())
@@ -859,7 +881,7 @@ fn chat(u: &mut Ui, x: i32, w: i32, h: i32) {
         suggestions(x, w, y - 108);
     }
     let profile = &u.settings.agents[u.provider as usize];
-    let mut status = if chat.as_ref().is_some_and(|c| !c.notes.is_empty()) {
+    let mut status = if chat.as_ref().is_some_and(|c| c.has_notes()) {
         "Pinned notes".into()
     } else {
         String::new()
@@ -976,7 +998,7 @@ fn chat(u: &mut Ui, x: i32, w: i32, h: i32) {
         let _ = composer.take_focus();
     }
     u.composer = Some(composer);
-    let pending = chat.as_ref().is_some_and(|c| c.provider != u.provider);
+    let pending = chat.as_ref().is_some_and(|c| c.provider() != u.provider);
     let blocked = account != Account::Unchecked && !account.can_send();
     let help = if live || blocked {
         ""

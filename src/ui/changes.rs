@@ -766,7 +766,7 @@ fn merge(u: &mut Ui) -> Result<()> {
         u.job("Merging", move |r| {
             r.merge_local(&c)?;
             r.finish(&mut c, None)
-                .context("Merged locally. Checkout retained")?;
+                .context("Merged locally. Worktree cleanup reported an error")?;
             Ok("Merged and archived".into())
         })?;
     }

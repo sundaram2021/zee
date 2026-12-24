@@ -249,8 +249,7 @@ pub fn open_pr(repo: &Repo, c: &mut Chat, title: String, body: String) -> Result
     let n = v["number"]
         .as_u64()
         .context("Pushed branch. GitHub did not return a PR number")?;
-    c.pr = Some(n);
-    repo.write(c)
+    repo.update_chat(c, |chat| chat.pr = Some(n))
         .with_context(|| format!("Pushed branch. Could not save the local link to PR #{n}"))?;
     repo.clear_pr_draft(c)
         .with_context(|| format!("Linked PR #{n}, but could not remove the local draft"))?;

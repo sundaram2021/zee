@@ -27,6 +27,37 @@ fn fixture() -> Result<(TempDir, Repo)> {
 }
 
 #[test]
+fn archived_rows_cannot_replace_notes_after_external_edits() -> Result<()> {
+    let (d, repo) = fixture()?;
+    let mut c = repo.create("archive", Codex)?;
+    let path = repo.data.join(format!("{}.chat", c.id));
+    c.done = true;
+    c.notes = "λ".repeat(4096);
+    save(&path, &c)?;
+    let mut row = repo.chat_list()?.remove(0);
+    assert!(row.has_notes() && row.active().is_none() && row.active_mut().is_none());
+    assert_eq!(repo.managed()?[0].notes, c.notes);
+    c.notes = "external λ\nsecond line".into();
+    save(&path, &c)?;
+    harness::append(&repo.log(&c), "You", "history")?;
+    assert_eq!(harness::history(&row.log(&repo))?.0[0].text, "history");
+    assert_eq!(repo.chats()?[0].notes, c.notes);
+    assert_eq!(repo.managed()?[0].notes, c.notes);
+    c.done = false;
+    save(&path, &c)?;
+    assert!(row.active().is_none());
+    let reopened = Repo::open(&repo.root, &d.path().join("data"))?;
+    let mut rows = reopened.chat_list()?;
+    let active = rows[0].active_mut().unwrap();
+    assert_eq!(active.notes, c.notes);
+    reopened.update_chat(active, |c| c.provider = Claude)?;
+    let saved = reopened.chat_list()?;
+    let prompt = harness::prompt(&reopened, saved[0].active().unwrap(), "go")?;
+    assert!(prompt.contains("external λ\\nsecond line"));
+    Ok(())
+}
+
+#[test]
 fn restart_isolates_chat_selection_and_cancelled_pr_edits() -> Result<()> {
     let (d, r) = fixture()?;
     call(
@@ -43,14 +74,14 @@ fn restart_isolates_chat_selection_and_cancelled_pr_edits() -> Result<()> {
     repo.save_pr_draft(&newer, "second", "")?;
 
     let repo = reopen()?;
-    let chats = repo.chats()?;
+    let chats = repo.chat_list()?;
     assert_eq!(repo.initial_chat(&chats), Some(1));
     assert_eq!(
-        repo.pr_draft(&chats[1])?,
+        repo.pr_draft(chats[1].active().unwrap())?,
         Some(("  first  ".into(), "λ\nbody".into()))
     );
     assert_eq!(
-        repo.pr_draft(&chats[0])?,
+        repo.pr_draft(chats[0].active().unwrap())?,
         Some(("second".into(), "".into()))
     );
     assert!(repo.status(&older)?.is_empty());
@@ -62,9 +93,8 @@ fn restart_isolates_chat_selection_and_cancelled_pr_edits() -> Result<()> {
     let mut changed = repo.clone();
     changed.github = Some("other/project".into());
     assert!(changed.pr_draft(&older).is_err());
-    older.done = true;
-    repo.write(&older)?;
-    assert_eq!(repo.initial_chat(&repo.chats()?), Some(0));
+    repo.finish(&mut older, None)?;
+    assert_eq!(repo.initial_chat(&repo.chat_list()?), Some(0));
     assert_eq!(repo.pr_draft(&older)?, None);
     fs::write(repo.data.join("active.json"), "{")?;
     assert_eq!(repo.initial_chat(&chats), Some(0));
@@ -339,8 +369,7 @@ fn isolated_roots_and_restart() -> Result<()> {
     fs::write(r.tree(&a).join("file.rs"), "private")?;
     assert_eq!(fs::read_to_string(r.tree(&b).join("file.rs"))?, "initial\n");
     assert_eq!(fs::read_to_string(r.root.join("file.rs"))?, "initial\n");
-    a.provider = Claude;
-    r.write(&a)?;
+    r.update_chat(&mut a, |c| c.provider = Claude)?;
     let restored = Repo::open(&r.root, &d.path().join("data"))?.chats()?;
     assert_eq!(restored.len(), 2);
     assert_eq!(restored[1].provider, Claude);
@@ -436,7 +465,7 @@ fn changed_branch_and_forged_ids_fail_closed() -> Result<()> {
     call(&r.tree(&a), "git", &["switch", "-c", "different"])?;
     assert!(r.finish(&mut a, None).is_err());
     a.id = "../../source tree".into();
-    assert!(r.write(&a).is_err());
+    assert!(r.update_chat(&mut a, |_| {}).is_err());
     assert!(r.checked(&a).is_err());
     assert!(r.root.join("file.rs").exists());
     Ok(())
@@ -524,7 +553,7 @@ fn strict_origin_parsing() {
 fn large_history_keeps_goal_notes_recent_and_full_local_copy() -> Result<()> {
     let (_d, r) = fixture()?;
     let mut c = r.create("chat", Codex)?;
-    c.notes = "never skip tests".into();
+    r.update_chat(&mut c, |c| c.notes = "never skip tests".into())?;
     let log = r.log(&c);
     harness::append(&log, "You", "initial goal")?;
     for _ in 0..60 {
@@ -561,7 +590,7 @@ fn switching_after_an_oversized_reply_keeps_the_tail_and_retry_once() -> Result<
     harness::append(&log, "You", "resume this\n")?;
     harness::append(&log, "Status", "Turn interrupted")?;
     for provider in [Codex, Claude, Antigravity, OpenCode] {
-        c.provider = provider;
+        r.update_chat(&mut c, |c| c.provider = provider)?;
         for request in ["resume this\n\n", "what changed?"] {
             let prompt = harness::prompt(&r, &c, request)?;
             for marker in [
@@ -576,6 +605,134 @@ fn switching_after_an_oversized_reply_keeps_the_tail_and_retry_once() -> Result<
             assert!(prompt.len() < 104 * 1024);
         }
     }
+    Ok(())
+}
+
+#[test]
+fn merged_cleanup_rejects_an_unexpected_archive_before_removal() -> Result<()> {
+    let (_d, r) = fixture()?;
+    let mut c = r.create("chat", Claude)?;
+    let head = r.head(&c)?;
+    let path = r.data.join(format!("{}.chat", c.id));
+    let mut archived = c.clone();
+    archived.done = true;
+    save(&path, &archived)?;
+    let err = r.finish(&mut c, Some(&head)).unwrap_err();
+    assert!(err.to_string().contains("Chat changed"));
+    assert_eq!(r.head(&c)?, head);
+    assert_eq!(r.chats()?, [archived.clone()]);
+    let mut recovered = r.managed()?.remove(0);
+    assert_eq!(recovered, archived);
+    r.finish(&mut recovered, Some(&head))?;
+    assert!(!r.tree(&c).exists());
+    assert_eq!(r.chats()?, [archived]);
+    Ok(())
+}
+
+#[test]
+fn external_restore_during_edit_wins_over_staged_save() -> Result<()> {
+    let (_d, repo) = fixture()?;
+    let mut c = repo.create("chat", Codex)?;
+    let path = repo.data.join(format!("{}.chat", c.id));
+    let mut restored = c.clone();
+    restored.notes = "replacement".into();
+    let result = repo.update_chat(&mut c, |chat| {
+        chat.notes = "not saved".into();
+        save(&path, &restored).unwrap();
+    });
+    assert!(result.is_err());
+    assert!(c.notes.is_empty());
+    assert_eq!(repo.current_chat(&c)?, restored);
+    repo.check_chat(&restored)?;
+    assert_eq!(repo.chats()?, [restored]);
+    Ok(())
+}
+
+#[test]
+fn concurrent_pin_saves_have_one_winner() -> Result<()> {
+    let (_d, repo) = fixture()?;
+    let chat = repo.create("chat", Codex)?;
+    let start = std::sync::Barrier::new(2);
+    let save_pin = |pin: &str| {
+        let mut row = chat.clone();
+        start.wait();
+        let saved = repo.update_chat(&mut row, |c| c.notes = pin.into());
+        if saved.is_err() {
+            assert_eq!(row, chat);
+        }
+        saved.ok().map(|()| row)
+    };
+    let results = thread::scope(|scope| {
+        let other = scope.spawn(|| save_pin("first"));
+        [save_pin("second"), other.join().unwrap()]
+    });
+    let winners: Vec<_> = results.into_iter().flatten().collect();
+    assert_eq!(winners.len(), 1);
+    assert_eq!(repo.chats()?, winners);
+    Ok(())
+}
+
+#[test]
+fn stale_chat_cannot_replace_pins_send_or_remove_checkout() -> Result<()> {
+    let (d, r) = fixture()?;
+    let mut stale = r.create("New chat", Codex)?;
+    let other = Repo::open(&r.root, &d.path().join("data"))?;
+    let mut current = other.chats()?.remove(0);
+    let pin = "Preserve 日本語\nand public APIs";
+    other.update_chat(&mut current, |c| c.notes = pin.into())?;
+    assert!(r.update_chat(&mut stale, |c| c.provider = Claude).is_err());
+    assert!(r.update_chat(&mut stale, |c| c.notes.clear()).is_err());
+    assert!(
+        r.update_chat(&mut stale, |c| c.title = "First".into())
+            .is_err()
+    );
+    assert!(r.update_chat(&mut stale, |c| c.pr = Some(1)).is_err());
+    assert!(harness::prompt(&r, &stale, "continue").is_err());
+    assert!(r.finish(&mut stale, None).is_err());
+    assert_eq!(r.chats()?, [current.clone()]);
+    assert!(r.checked(&stale).is_ok());
+    let mut fresh = r.chats()?.remove(0);
+    let guard = other.lock_live_chat(&current)?;
+    assert!(r.update_chat(&mut fresh, |c| c.notes.clear()).is_err());
+    assert!(r.finish(&mut fresh, None).is_err());
+    drop(guard);
+    r.update_chat(&mut fresh, |c| c.provider = Claude)?;
+    assert!(harness::prompt(&r, &fresh, "continue")?.contains(&serde_json::to_string(pin)?));
+    let tree = r.tree(&fresh);
+    let dir = tree.to_str().unwrap();
+    call(&r.root, "git", &["worktree", "lock", dir])?;
+    assert!(r.finish(&mut fresh, None).is_err());
+    assert_eq!(r.chats()?, [fresh.clone()]);
+    call(&r.root, "git", &["worktree", "unlock", dir])?;
+    r.update_chat(&mut fresh, |c| c.notes.clear())?;
+    r.finish(&mut fresh, None)?;
+    assert!(fresh.done && fresh.notes.is_empty());
+    assert!(
+        other
+            .update_chat(&mut current, |c| c.provider = Claude)
+            .is_err()
+    );
+    assert_eq!(r.chats()?, [fresh]);
+    Ok(())
+}
+
+#[test]
+fn recovered_cleanup_rejects_restored_records_even_with_identical_notes() -> Result<()> {
+    let (_d, r) = fixture()?;
+    let c = r.create("chat", Claude)?;
+    let path = r.data.join(format!("{}.chat", c.id));
+    let mut archived = c.clone();
+    archived.done = true;
+    save(&path, &archived)?;
+    let mut recovered = r.managed()?.remove(0);
+    save(&path, &c)?;
+    assert!(r.finish(&mut recovered, None).is_err());
+    fs::remove_file(&path)?;
+    let mut missing = r.managed()?.remove(0);
+    save(&path, &c)?;
+    assert!(r.finish(&mut missing, None).is_err());
+    assert!(r.checked(&c).is_ok());
+    assert_eq!(r.chats()?, [c]);
     Ok(())
 }
 
@@ -634,6 +791,325 @@ mod cli {
         Ok(())
     }
     #[test]
+    fn pin_changed_during_codex_startup_is_not_sent_or_logged() -> Result<()> {
+        let (d, r) = fixture()?;
+        let c = r.create("chat", Codex)?;
+        let mut newer = c.clone();
+        newer.notes = "new instructions".into();
+        save(&r.data.join("replacement"), &newer)?;
+        stub(
+            d.path(),
+            "codex",
+            r#"
+read -r _
+echo '{"id":1,"result":{}}'
+read -r _
+read -r _
+mv ../replacement "../${PWD##*/}.chat"
+echo '{"id":2,"result":{"thread":{"id":"chat"},"sandbox":{"type":"workspaceWrite"}}}'
+read -r _ && touch unexpected
+"#,
+        )?;
+        for _ in 0..2 {
+            let err = harness::turn(&r, &c, "continue", &Stop::default(), |_| {}).unwrap_err();
+            assert!(err.to_string().contains("Chat changed"), "{err}");
+            assert!(!r.log(&c).exists() && !r.tree(&c).join("unexpected").exists());
+            assert_eq!(r.chats()?, [newer.clone()]);
+        }
+        let mut rows = r.chat_list()?;
+        let fresh = rows[0].active_mut().unwrap();
+        r.update_chat(fresh, |c| c.provider = Claude)?;
+        stub(
+            d.path(),
+            "claude",
+            r#"
+cat > ../received
+grep -q 'new instructions' ../received
+grep -q 'continue' ../received
+echo '{"type":"result","subtype":"success","result":"retry succeeded"}'"#,
+        )?;
+        harness::turn(&r, fresh, "continue", &Stop::default(), |_| {})?;
+        let messages = harness::history(&r.log(fresh))?.0;
+        assert_eq!(messages.len(), 2);
+        assert_eq!(messages[0].text, "continue");
+        assert_eq!(messages[1].text, "retry succeeded");
+        Ok(())
+    }
+
+    #[test]
+    fn git_error_after_deletion_archives_and_reports_failure() -> Result<()> {
+        let (d, r) = fixture()?;
+        let mut c = r.create("chat", Codex)?;
+        r.update_chat(&mut c, |chat| chat.notes = "keep pin".into())?;
+        stub(
+            d.path(),
+            "git",
+            r#"
+if test "$1 $2" = "worktree remove"; then
+    git "$@"
+    echo "administrative cleanup failed" >&2
+    exit 255
+fi
+exec git "$@"
+"#,
+        )?;
+        let err = r.finish(&mut c, None).unwrap_err();
+        assert!(format!("{err:#}").contains("administrative cleanup failed"));
+        assert!(!r.tree(&c).exists());
+        assert!(c.done && c.notes == "keep pin");
+        assert_eq!(r.chats()?, [c]);
+        Ok(())
+    }
+
+    #[test]
+    fn retained_checkout_restores_only_real_missing_records() -> Result<()> {
+        for original in [true, false] {
+            let (d, r) = fixture()?;
+            let mut c = r.create("chat", Codex)?;
+            r.update_chat(&mut c, |chat| chat.notes = "only pin".into())?;
+            let path = r.data.join(format!("{}.chat", c.id));
+            if !original {
+                fs::remove_file(&path)?;
+                c = r.managed()?.remove(0);
+            }
+            stub(
+                d.path(),
+                "git",
+                r#"
+if test "$1 $2" = "worktree remove"; then
+    rm -f "$3.chat"
+    echo "retained checkout" >&2
+    exit 1
+fi
+exec git "$@"
+"#,
+            )?;
+            let err = r.finish(&mut c, None).unwrap_err();
+            assert!(format!("{err:#}").contains("retained checkout"));
+            assert!(!path.exists());
+            assert_eq!(
+                r.data.join(format!("{}.archiving", c.id)).exists(),
+                original
+            );
+            let reopened = Repo::open(&r.root, &d.path().join("data"))?;
+            if original {
+                assert_eq!(reopened.chats()?, [c.clone()]);
+                assert_eq!(c.notes, "only pin");
+            } else {
+                assert!(reopened.chats()?.is_empty() && !path.exists());
+            }
+            assert!(r.checked(&c).is_ok());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn interrupted_placeholder_never_becomes_a_chat() -> Result<()> {
+        for removed in [false, true] {
+            let (_d, r) = fixture()?;
+            let c = r.create("chat", Codex)?;
+            let path = r.data.join(format!("{}.chat", c.id));
+            fs::remove_file(&path)?;
+            let placeholder = r.managed()?.remove(0);
+            let marker = path.with_extension("archiving");
+            save(&marker, &(false, &placeholder))?;
+            if removed {
+                call(
+                    &r.root,
+                    "git",
+                    &["worktree", "remove", r.tree(&c).to_str().unwrap()],
+                )?;
+            }
+            assert!(r.chat_list()?.is_empty());
+            assert!(!path.exists() && !marker.exists());
+            assert_eq!(r.managed()?.is_empty(), removed);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn partial_checkout_isolated_until_repaired() -> Result<()> {
+        let (d, r) = fixture()?;
+        let mut c = r.create("partial", Codex)?;
+        r.update_chat(&mut c, |chat| chat.notes = "preserved".into())?;
+        let other = r.create("unaffected", Claude)?;
+        stub(
+            d.path(),
+            "git",
+            r#"
+if test "$1 $2" = "worktree remove"; then
+    mv "$3/.git" "$3/held"
+    echo "partial removal" >&2
+    exit 1
+fi
+exec git "$@"
+"#,
+        )?;
+        let err = r.finish(&mut c, None).unwrap_err();
+        assert!(format!("{err:#}").contains("partial removal"));
+        let reopened = Repo::open(&r.root, &d.path().join("data"))?;
+        let (rows, warning) = reopened.chat_list_with_warning()?;
+        assert!(warning.contains("Repair the checkout"));
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].active(), Some(&other));
+        assert_eq!(reopened.managed()?, [other]);
+        let marker = r.data.join(format!("{}.archiving", c.id));
+        assert!(marker.is_file());
+        fs::rename(r.tree(&c).join("held"), r.tree(&c).join(".git"))?;
+        assert!(reopened.chats()?.contains(&c));
+        assert!(!marker.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn failed_remove_never_rewrites_a_late_restore() -> Result<()> {
+        use std::os::unix::fs::MetadataExt;
+        for missing in [false, true] {
+            let (d, r) = fixture()?;
+            let mut c = r.create("chat", Codex)?;
+            let path = r.data.join(format!("{}.chat", c.id));
+            let mut restored = c.clone();
+            restored.notes = "external pin".into();
+            if missing {
+                fs::remove_file(&path)?;
+                c = r.managed()?.remove(0);
+            }
+            let replacement = r.data.join("replacement");
+            save(&replacement, &restored)?;
+            let inode = replacement.metadata()?.ino();
+            stub(
+                d.path(),
+                "git",
+                r#"
+if test "$1 $2" = "worktree remove"; then
+    mv "${3%/*}/replacement" "$3.chat"
+    echo "refused removal" >&2
+    exit 1
+fi
+exec git "$@"
+"#,
+            )?;
+            let err = r.finish(&mut c, None).unwrap_err();
+            assert!(format!("{err:#}").contains("refused removal"));
+            assert_eq!(path.metadata()?.ino(), inode);
+            assert_eq!(r.chats()?, [restored.clone()]);
+            assert!(r.checked(&restored).is_ok());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn interrupted_archive_recovers_after_data_access_returns() -> Result<()> {
+        for removed in [false, true] {
+            let (d, r) = fixture()?;
+            let mut c = r.create("chat", Codex)?;
+            let stale = c.clone();
+            let mut latest = c.clone();
+            latest.notes = "late restore".into();
+            save(&r.data.join("replacement"), &latest)?;
+            if removed {
+                fs::write(r.data.join("allow-remove"), "")?;
+            }
+            stub(
+                d.path(),
+                "git",
+                r#"
+if test "$1 $2" = "worktree remove"; then
+    data=${3%/*}
+    mv "$data/replacement" "$3.chat"
+    status=1
+    if test -f "$data/allow-remove"; then
+        git "$@"
+        status=0
+    else
+        echo "refused removal" >&2
+    fi
+    chmod 500 "$data"
+    if test -w "$data"; then
+        # Root bypasses mode bits. Block the same finalization paths.
+        if test "$status" = 0; then
+            mv "$3.chat" "$data/held"
+            mkdir "$3.chat"
+        else
+            mv "$3.archiving" "$data/held"
+            mkdir "$3.archiving"
+        fi
+    fi
+    exit "$status"
+fi
+exec git "$@"
+"#,
+            )?;
+            let result = r.finish(&mut c, None);
+            fs::set_permissions(&r.data, fs::Permissions::from_mode(0o700))?;
+            let path = r.data.join(format!("{}.chat", c.id));
+            let marker = r.data.join(format!("{}.archiving", c.id));
+            if r.data.join("held").exists() {
+                let blocked = if removed { &path } else { &marker };
+                fs::remove_dir(blocked)?;
+                fs::rename(r.data.join("held"), blocked)?;
+            }
+            let error = format!("{:#}", result.unwrap_err());
+            if removed {
+                assert!(error.contains("archive pending"), "{error}");
+            } else {
+                assert!(
+                    error.contains("refused removal") && error.contains("pending cleanup"),
+                    "{error}"
+                );
+            }
+            assert!(marker.is_file());
+            assert_eq!(serde_json::from_slice::<Chat>(&fs::read(&path)?)?, latest);
+            assert_eq!(r.tree(&c).exists(), !removed);
+            assert!(r.check_chat(&stale).is_err());
+            assert!(r.check_chat(&latest).is_err());
+            let reopened = Repo::open(&r.root, &d.path().join("data"))?;
+            let rows = reopened.chat_list()?;
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].done(), removed);
+            assert!(rows[0].has_notes());
+            latest.done = removed;
+            assert_eq!(reopened.chats()?, [latest]);
+            assert!(!marker.exists());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn cleanup_reconciles_external_restore_during_git_remove() -> Result<()> {
+        for recovered in [false, true] {
+            let (d, r) = fixture()?;
+            let mut c = r.create("chat", Codex)?;
+            let path = r.data.join(format!("{}.chat", c.id));
+            if recovered {
+                c.done = true;
+                save(&path, &c)?;
+                c = r.managed()?.remove(0);
+            }
+            let mut newer = c.clone();
+            newer.done = false;
+            newer.notes = "late pin".into();
+            save(&r.data.join("replacement"), &newer)?;
+            stub(
+                d.path(),
+                "git",
+                r#"
+if test "$1 $2" = "worktree remove"; then
+    mv "${3%/*}/replacement" "$3.chat"
+fi
+exec git "$@"
+"#,
+            )?;
+            r.finish(&mut c, None)?;
+            newer.done = true;
+            assert_eq!(c, newer);
+            assert_eq!(r.chats()?, [newer]);
+            assert!(!r.tree(&c).exists());
+        }
+        Ok(())
+    }
+
+    #[test]
     fn opencode_login_is_not_a_version_check() -> Result<()> {
         use harness::Account;
         let dir = tempdir()?;
@@ -681,7 +1157,7 @@ read -r _ && touch unexpected
             (Antigravity, "not a permission boundary"),
             (Codex, "did not confirm"),
         ] {
-            chat.provider = p;
+            repo.update_chat(&mut chat, |c| c.provider = p)?;
             let err = harness::run_turn(
                 &repo,
                 &chat,
@@ -792,7 +1268,7 @@ echo '{"event":"result","result":{"status":"SUCCESS","response":"final"}}'"#,
             (Claude, "second", "Claude reply"),
             (Antigravity, "third", "final"),
         ] {
-            c.provider = p;
+            r.update_chat(&mut c, |c| c.provider = p)?;
             let mut output = String::new();
             harness::turn(&r, &c, input, &Stop::default(), |s| output.push_str(s))?;
             assert_eq!(output.trim(), expected);
@@ -982,8 +1458,7 @@ esac"#
         let confirmed = github::landed(&repo, &c)?.unwrap();
         assert_eq!(confirmed, sha);
         // Simulate an already-open PR after a 403 or a lost POST response.
-        c.pr = None;
-        repo.write(&c)?;
+        repo.update_chat(&mut c, |c| c.pr = None)?;
         let mut existing = response.clone();
         existing["state"] = "open".into();
         existing["merged"] = false.into();
@@ -1074,7 +1549,7 @@ fn account_checks_use_portable_cli_flags() {
 fn switched_chat_preserves_middle_requirements_and_ignores_failed_attempts() -> Result<()> {
     let (d, repo) = fixture()?;
     let mut c = repo.create("chat", Codex)?;
-    c.notes = "keep the public API".into();
+    repo.update_chat(&mut c, |c| c.notes = "keep the public API".into())?;
     let log = repo.log(&c);
     harness::append(&log, "You", "initial goal")?;
     harness::append(&log, "OpenAI Codex", "starting")?;
@@ -1089,8 +1564,7 @@ fn switched_chat_preserves_middle_requirements_and_ignores_failed_attempts() -> 
     repo.commit(&c, "real work")?;
     let head = repo.head(&c)?;
     for provider in [Claude, Antigravity, Codex] {
-        c.provider = provider;
-        repo.write(&c)?;
+        repo.update_chat(&mut c, |c| c.provider = provider)?;
         let restored = Repo::open(&repo.root, &d.path().join("data"))?;
         let saved = &restored.chats()?[0];
         let prompt = harness::prompt(&restored, saved, "retry this prompt")?;
@@ -1200,7 +1674,9 @@ fn live_provider_handoff() -> Result<()> {
     let mut c = repo.create("verification", Codex)?;
     let marker = format!("VERIFY-{}", &c.id[16..]);
     let pin = format!("PIN-{}", &c.id[8..16]);
-    c.notes = format!("The pinned value for this chat is {pin}");
+    repo.update_chat(&mut c, |c| {
+        c.notes = format!("The pinned value for this chat is {pin}")
+    })?;
     let mut blocked = false;
     for p in harness::ALL {
         let state = harness::check(Some(p));
@@ -1212,8 +1688,7 @@ fn live_provider_handoff() -> Result<()> {
         .into_iter()
         .enumerate()
     {
-        c.provider = p;
-        repo.write(&c)?;
+        repo.update_chat(&mut c, |c| c.provider = p)?;
         let restored = Repo::open(&repo.root, &d.path().join("data"))?;
         let chat = &restored.chats()?[0];
         assert_eq!(chat.provider, p);
@@ -1313,8 +1788,7 @@ fn native_opencode_loopback() -> Result<()> {
         harness::Account::Configured | harness::Account::Connected
     ));
     let mut c = r.create("fourth agent", OpenCode)?;
-    c.notes = "pinned-α".into();
-    r.write(&c)?;
+    r.update_chat(&mut c, |c| c.notes = "pinned-α".into())?;
     let log = r.log(&c);
     harness::append(&log, "You", "original goal")?;
     harness::append(&log, "OpenAI Codex", "codex-42")?;
@@ -1382,7 +1856,7 @@ fn native_opencode_loopback() -> Result<()> {
         }
     }
     opencode::release();
-    c.provider = Antigravity;
+    r.update_chat(&mut c, |c| c.provider = Antigravity)?;
     let outgoing = harness::prompt(&r, &c, "continue")?;
     for token in [
         "pinned-α",
@@ -1418,8 +1892,7 @@ fn opencode_native_failures_stop_and_context_integrity() -> Result<()> {
     fs::set_permissions(&script, fs::Permissions::from_mode(0o700))?;
     process::TEST_BIN.with(|p| *p.borrow_mut() = Some(d.path().to_owned()));
     let mut chat = repo.create("streaming", OpenCode)?;
-    chat.notes = "pinned work".into();
-    repo.write(&chat)?;
+    repo.update_chat(&mut chat, |c| c.notes = "pinned work".into())?;
     let link = repo.data.join(format!("{}.opencode", chat.id));
     let mut observed = None;
     let mut turn = |message: &str, stop: &Stop| {
