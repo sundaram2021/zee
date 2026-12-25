@@ -28,11 +28,8 @@ impl Reclaim {
     }
 
     pub(super) fn delay(&mut self, u: &mut Ui) -> Option<Duration> {
-        if !(u.editor.trim_pending || u.startup_trim)
-            || u.busy
-            || u.stop.is_some()
-            || !u.win.shown()
-        {
+        let large = u.editor.trim_pending || u.chat_trim;
+        if !(large || u.startup_trim) || u.busy || u.stop.is_some() || !u.win.shown() {
             self.since = None;
             return None;
         }
@@ -40,11 +37,7 @@ impl Reclaim {
             self.since = None;
         }
         // Large work supersedes the existing one-shot startup reclamation.
-        let quiet = if u.editor.trim_pending {
-            QUIET
-        } else {
-            Duration::from_secs(1)
-        };
+        let quiet = if large { QUIET } else { Duration::from_secs(1) };
         let elapsed = self.since.get_or_insert_with(Instant::now).elapsed();
         if elapsed < quiet {
             return Some(quiet - elapsed);
@@ -52,10 +45,158 @@ impl Reclaim {
         self.since = None;
         if !app::ready() {
             u.editor.trim_pending = false;
+            u.chat_trim = false;
             u.startup_trim = false;
             // SAFETY: glibc releases only unused pages; no pointers are passed.
             unsafe { libc::malloc_trim(0) };
         }
         None
+    }
+}
+
+#[cfg(test)]
+#[expect(
+    clippy::derivable_impls,
+    reason = "defaults only for this test fixture"
+)]
+mod tests {
+    use super::super::*;
+
+    impl Default for Page {
+        fn default() -> Self {
+            Self::Setup
+        }
+    }
+    impl Default for Provider {
+        fn default() -> Self {
+            Self::Codex
+        }
+    }
+    impl Default for Account {
+        fn default() -> Self {
+            Self::Unchecked
+        }
+    }
+
+    #[test]
+    fn chat_selection_and_first_send() -> Result<()> {
+        // Keep FLTK and its shared task channel on one test thread.
+        only_leaving_a_large_transcript_arms_chat_trim()?;
+        failed_active_save_preserves_first_prompt()?;
+        retry_after_history_repair_remembers_selection()
+    }
+
+    fn retry_after_history_repair_remembers_selection() -> Result<()> {
+        use std::fs;
+        let (_temp, repo) = crate::tests::fixture()?;
+        let old = repo.create("old", Provider::Codex)?;
+        let next = repo.create("next", Provider::Claude)?;
+        let log = repo.log(&next);
+        let active = repo.data.join("active.json");
+        let mut u = Ui {
+            repo: Some(repo.clone()),
+            chats: vec![old.into(), next.into()],
+            page: Page::Chat,
+            ..Default::default()
+        };
+        u.win.end();
+        u.select(Some(0))?;
+        let saved = fs::read(&active)?;
+        fs::write(&log, "damaged\n")?;
+        assert!(u.select(Some(1)).is_err());
+        assert_eq!(fs::read(&active)?, saved);
+        u.draft.set_text("unsent");
+        fs::write(&log, "")?;
+        fs::remove_file(&active)?;
+        fs::create_dir(&active)?;
+        assert!(u.reselect_chat().is_err());
+        fs::remove_dir(&active)?;
+        fs::write(&active, saved)?;
+        u.line("Status", "keep this view");
+        let len = u.activity.len();
+        u.redraw = true;
+        u.reselect_chat()?;
+        assert_eq!(repo.initial_chat(&u.chats), Some(1));
+        assert_eq!(u.activity.len(), len);
+        assert_eq!(u.draft.text(), "unsent");
+        assert_eq!(u.provider, Provider::Claude);
+        assert!(!u.busy && fs::read(&log)?.is_empty());
+        Ok(())
+    }
+
+    fn failed_active_save_preserves_first_prompt() -> Result<()> {
+        let (_temp, repo) = crate::tests::fixture()?;
+        std::fs::create_dir_all(repo.data.join("active.json"))?;
+        let mut u = Ui {
+            repo: Some(repo.clone()),
+            page: Page::Chat,
+            ..Default::default()
+        };
+        u.win.end();
+        u.accounts[Provider::Codex as usize + 1] = Account::Connected;
+        u.draft.set_text("first unsent prompt");
+        let (_, rx) = app::channel::<Task>();
+        u.send()?;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(finish) = rx.recv() {
+                assert!(finish(&mut u).is_err());
+                break;
+            }
+            assert!(Instant::now() < deadline, "chat creation did not finish");
+            thread::yield_now();
+        }
+        assert!(!u.busy);
+        assert_eq!(u.selected, Some(0));
+        assert_eq!(u.draft.text(), "first unsent prompt");
+        assert!(!repo.log(&u.active()?).exists());
+        Ok(())
+    }
+
+    fn only_leaving_a_large_transcript_arms_chat_trim() -> Result<()> {
+        let (_temp, repo) = crate::tests::fixture()?;
+        let chat = repo.create("existing", Provider::Codex)?;
+        let mut u = Ui {
+            chats: vec![chat.clone().into()],
+            repo: Some(repo.clone()),
+            ..Default::default()
+        };
+        u.win.end();
+        u.line("You", "ordinary");
+        u.select(Some(0))?;
+        assert!(!u.chat_trim);
+
+        let large = "x".repeat(512 * 1024);
+        u.line("You", &large);
+        assert!(u.activity.len() > 512 * 1024);
+        u.select(None)?;
+        assert!(u.chat_trim);
+        u.select(Some(0))?;
+        assert!(u.chat_trim);
+
+        // A normal send also reloads large history. Keep the worker offline.
+        let _lock = repo.lock_live_chat(&chat)?;
+        u.chat_trim = false;
+        u.accounts[Provider::Codex as usize + 1] = Account::Connected;
+        u.line("You", &large);
+        assert!(u.activity.len() > 512 * 1024);
+        u.draft.set_text("continue");
+        let (_, rx) = app::channel::<Task>();
+        u.send()?;
+        assert!(u.busy && u.activity.len() < 1024);
+        assert!(!u.chat_trim);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while u.busy {
+            if let Some(finish) = rx.recv() {
+                finish(&mut u)?;
+            } else {
+                assert!(Instant::now() < deadline, "worker did not finish");
+                thread::yield_now();
+            }
+        }
+        assert_eq!(u.selected, Some(0));
+        assert_eq!(u.draft.text(), "continue");
+        assert!(!u.chat_trim);
+        Ok(())
     }
 }

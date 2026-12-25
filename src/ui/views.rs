@@ -587,7 +587,7 @@ fn conversations(u: &Ui, rail: i32, h: i32) {
                 FG,
                 move |u| {
                     if u.selected == Some(i) {
-                        return navigate(u, Page::Chat);
+                        return u.reselect_chat();
                     }
                     if u.ready_to_leave()? {
                         u.select(Some(i))?;
@@ -641,7 +641,7 @@ fn conversations(u: &Ui, rail: i32, h: i32) {
                 post(move |u| {
                     u.redraw = true;
                     if u.selected == Some(i) {
-                        return navigate(u, Page::Chat);
+                        return u.reselect_chat();
                     }
                     if u.ready_to_leave()? {
                         u.select(Some(i))?;
@@ -826,6 +826,7 @@ fn chat(u: &mut Ui, x: i32, w: i32, h: i32) {
                     "Reload",
                 ) {
                     repo.check_chat(&latest)?;
+                    u.provider = latest.provider;
                     u.chats[u.selected.unwrap()] = latest.into();
                     u.reload_transcript()?;
                     u.notice = "Chat reloaded. Review your draft before sending.".into();

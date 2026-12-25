@@ -8,7 +8,7 @@ use anyhow::Result;
 use std::{fs, path::Path, thread};
 use tempfile::{TempDir, tempdir};
 
-fn fixture() -> Result<(TempDir, Repo)> {
+pub(crate) fn fixture() -> Result<(TempDir, Repo)> {
     let d = tempdir()?;
     let project = d.path().join("source tree");
     fs::create_dir(&project)?;

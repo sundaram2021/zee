@@ -247,7 +247,7 @@ test ! -e "$base/checked-agy"
 echo "Verified lazy startup, one Codex profile for sign-in and chat, commands, settings, edits and drafts"
 grep -q 'I found the entry point' "$ZEE_DATA"/repo-*/*.jsonl
 accept_dialog() {
-    dialog_id=$(xwininfo -root -tree | awk '/Zee .*Review/ && /[0-9]+x[0-9]+[+]/ { print $1; exit }')
+    dialog_id=$(xwininfo -root -tree | awk '!found && /Zee .*Review/ && /[0-9]+x[0-9]+[+]/ { print $1; found=1 }')
     test -n "$dialog_id"
     if (( $# == 0 )); then set -- Tab Return; fi
     xdotool windowfocus "$dialog_id" key "$@"
@@ -635,6 +635,48 @@ for row in rows:
         assert row["counts"] == {"context":5312, "window":32000, "output":186, "model":"fixture-cached"}
 PY
 echo "Verified per-reply counts survive restart and stay out of prompts"
+# Only remember the selected chat after its journal loads successfully.
+state=$(dirname "$ZEE_DATA"/repo-*/active.json)
+id=$(tr -d '"' < "$state/active.json")
+log="$state/$id.jsonl"
+cp "$log" "$base/intact"
+xdotool key ctrl+n
+for _ in {1..60}; do
+    if ! grep -q "$id" "$state/active.json"; then break; fi
+    sleep .1
+done
+other=$(tr -d '"' < "$state/active.json")
+test "$other" != "$id"
+for route in sidebar picker; do
+    echo 'damaged' > "$log"
+    click_zee 80 198
+    grep -q "$other" "$state/active.json"
+    click_zee 390 665
+    xdotool type 'keep this draft'
+    click_zee 80 198
+    grep -q "$other" "$state/active.json"
+    grep -qx damaged "$log"
+    cp "$base/intact" "$log"
+    if [[ $route == sidebar ]]; then
+        click_zee 80 198
+    else
+        xdotool key ctrl+j
+        popup=$(timeout 5 xdotool search --sync --onlyvisible --name '^Find chat$' | tail -1)
+        xdotool windowfocus "$popup" type --delay 12 "${id:24}"
+        xdotool key Return
+        sleep .35
+        xdotool windowfocus "$win"
+    fi
+    grep -q "$id" "$state/active.json"
+    cmp "$base/intact" "$log"
+    click_zee 80 170
+    accept_dialog Escape # The draft must still require confirmation.
+    click_zee 390 665
+    xdotool key ctrl+a BackSpace
+    click_zee 80 170
+    grep -q "$other" "$state/active.json"
+done
+echo "Verified retrying the selected chat from the sidebar and Find chat"
 kill "$pid"
 wait "$pid" || true
 pid=""

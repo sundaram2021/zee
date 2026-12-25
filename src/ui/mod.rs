@@ -46,7 +46,6 @@ type Task = Box<dyn FnOnce(&mut Ui) -> Result<()> + Send + Sync>;
 fn post(f: impl FnOnce(&mut Ui) -> Result<()> + Send + Sync + 'static) {
     app::Sender::<Task>::get().send(Box::new(f));
 }
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
     Setup,
@@ -55,6 +54,7 @@ enum Page {
     Changes,
     GitHub,
 }
+#[cfg_attr(all(test, target_os = "linux", target_env = "gnu"), derive(Default))]
 struct Ui {
     win: Window,
     home: PathBuf,
@@ -63,6 +63,8 @@ struct Ui {
     repo: Option<Repo>,
     chats: Vec<ChatRow>,
     selected: Option<usize>,
+    transcript_failed: bool,
+    remember_pending: bool,
     accounts: [Account; ALL.len() + 1],
     signing_in: Option<Stop>,
     close_after_sign_in: bool,
@@ -86,6 +88,8 @@ struct Ui {
     editor: Editor,
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     startup_trim: bool,
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    chat_trim: bool,
     diff: changes::Review,
     preview: TextBuffer,
     preview_style: TextBuffer,
@@ -316,6 +320,8 @@ pub fn run() -> Result<()> {
         repo: None,
         chats: vec![],
         selected: None,
+        transcript_failed: false,
+        remember_pending: false,
         accounts: [Account::Unchecked; ALL.len() + 1],
         signing_in: None,
         close_after_sign_in: false,
@@ -339,6 +345,8 @@ pub fn run() -> Result<()> {
         editor: Editor::new(),
         #[cfg(all(target_os = "linux", target_env = "gnu"))]
         startup_trim: false,
+        #[cfg(all(target_os = "linux", target_env = "gnu"))]
+        chat_trim: false,
         diff: changes::Review::default(),
         preview: readonly(),
         preview_style: readonly(),
@@ -827,22 +835,52 @@ impl Ui {
         select_chat(&mut self.selected, i, &mut self.notice);
         self.editor.reset();
         self.diff.clear();
-        self.reload_transcript()?;
-        if self.page != Page::Setup
-            && let Some(c) = i.and_then(|index| self.chats[index].active())
+        #[cfg(all(target_os = "linux", target_env = "gnu"))]
         {
-            self.repo()?.remember_chat(c)?;
+            // Only arm on selection, not the history reload before a send.
+            self.chat_trim |= self.activity.len() > 512 * 1024;
         }
+        if let Some(index) = i {
+            self.provider = self.chats[index].provider();
+        }
+        self.remember_pending = false;
+        self.reload_transcript()?;
+        self.remember_selection()?;
         self.page = Page::Chat;
         self.redraw = true;
+        Ok(())
+    }
+    fn reselect_chat(&mut self) -> Result<()> {
+        if self.transcript_failed || self.remember_pending {
+            self.idle()?;
+            if self.transcript_failed {
+                self.reload_transcript()?;
+            }
+            self.remember_selection()?;
+            self.notice.clear();
+            self.redraw = true;
+        }
+        views::navigate(self, Page::Chat)
+    }
+    fn remember_selection(&mut self) -> Result<()> {
+        if self.page != Page::Setup
+            && let Some(c) = self.selected.and_then(|index| self.chats[index].active())
+        {
+            self.remember_pending = true;
+            self.repo()?
+                .remember_chat(c)
+                .context("Cannot save active chat. Select the chat again to retry")?;
+        }
+        self.remember_pending = false;
         Ok(())
     }
     fn reload_transcript(&mut self) -> Result<()> {
         self.activity = activity::View::default();
         if let Some(index) = self.selected {
             let c = &self.chats[index];
-            self.provider = c.provider();
-            let (messages, trimmed) = harness::history(&c.log(&self.repo()?))?;
+            self.transcript_failed = true;
+            let (messages, trimmed) = harness::history(&c.log(&self.repo()?))
+                .context("Cannot load history. Select the chat again to retry")?;
             if trimmed {
                 self.line(
                     "Status",
@@ -853,6 +891,7 @@ impl Ui {
                 self.activity.restore(msg);
             }
         }
+        self.transcript_failed = false;
         Ok(())
     }
     fn line(&mut self, role: &str, text: &str) {
@@ -907,6 +946,12 @@ impl Ui {
                 let chat = created?;
                 u.archive = false;
                 u.chats.insert(0, chat.into());
+                if let Some(input) = input {
+                    // Selection can fail while saving the active chat.
+                    u.draft.set_text(&input);
+                    u.select_preserving_draft(Some(0))?;
+                    return u.send();
+                }
                 if u.selected.is_none() && page != Page::Chat {
                     // Opening Code or Changes for the first time materializes
                     // the draft's checkout. It is still the same conversation.
@@ -914,10 +959,7 @@ impl Ui {
                 } else {
                     u.select(Some(0))?;
                 }
-                if let Some(input) = input {
-                    u.draft.set_text(&input);
-                    u.send()?;
-                } else if find_file {
+                if find_file {
                     u.page = Page::Code;
                     picker::files(u)?;
                 } else if page != Page::Chat {
@@ -1060,6 +1102,10 @@ impl Ui {
         if self.preferences || self.page != Page::Chat {
             return Ok(());
         }
+        ensure!(
+            !self.transcript_failed,
+            "Select this chat again to reload its history before sending."
+        );
         match self.accounts[self.provider as usize + 1] {
             Account::Checking => return Ok(()),
             Account::Failed | Account::Missing | Account::Legacy | Account::SignIn => {

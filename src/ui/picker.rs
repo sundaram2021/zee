@@ -588,7 +588,7 @@ pub(super) fn chats(u: &mut Ui) -> Result<()> {
         .collect();
     if let Some(i) = select_index("Find chat", Rc::new(rows), None, 0) {
         if u.selected == Some(i) {
-            views::navigate(u, Page::Chat)?;
+            u.reselect_chat()?;
         } else if u.ready_to_leave()? {
             u.select(Some(i))?;
         } else {
