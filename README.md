@@ -17,12 +17,12 @@
   </p>
 </div>
 
-![OpenCode answers two Python questions in Zee. The follow-up stays in the draft until Send is clicked.](docs/opencode.webp)
+![While OpenCode explains Python’s sum(), the user opens cart.py, toggles the sidebar, then returns to Chat and sends the follow-up draft.](docs/opencode.webp)
 
 <p align="center">
   <sub>Recorded on Linux with OpenCode v2.6.6 and Qwen3 0.6B running locally via Ollama. Waits shortened, playback sped up.</sub><br>
   <a href="docs/zee-chat.png">View the chat and token counts</a> ·
-  <a href="https://github.com/sundaram2021/zee/raw/refs/heads/main/docs/zee.mp4">Watch the v0.5.0 workflow (48s, MP4)</a> · <a href="docs/guide.md#walkthrough">Text walkthrough</a>
+  <a href="https://github.com/sundaram2021/zee/raw/refs/heads/main/docs/opencode.mp4">Watch the demo (MP4)</a> · <a href="docs/guide.md#walkthrough">Full workflow guide</a>
 </p>
 
 ## Why Zee?
