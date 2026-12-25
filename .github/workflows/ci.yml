@@ -50,6 +50,9 @@ jobs:
         run: |
           cargo test --locked --bin zee live_github_read -- --ignored --nocapture
           xvfb-run -a -s "-screen 0 1600x1050x24" bash scripts/github_read.sh
+      - name: Linux packaging regression tests
+        if: runner.os == 'Linux'
+        run: python scripts/test_package.py
       - run: python scripts/package.py
       - uses: actions/upload-artifact@v6
         with:

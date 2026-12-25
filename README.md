@@ -52,6 +52,8 @@ Windows packages are unsigned. macOS apps are ad hoc signed without notarization
 
 **Development · `main`** — For the desktop shown above, [build from source](#contributing) or download an artifact from a [successful main build](https://github.com/sundaram2021/zee/actions/workflows/ci.yml?query=branch%3Amain+event%3Apush). The redesigned chat, per-agent model picker, reply usage indicators, Codex app-server streaming and built-in Google sign-in are newer than v0.5.0.
 
+Linux tarballs contain the same binary as the matching Debian package but skip dependency checks. In [main build 51701960571](https://github.com/sundaram2021/zee/actions/runs/51701960571), x86_64 (amd64) needs **glibc 2.34+** and aarch64 (arm64) needs **glibc 2.39+**. Check your system with `getconf GNU_LIBC_VERSION`. Requirements can change by build; newer packages list the minimum as `libc6` in `dpkg-deb -f ./zee_*.deb Depends`. On older systems, build from source.
+
 ## Quickstart
 
 You need [Git](https://git-scm.com/downloads) and **one** [coding agent](#coding-agents). GitHub is optional for local projects.

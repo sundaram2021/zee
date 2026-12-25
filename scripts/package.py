@@ -1,14 +1,43 @@
 """Package the local release binary on a native runner."""
 import hashlib
+import os
 from pathlib import Path
 import platform
 import plistlib
+import re
 import shutil
 import subprocess
 import sys
 import tarfile
 import tempfile
 import zipfile
+
+
+def glibc_minimum(binary):
+    info = subprocess.run(["readelf", "--wide", "--version-info", binary],
+                          env={**os.environ, "LC_ALL": "C"}, text=True,
+                          capture_output=True, check=True)
+    if info.stderr:
+        raise ValueError(info.stderr)
+    # Only version needs constrain the loader, not definitions or weak references.
+    needs = info.stdout.partition("Version needs section ")[2].split("\n\n", 1)[0]
+    counts = re.findall(r"Cnt: (\d+)", needs)
+    header = re.search(r"contains (\d+) entr(?:y|ies):", needs)
+    if not header or len(counts) != int(header[1]) or sum(map(int, counts)) != needs.count("Name: "):
+        raise ValueError("Incomplete ELF version needs")
+    versions = []
+    for line in needs.splitlines():
+        if "GLIBC_" not in line:
+            continue
+        entry = re.search(r"Name: GLIBC_(\d+(?:\.\d+)+)\s+Flags: (none|WEAK)\s+Version: \d+", line)
+        if not entry:
+            raise ValueError(f"Unrecognized glibc requirement: {line}")
+        if entry[2] == "none":
+            versions.append(entry[1])
+    if not versions:
+        raise ValueError(f"No required glibc versions found in {binary}")
+    return max(versions, key=lambda version: tuple(map(int, version.split("."))))
+
 
 out = Path("dist")
 out.mkdir(exist_ok=True)
@@ -39,6 +68,7 @@ with tempfile.TemporaryDirectory() as root:
         subprocess.run(["codesign", "--force", "--sign", "-", str(app)], check=True)
         subprocess.run(["ditto", "-c", "-k", "--keepParent", str(app), str(out / f"{name}.zip")], check=True)
     elif sys.platform.startswith("linux"):
+        glibc = glibc_minimum(binary)
         with tarfile.open(out / f"{name}.tar.gz", "w:gz") as archive:
             archive.add(binary, arcname="zee")
             for path in ["LICENSE", "README.md", "zee.svg"]:
@@ -56,7 +86,7 @@ with tempfile.TemporaryDirectory() as root:
         (package / "DEBIAN").mkdir()
         (package / "DEBIAN/control").write_text(
             f"Package: zee\nVersion: {version}\nArchitecture: {arch}\nMaintainer: Zee contributors <sundaram2021@users.noreply.github.com>\n"
-            "Depends: git, libx11-6, libxext6, libxinerama1, libxrender1, libxcursor1, libxfixes3, libxft2, libfontconfig1, libstdc++6\n"
+            f"Depends: git, libx11-6, libxext6, libxinerama1, libxrender1, libxcursor1, libxfixes3, libxft2, libfontconfig1, libstdc++6, libc6 (>= {glibc})\n"
             "Recommends: gh, curl, xdg-utils, x-terminal-emulator\nDescription: Native worktree IDE for Codex, Claude Code, Antigravity and OpenCode\n")
         subprocess.run(["dpkg-deb","--root-owner-group","--build",str(package),str(out / f"zee_{version}_{arch}.deb")],check=True)
     else:
