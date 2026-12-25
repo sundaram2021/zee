@@ -10,7 +10,8 @@ fn main() {
         return;
     };
     let mut native = cc::Build::new();
-    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
+    let linux = env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux");
+    if linux {
         let flags = Command::new("pkg-config")
             .args(["--cflags-only-I", "freetype2"])
             .output()
@@ -24,7 +25,6 @@ fn main() {
                 native.include(dir);
             }
         }
-        println!("cargo:rustc-link-lib=freetype");
     }
     native
         .cpp(true)
@@ -32,6 +32,10 @@ fn main() {
         .include(fltk.join("include"))
         .file("src/ui/highlight.cpp")
         .compile("zee_highlight");
+    if linux {
+        // With --as-needed, FreeType must follow the archive that uses it.
+        println!("cargo:rustc-link-lib=freetype");
+    }
     println!("cargo:rustc-cfg=zee_native");
 
     println!("cargo:rerun-if-changed=assets/icon.ico");
