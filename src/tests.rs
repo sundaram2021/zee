@@ -1202,11 +1202,11 @@ echo '{"method":"turn/completed","params":{"threadId":"chat","turn":{"id":"t","s
 "#,
         )?;
         let mut output = String::new();
-        assert!(
-            harness::turn(&r, &chat, "explain", &Stop::default(), |s| output
-                .push_str(s))
-            .is_err()
-        );
+        let error = harness::turn(&r, &chat, "explain", &Stop::default(), |s| {
+            output.push_str(s)
+        })
+        .unwrap_err();
+        assert_eq!(error.to_string(), "Codex • Turn interrupted");
         assert_eq!(
             fs::read_to_string(r.tree(&chat).join("turn_count"))?,
             "once\n"
