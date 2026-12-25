@@ -970,6 +970,8 @@ fn chat(u: &mut Ui, x: i32, w: i32, h: i32) {
     composer.set_scrollbar_align(Align::empty());
     composer.wrap_mode(WrapMode::AtBounds, 0);
     composer.set_buffer(u.draft.clone());
+    #[cfg(target_os = "linux")]
+    lifetime::style_draft(&composer);
     composer.set_insert_position(u.draft.length());
     let draft = u.draft.clone();
     let hint = if u.stop.is_some() {

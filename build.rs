@@ -9,7 +9,24 @@ fn main() {
         println!("cargo:rustc-link-lib=static=zee_highlight");
         return;
     };
-    cc::Build::new()
+    let mut native = cc::Build::new();
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
+        let flags = Command::new("pkg-config")
+            .args(["--cflags-only-I", "freetype2"])
+            .output()
+            .expect("Install pkg-config and FreeType development headers");
+        assert!(
+            flags.status.success(),
+            "FreeType development headers missing"
+        );
+        for flag in String::from_utf8(flags.stdout).unwrap().split_whitespace() {
+            if let Some(dir) = flag.strip_prefix("-I") {
+                native.include(dir);
+            }
+        }
+        println!("cargo:rustc-link-lib=freetype");
+    }
+    native
         .cpp(true)
         .cpp_link_stdlib(None) // Use the runtime already linked by fltk-sys.
         .include(fltk.join("include"))

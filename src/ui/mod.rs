@@ -76,6 +76,7 @@ struct Ui {
     composer_drawn: std::rc::Rc<std::cell::Cell<bool>>,
     send_button: Option<fltk::button::Button>,
     draft_valid: std::rc::Rc<std::cell::Cell<bool>>,
+    draft_revision: std::rc::Rc<std::cell::Cell<u64>>,
     limits_popup: sheet::LimitsPopup,
     limit_button: Option<fltk::button::Button>,
     limits: [Option<(harness::usage::Limits, Instant)>; ALL.len()],
@@ -333,6 +334,7 @@ pub fn run() -> Result<()> {
         composer_drawn: Default::default(),
         send_button: None,
         draft_valid: Default::default(),
+        draft_revision: Default::default(),
         limits_popup,
         limit_button: None,
         limits: [None; ALL.len()],
@@ -379,23 +381,7 @@ pub fn run() -> Result<()> {
         sidebar_hidden: sw as i32 - 60 < 900,
         focus_sidebar: false,
     };
-    let valid = u.draft_valid.clone();
-    u.draft
-        .add_modify_callback2(move |draft, _, added, deleted, _, _| {
-            if added != 0 || deleted != 0 {
-                let length = draft.length();
-                let mut start = 0;
-                if length <= 32768 {
-                    while start < length
-                        && let Some(c) = draft.char_at(start)
-                        && c.is_whitespace()
-                    {
-                        start += c.len_utf8() as i32;
-                    }
-                }
-                valid.set(length <= 32768 && start < length);
-            }
-        });
+    u.watch_draft();
     let mut args = std::env::args_os().skip(1);
     let arg = args.next();
     if matches!(
@@ -484,6 +470,29 @@ pub fn run() -> Result<()> {
 }
 
 impl Ui {
+    fn watch_draft(&mut self) {
+        let valid = self.draft_valid.clone();
+        let revision = self.draft_revision.clone();
+        self.draft
+            .add_modify_callback2(move |draft, _, added, deleted, _, _| {
+                if added != 0 || deleted != 0 {
+                    // Undo can restore identical text without restoring consent to send.
+                    revision.set(revision.get().wrapping_add(1));
+                    let length = draft.length();
+                    let mut start = 0;
+                    if length <= 32768 {
+                        while start < length
+                            && let Some(c) = draft.char_at(start)
+                            && c.is_whitespace()
+                        {
+                            start += c.len_utf8() as i32;
+                        }
+                    }
+                    valid.set(length <= 32768 && start < length);
+                }
+            });
+    }
+
     fn rail(&self) -> i32 {
         if self.sidebar_hidden {
             0
@@ -826,7 +835,7 @@ impl Ui {
         Ok(())
     }
     fn select(&mut self, i: Option<usize>) -> Result<()> {
-        self.draft.set_text("");
+        editor::reset_editable_buffer(&mut self.draft, "");
         self.draft_view = None;
         self.select_preserving_draft(i)
     }
@@ -936,6 +945,7 @@ impl Ui {
         let p = self.provider;
         self.busy = true;
         self.notice = "Creating isolated worktree".into();
+        let revision = self.draft_revision.get();
         self.redraw = true;
         thread::spawn(move || {
             let created = r.create("New chat", p);
@@ -947,9 +957,17 @@ impl Ui {
                 u.archive = false;
                 u.chats.insert(0, chat.into());
                 if let Some(input) = input {
-                    // Selection can fail while saving the active chat.
-                    u.draft.set_text(&input);
+                    // Project initialization may have cleared the prompt.
+                    // Don't rewrite a live draft: saving selection can fail.
+                    let changed = u.draft_revision.get() != revision;
+                    if !changed && u.draft_is_pristine() {
+                        editor::reset_editable_buffer(&mut u.draft, &input);
+                    }
                     u.select_preserving_draft(Some(0))?;
+                    if changed || !u.draft_matches(&input) {
+                        u.notice = "Draft changed. Review it before sending.".into();
+                        return Ok(());
+                    }
                     return u.send();
                 }
                 if u.selected.is_none() && page != Page::Chat {
@@ -1063,6 +1081,13 @@ impl Ui {
         }
         Ok(())
     }
+    fn draft_is_pristine(&mut self) -> bool {
+        self.draft.length() == 0 && !self.draft.get_can_undo() && !self.draft.can_redo()
+    }
+    fn draft_matches(&self, input: &str) -> bool {
+        self.draft.length() == input.len() as i32
+            && read_range(&self.draft, 0, self.draft.length()) == input
+    }
     fn retry(&mut self, index: usize) -> Result<()> {
         self.idle()?;
         let (provider, input) = self
@@ -1075,9 +1100,7 @@ impl Ui {
             provider.name()
         );
         ensure!(
-            self.draft.length() == 0
-                || (self.draft.length() == input.len() as i32
-                    && read_range(&self.draft, 0, self.draft.length()) == input),
+            self.draft.length() == 0 || self.draft_matches(&input),
             "Save or clear your newer draft before retrying."
         );
         if confirm(
@@ -1088,13 +1111,28 @@ impl Ui {
             ),
             "Retry request",
         ) {
-            self.draft.set_text(&input);
-            self.redraw = true;
-            self.send()?;
+            // Don't replace undoable edits before the remaining send checks.
+            self.send_request((self.draft.length() == 0).then_some(input))?;
         }
         Ok(())
     }
     fn send(&mut self) -> Result<()> {
+        self.send_request(None)
+    }
+    fn resume_after_check(
+        &self,
+        retry: Option<String>,
+    ) -> impl FnOnce(&mut Ui) -> Result<()> + use<> {
+        let revision = self.draft_revision.get();
+        move |u| {
+            if u.draft_revision.get() != revision {
+                u.notice = "Draft changed during check. Review it before sending.".into();
+                return Ok(());
+            }
+            u.send_request(retry)
+        }
+    }
+    fn send_request(&mut self, retry: Option<String>) -> Result<()> {
         if self.busy {
             return Ok(());
         }
@@ -1116,7 +1154,9 @@ impl Ui {
             }
             _ => {}
         }
-        let input = read_range(&self.draft, 0, self.draft.length().min(32769));
+        let from_retry = retry.is_some();
+        let input =
+            retry.unwrap_or_else(|| read_range(&self.draft, 0, self.draft.length().min(32769)));
         ensure!(input.len() <= 32768, "Enter a message up to 32 KiB");
         if input.trim().is_empty() {
             return Ok(());
@@ -1131,16 +1171,8 @@ impl Ui {
             return Ok(());
         }
         if self.accounts[self.provider as usize + 1] == Account::Unchecked {
-            self.check_on_demand(self.provider, move |u| {
-                if u.draft.length() == input.len() as i32
-                    && read_range(&u.draft, 0, u.draft.length()) == input
-                {
-                    u.send()
-                } else {
-                    u.notice = "Draft changed during check. Review it before sending.".into();
-                    Ok(())
-                }
-            });
+            let resume = self.resume_after_check(from_retry.then_some(input));
+            self.check_on_demand(self.provider, resume);
             return Ok(());
         }
         self.require_account(self.provider)?;
@@ -1192,7 +1224,7 @@ impl Ui {
         if self.activity.len() > 512 * 1024 {
             self.reload_transcript()?;
         }
-        self.draft.set_text("");
+        editor::reset_editable_buffer(&mut self.draft, "");
         self.line("You", &input);
         self.line(c.provider.name(), "");
         self.busy = true;
@@ -1249,8 +1281,9 @@ impl Ui {
                     } else {
                         u.notice.clear();
                         u.activity.failure(&format!("{e:#}"));
-                        if u.draft.length() == 0 && u.provider == c.provider {
-                            u.draft.set_text(&input);
+                        // Even an empty next draft can have edits to undo or redo.
+                        if u.provider == c.provider && u.draft_is_pristine() {
+                            editor::reset_editable_buffer(&mut u.draft, &input);
                             if let Some(c) = &mut u.composer {
                                 c.set_insert_position(u.draft.length());
                             }

@@ -86,7 +86,7 @@ with tempfile.TemporaryDirectory() as root:
         (package / "DEBIAN").mkdir()
         (package / "DEBIAN/control").write_text(
             f"Package: zee\nVersion: {version}\nArchitecture: {arch}\nMaintainer: Zee contributors <sundaram2021@users.noreply.github.com>\n"
-            f"Depends: git, libx11-6, libxext6, libxinerama1, libxrender1, libxcursor1, libxfixes3, libxft2, libfontconfig1, libstdc++6, libc6 (>= {glibc})\n"
+            f"Depends: git, libx11-6, libxext6, libxinerama1, libxrender1, libxcursor1, libxfixes3, libxft2, libfontconfig1, libfreetype6, libstdc++6, libc6 (>= {glibc})\n"
             "Recommends: gh, curl, xdg-utils, x-terminal-emulator\nDescription: Native worktree IDE for Codex, Claude Code, Antigravity and OpenCode\n")
         subprocess.run(["dpkg-deb","--root-owner-group","--build",str(package),str(out / f"zee_{version}_{arch}.deb")],check=True)
     else:

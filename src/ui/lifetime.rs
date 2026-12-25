@@ -126,3 +126,19 @@ constructor!(
     Fl_Double_Window_set_deletion_callback,
     Fl_Double_Window_resize_data
 );
+
+#[cfg(target_os = "linux")]
+pub fn style_draft(editor: &fltk::text::TextEditor) {
+    unsafe extern "C" {
+        fn zee_draft(editor: *mut fltk_sys::text::Fl_Text_Editor) -> *mut std::ffi::c_void;
+        fn zee_end_draft(data: *mut std::ffi::c_void);
+    }
+    // SAFETY: registered after attaching the buffer. LIFO retirement removes
+    // the native callback before releasing the editor or its buffer.
+    let data = unsafe { zee_draft(editor.as_widget_ptr().cast()) };
+    CONTROLS.with(|controls| {
+        controls
+            .borrow_mut()
+            .push(Box::new(move || unsafe { zee_end_draft(data) }))
+    });
+}

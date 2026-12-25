@@ -49,6 +49,14 @@ pub(super) fn readonly() -> TextBuffer {
     b
 }
 
+pub(super) fn reset_editable_buffer(buf: &mut TextBuffer, text: &str) {
+    // Keep undo enabled during set_text so FLTK clears both history lists.
+    // Toggling it afterwards releases the cleared action's deletion buffer.
+    buf.set_text(text);
+    buf.can_undo(false);
+    buf.can_undo(true);
+}
+
 impl Editor {
     pub(super) fn remember_view(&mut self) {
         self.marker = None;
@@ -223,11 +231,7 @@ impl Editor {
         if self.buf.length() >= 1024 * 1024 {
             self.trim_pending = true;
         }
-        // Keep undo enabled during set_text so FLTK clears both history lists.
-        // Toggling it afterwards releases the cleared action's deletion buffer.
-        self.buf.set_text(text);
-        self.buf.can_undo(false);
-        self.buf.can_undo(true);
+        reset_editable_buffer(&mut self.buf, text);
     }
     pub(super) fn reset(&mut self) {
         self.rel.clear();

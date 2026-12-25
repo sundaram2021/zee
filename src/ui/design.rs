@@ -34,15 +34,36 @@ pub fn rect(x: i32, y: i32, w: i32, h: i32, r: i32, c: Color) {
     let mut f = lifetime::frame(x, y, w, h);
     f.draw(move |b| draw::draw_rbox(b.x(), b.y(), b.w(), b.h(), r, true, c));
 }
+#[cfg(target_os = "linux")]
+unsafe extern "C" {
+    fn zee_runs(s: *const u8, len: i32, x: i32, y: i32, paint: bool) -> f64;
+}
+pub(super) fn run_width(s: &str) -> f64 {
+    #[cfg(target_os = "linux")]
+    if !s.is_ascii() {
+        // SAFETY: borrowed UTF-8, used synchronously by FLTK on the UI thread.
+        return unsafe { zee_runs(s.as_ptr(), s.len() as i32, 0, 0, false) };
+    }
+    draw::width(s)
+}
+pub(super) fn draw_runs(s: &str, x: i32, y: i32) {
+    #[cfg(target_os = "linux")]
+    if !s.is_ascii() {
+        // SAFETY: same borrowed slice and UI-thread lifetime as run_width.
+        unsafe { zee_runs(s.as_ptr(), s.len() as i32, x, y, true) };
+        return;
+    }
+    draw::draw_text(s, x, y);
+}
 pub fn fitted(text: &str, x: i32, y: i32, w: i32) {
-    if draw::width(text) <= f64::from(w) {
-        draw::draw_text(text, x, y);
+    if run_width(text) <= f64::from(w) {
+        draw_runs(text, x, y);
     } else {
         let mut limit = text.floor_char_boundary(text.len().min(w.max(0) as usize));
-        while limit > 0 && draw::width(&text[..limit]) + draw::width("…") > w as f64 {
+        while limit > 0 && run_width(&text[..limit]) + run_width("…") > w as f64 {
             limit = text.floor_char_boundary(limit - 1);
         }
-        draw::draw_text(&format!("{}…", &text[..limit]), x, y);
+        draw_runs(&format!("{}…", &text[..limit]), x, y);
     }
 }
 pub fn label(
@@ -240,7 +261,7 @@ fn action_button(
         draw::set_draw_color(fg);
         let txt = b.label();
         draw::push_clip(b.x() + 4, b.y(), b.w() - 8, b.h());
-        let tw = draw::width(&txt).ceil() as i32;
+        let tw = run_width(&txt).ceil() as i32;
         let ink = mark.filter(|_| tw + 27 <= b.w());
         let extra = if ink.is_some() { 22 } else { 0 };
         let trailing = if dropdown { 20 } else { 0 };

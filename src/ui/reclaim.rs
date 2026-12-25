@@ -81,9 +81,37 @@ mod tests {
     #[test]
     fn chat_selection_and_first_send() -> Result<()> {
         // Keep FLTK and its shared task channel on one test thread.
+        draft_undo_follows_chat_boundaries()?;
         only_leaving_a_large_transcript_arms_chat_trim()?;
         failed_active_save_preserves_first_prompt()?;
         retry_after_history_repair_remembers_selection()
+    }
+
+    fn draft_undo_follows_chat_boundaries() -> Result<()> {
+        let (_temp, repo) = crate::tests::fixture()?;
+        let chat = repo.create("existing", Provider::Codex)?;
+        let mut u = Ui {
+            chats: vec![chat.into()],
+            repo: Some(repo),
+            ..Default::default()
+        };
+        u.win.end();
+        let original = "你好".repeat(4096);
+        u.draft.append(&original);
+        u.draft.replace(0, u.draft.length(), "replacement");
+        u.select_preserving_draft(Some(0))?;
+        u.draft.undo()?;
+        assert_eq!(u.draft.text(), original);
+        u.draft.redo()?;
+        assert_eq!(u.draft.text(), "replacement");
+        u.select(None)?;
+        assert_eq!(u.draft.length(), 0);
+        assert!(!u.draft.get_can_undo() && !u.draft.can_redo());
+        u.draft.append("fresh");
+        u.draft.undo()?;
+        assert_eq!(u.draft.length(), 0);
+        assert!(!u.draft.get_can_undo());
+        Ok(())
     }
 
     fn retry_after_history_repair_remembers_selection() -> Result<()> {
@@ -134,7 +162,8 @@ mod tests {
         };
         u.win.end();
         u.accounts[Provider::Codex as usize + 1] = Account::Connected;
-        u.draft.set_text("first unsent prompt");
+        u.draft.append("earlier edit");
+        u.draft.replace(0, u.draft.length(), "first unsent prompt");
         let (_, rx) = app::channel::<Task>();
         u.send()?;
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -148,6 +177,10 @@ mod tests {
         }
         assert!(!u.busy);
         assert_eq!(u.selected, Some(0));
+        assert_eq!(u.draft.text(), "first unsent prompt");
+        u.draft.undo()?;
+        assert_eq!(u.draft.text(), "earlier edit");
+        u.draft.redo()?;
         assert_eq!(u.draft.text(), "first unsent prompt");
         assert!(!repo.log(&u.active()?).exists());
         Ok(())
@@ -182,21 +215,70 @@ mod tests {
         assert!(u.activity.len() > 512 * 1024);
         u.draft.set_text("continue");
         let (_, rx) = app::channel::<Task>();
+        let finish_turn = |u: &mut Ui| -> Result<()> {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while u.busy {
+                if let Some(finish) = rx.recv() {
+                    finish(u)?;
+                } else {
+                    assert!(Instant::now() < deadline, "worker did not finish");
+                    thread::yield_now();
+                }
+            }
+            Ok(())
+        };
         u.send()?;
         assert!(u.busy && u.activity.len() < 1024);
+        assert!(!u.draft.get_can_undo() && !u.draft.can_redo());
         assert!(!u.chat_trim);
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while u.busy {
-            if let Some(finish) = rx.recv() {
-                finish(&mut u)?;
-            } else {
-                assert!(Instant::now() < deadline, "worker did not finish");
-                thread::yield_now();
-            }
-        }
+        finish_turn(&mut u)?;
         assert_eq!(u.selected, Some(0));
         assert_eq!(u.draft.text(), "continue");
         assert!(!u.chat_trim);
+
+        // Simulate a confirmed Retry waiting for sign-in. Returning to empty
+        // is an edit, not consent to dispatch the old prompt.
+        u.watch_draft();
+        editor::reset_editable_buffer(&mut u.draft, "");
+        let resume = u.resume_after_check(Some("retry".into()));
+        u.draft.append("edited 你好");
+        u.draft.remove(0, u.draft.length());
+        resume(&mut u)?;
+        assert!(!u.busy && u.draft.length() == 0);
+        u.draft.undo()?;
+        assert_eq!(u.draft.text(), "edited 你好");
+        u.draft.redo()?;
+        assert_eq!(u.draft.length(), 0);
+
+        // Without intervening edits, resume the exact request. The locked
+        // worktree rejects dispatch offline and restores that prompt.
+        let resume = u.resume_after_check(Some("retry".into()));
+        resume(&mut u)?;
+        assert!(u.busy);
+        finish_turn(&mut u)?;
+        assert_eq!(u.draft.text(), "retry");
+
+        for deleted in [true, false] {
+            u.send()?;
+            assert!(u.busy && u.draft_is_pristine());
+            u.draft.append("newer draft");
+            if deleted {
+                u.draft.remove(0, u.draft.length());
+            } else {
+                u.draft.undo()?;
+            }
+            finish_turn(&mut u)?;
+            assert_eq!(u.draft.length(), 0);
+            u.transcript_failed = true;
+            assert!(u.send_request(Some("retry".into())).is_err());
+            u.transcript_failed = false;
+            if deleted {
+                u.draft.undo()?;
+            } else {
+                u.draft.redo()?;
+            }
+            assert_eq!(u.draft.text(), "newer draft");
+        }
         Ok(())
     }
 }

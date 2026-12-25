@@ -118,7 +118,7 @@ fn clock(d: Duration) -> String {
 fn text(s: &str, x: i32, y: i32, size: i32, font: Font, col: Color) {
     draw::set_font(font, size);
     draw::set_draw_color(col);
-    draw::draw_text(s, x, y + draw::height() / 2 - draw::descent());
+    draw_runs(s, x, y + draw::height() / 2 - draw::descent());
 }
 fn split(s: &str, width: i32, measure: impl Fn(&str) -> i32) -> usize {
     // Bound work even for a minified file, a long URL or a CJK paragraph.
@@ -221,10 +221,10 @@ impl Message {
             );
             loop {
                 let n = split(t, if code || user { limit } else { limit.min(610) }, |s| {
-                    draw::width(s).ceil() as i32
+                    run_width(s).ceil() as i32
                 });
                 if user {
-                    self.bubble = self.bubble.max(draw::width(&t[..n]).ceil() as i32 + 34);
+                    self.bubble = self.bubble.max(run_width(&t[..n]).ceil() as i32 + 34);
                 }
                 self.lines.push(Line {
                     start: start as u32,
@@ -285,7 +285,7 @@ impl Message {
         };
         let caption = u.compact();
         draw::set_font(FONT, 13);
-        let width = (draw::width(&caption).ceil() as i32).min(w - 32);
+        let width = (run_width(&caption).ceil() as i32).min(w - 32);
         if focused {
             focus_ring(x - 5, y - 12, width + 34, 24);
         }
@@ -349,7 +349,7 @@ impl Message {
         );
         let mut px = left as f64;
         for (i, c) in s.char_indices() {
-            let width = draw::width(&s[i..i + c.len_utf8()]);
+            let width = run_width(&s[i..i + c.len_utf8()]);
             if (x as f64) < px + width / 2.0 {
                 return bytes.start + i;
             }
@@ -420,11 +420,11 @@ impl Message {
                 };
                 let size = if line.code { 14 } else { 15 };
                 draw::set_font(font, size);
-                let at = tx + draw::width(&s[..from]).round() as i32;
+                let at = tx + run_width(&s[..from]).round() as i32;
                 draw::draw_rect_fill(
                     at,
                     yy,
-                    draw::width(&s[from..to]).ceil() as i32,
+                    run_width(&s[from..to]).ceil() as i32,
                     LINE_H,
                     HIGHLIGHT,
                 );
@@ -475,7 +475,7 @@ impl Message {
             text(&self.role, tx, y + 14, 14, BOLD, col);
 
             if let Some(t) = &live {
-                let left = tx + draw::width(&self.role).ceil() as i32 + 20;
+                let left = tx + run_width(&self.role).ceil() as i32 + 20;
                 let right = x + w - if t.end.is_none() { 0 } else { COPY_W };
                 let space = if t.end.is_none() {
                     let sx = right - STOP_W;
@@ -527,16 +527,16 @@ fn inline(mut s: &str, mut x: i32, y: i32) {
             break;
         };
         text(&s[..first], x, y, 15, FONT, FG);
-        x += draw::width(&s[..first]).round() as i32;
+        x += run_width(&s[..first]).round() as i32;
         if a < b {
             draw::set_font(MONO, 14);
-            let width = draw::width(body).ceil() as i32;
+            let width = run_width(body).ceil() as i32;
             draw::draw_rbox(x, y - 10, width + 8, 21, 4, true, SOFT);
             text(body, x + 4, y, 14, MONO, FG);
             x += width + 8;
         } else {
             text(body, x, y, 15, BOLD, FG);
-            x += draw::width(body).ceil() as i32;
+            x += run_width(body).ceil() as i32;
         }
         s = remaining;
     }

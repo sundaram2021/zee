@@ -12,9 +12,9 @@ Install [Git](https://git-scm.com/downloads), [stable Rust](https://rustup.rs/),
 | --- | --- |
 | macOS, Apple silicon or Intel | Xcode command line tools and CMake |
 | Windows x64 | Visual Studio Build Tools with **Desktop development with C++**, CMake and Rust MSVC |
-| Debian, Ubuntu, Mint | `build-essential cmake libx11-dev libxext-dev libxinerama-dev libxcursor-dev libxft-dev libxfixes-dev libxrender-dev libfontconfig1-dev` |
-| Fedora | `gcc-c++ cmake make libX11-devel libXext-devel libXinerama-devel libXcursor-devel libXft-devel libXfixes-devel libXrender-devel fontconfig-devel` |
-| Arch | `base-devel cmake libx11 libxext libxinerama libxcursor libxft libxfixes libxrender fontconfig` |
+| Debian, Ubuntu, Mint | `build-essential cmake libx11-dev libxext-dev libxinerama-dev libxcursor-dev libxft-dev libxfixes-dev libxrender-dev libfontconfig1-dev pkg-config libfreetype-dev` |
+| Fedora | `gcc-c++ cmake make libX11-devel libXext-devel libXinerama-devel libXcursor-devel libXft-devel libXfixes-devel libXrender-devel fontconfig-devel pkgconf-pkg-config freetype-devel` |
+| Arch | `base-devel cmake libx11 libxext libxinerama libxcursor libxft libxfixes libxrender fontconfig pkgconf freetype2` |
 
 On Linux, use X11 or XWayland and a terminal emulator for interactive sign-in. Check `cmake --version` if your distribution ships an older release.
 
