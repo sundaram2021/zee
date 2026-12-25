@@ -106,7 +106,7 @@ fn build_panel(u: &mut Ui) {
             &u.notice
         };
         let show_limits = u.page == Page::Chat && u.activity.len() > 0;
-        label(
+        let footer = label(
             x,
             h - 23,
             width - if show_limits { 395 } else { 140 },
@@ -116,6 +116,9 @@ fn build_panel(u: &mut Ui) {
             SUB,
             FONT,
         );
+        if editor::file_notice(msg) {
+            u.editor.footers.push(footer);
+        }
         if show_limits {
             let limits = u.limits[u.provider as usize];
             let brief = limits.map_or_else(|| "Limits unavailable".into(), |(l, _)| l.brief());
@@ -1520,12 +1523,11 @@ fn code(u: &mut Ui, right: i32, ew: i32, h: i32) {
     if u.settings.wrap {
         ed.wrap_mode(WrapMode::AtBounds, 0);
     }
-    ed.set_linenumber_width(if u.settings.line_numbers { 46 } else { 0 });
-    ed.set_linenumber_format("%d  ");
     ed.set_linenumber_bgcolor(BG);
     ed.set_linenumber_fgcolor(SUB);
     ed.set_linenumber_font(MONO);
     ed.set_linenumber_size(u.settings.editor_size - 1);
+    u.editor.configure_gutter(&mut ed, u.settings.line_numbers);
     if u.editor.buf.length() <= 128 * 1024 {
         let size = u.settings.editor_size;
         // FLTK spaces lines by the tallest style; keep the glyphs at the user's size.
@@ -1559,8 +1561,12 @@ fn code(u: &mut Ui, right: i32, ew: i32, h: i32) {
 }
 
 pub(super) fn load(u: &mut Ui, rel: PathBuf, text: Option<String>) {
+    if editor::file_notice(&u.notice) {
+        u.notice.clear();
+    }
     u.editor.reset_view();
-    u.editor.buf.set_text(text.as_deref().unwrap_or_default());
+    u.editor
+        .replace_document(text.as_deref().unwrap_or_default());
     u.editor.set_original(text);
     u.editor.rel = rel;
     u.redraw = true;

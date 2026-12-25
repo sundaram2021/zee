@@ -1,5 +1,18 @@
 #include <FL/Fl_Text_Editor.H>
 
+// A missing or rebound view must fall back to comparing the model itself.
+extern "C" int zee_editor_dirty(Fl_Text_Editor *editor, const char *first,
+                                const unsigned char *original, int length) {
+    const Fl_Text_Buffer *buf = editor->buffer();
+    if (!buf || buf->length() != length || buf->address(0) != first)
+        return -1;
+    for (int i = 0; i < length; ++i) {
+        if (static_cast<unsigned char>(*buf->address(i)) != original[i])
+            return 1;
+    }
+    return 0;
+}
+
 // FLTK documents that the caller manages the style table. cfltk 1.5.24
 // allocates one per call without returning it. Instead keep one table per
 // view, valid through widget destruction. Zee rebuilds each view only on

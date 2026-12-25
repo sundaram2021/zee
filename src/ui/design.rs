@@ -45,7 +45,16 @@ pub fn fitted(text: &str, x: i32, y: i32, w: i32) {
         draw::draw_text(&format!("{}…", &text[..limit]), x, y);
     }
 }
-pub fn label(x: i32, y: i32, w: i32, h: i32, text: &str, size: i32, color: Color, font: Font) {
+pub fn label(
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    text: &str,
+    size: i32,
+    color: Color,
+    font: Font,
+) -> fltk::frame::Frame {
     let mut f = lifetime::frame(x, y, w, h);
     let s = text.replace(['\n', '\r', '\0'], " ");
     f.draw(move |b| {
@@ -60,6 +69,7 @@ pub fn label(x: i32, y: i32, w: i32, h: i32, text: &str, size: i32, color: Color
         );
         draw::pop_clip();
     });
+    f
 }
 pub(super) fn logo_image() -> fltk::image::RgbImage {
     // SAFETY: the immutable pixels have static lifetime. Each image has its

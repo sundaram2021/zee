@@ -4,6 +4,8 @@ use harness::activity::Step;
 mod design;
 mod editor;
 mod highlight;
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+mod reclaim;
 mod sheet;
 use editor::{Editor, read_range, readonly};
 mod icons;
@@ -82,6 +84,8 @@ struct Ui {
     stream: Arc<(Mutex<String>, Condvar)>,
     last_frame: Option<Instant>,
     editor: Editor,
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    startup_trim: bool,
     diff: changes::Review,
     preview: TextBuffer,
     preview_style: TextBuffer,
@@ -333,6 +337,8 @@ pub fn run() -> Result<()> {
         stream: Default::default(),
         last_frame: None,
         editor: Editor::new(),
+        #[cfg(all(target_os = "linux", target_env = "gnu"))]
+        startup_trim: false,
         diff: changes::Review::default(),
         preview: readonly(),
         preview_style: readonly(),
@@ -410,6 +416,8 @@ pub fn run() -> Result<()> {
     u.detect_theme(true);
     paint(&mut u);
     u.win.show();
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    let mut reclaim = reclaim::Reclaim::new();
     app::add_timeout3(4., |h| {
         post(|u| {
             u.poll(false);
@@ -418,6 +426,10 @@ pub fn run() -> Result<()> {
         app::repeat_timeout3(4., h);
     });
     loop {
+        #[cfg(all(target_os = "linux", target_env = "gnu"))]
+        let delay = reclaim.delay(&mut u);
+        #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+        let delay: Option<Duration> = None;
         if u.stop.is_some() && u.win.shown() {
             // Keep input dispatch independent of token rate. Wake immediately
             // for the first delta and only schedule another frame if needed.
@@ -429,6 +441,11 @@ pub fn run() -> Result<()> {
             if u.page == Page::Chat && !u.preferences {
                 u.activity.tick();
                 u.update_limits();
+            }
+        } else if let Some(delay) = delay {
+            let _ = app::wait_for(delay.as_secs_f64());
+            if !u.win.shown() {
+                break;
             }
         } else if !app.wait() {
             break;
@@ -442,7 +459,7 @@ pub fn run() -> Result<()> {
         if u.redraw && u.win.shown() {
             paint(&mut u)
         }
-        u.editor.update_marker();
+        u.editor.update_feedback(&mut u.notice);
         if let Some(b) = &mut u.send_button {
             let disabled = !u.draft_valid.get();
             if b.active() == disabled {
@@ -523,7 +540,7 @@ impl Ui {
         Ok(())
     }
     fn saved(&self) -> Result<()> {
-        ensure!(!self.editor.dirty(), "Save your editor changes first");
+        ensure!(!self.editor.dirty(), editor::SAVE_FIRST);
         Ok(())
     }
     fn ready_to_leave(&mut self) -> Result<bool> {
@@ -794,15 +811,10 @@ impl Ui {
         self.redraw = true;
         self.start_github();
         self.poll(true);
-        // Return free pages from startup, font loading and project discovery
-        // once the workspace has replaced the setup screen.
         #[cfg(all(target_os = "linux", target_env = "gnu"))]
-        app::add_timeout3(1., |_| {
-            // SAFETY: glibc malloc_trim has no preconditions and is MT-safe.
-            unsafe {
-                libc::malloc_trim(0);
-            }
-        });
+        {
+            self.startup_trim = true;
+        }
         Ok(())
     }
     fn select(&mut self, i: Option<usize>) -> Result<()> {
@@ -1290,7 +1302,7 @@ impl Ui {
                 self.editor.problem = None;
                 self.page = Page::Code;
                 self.redraw = true;
-                self.notice = "Save blocked: the file changed on disk".into();
+                self.notice = editor::SAVE_BLOCKED.into();
                 return Ok(());
             }
             return Err(error);
@@ -1298,7 +1310,7 @@ impl Ui {
         self.editor.conflict = false;
         self.editor.disk = None;
         self.editor.set_original(Some(text));
-        self.notice = "Saved".into();
+        self.notice = editor::SAVED.into();
         self.redraw = true;
         Ok(())
     }
