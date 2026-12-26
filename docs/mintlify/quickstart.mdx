@@ -1,0 +1,31 @@
+---
+title: "Start your first chat"
+description: "Check an agent account and trace a project’s entry point without changing your original checkout."
+---
+
+<Warning>
+  Only open projects you trust. A worktree separates files, not permissions. Agents can run commands as you and send code to their providers. Review [access](/access) and [local data](/privacy) first.
+</Warning>
+
+<Steps>
+  <Step title="Choose a project">
+    Select **Open folder** and choose the root of a Git repository with a commit. Commit any changes you want the agent to see first. No repository yet? [Create or clone one](/projects).
+  </Step>
+  <Step title="Check one account">
+    In **New chat**, choose an [agent](/agents) and select **Check sign-in**. If needed, select **Connect**, finish authentication and check again.
+  </Step>
+  <Step title="Send a small request">
+    For an inspection task, choose **Restricted** if your agent supports it. Enter this prompt and press **Ctrl+Enter** (**Cmd+Enter** on macOS).
+
+    > Find the entry point. Give me its path and the command to start the project. Do not edit files or run the project.
+  </Step>
+  <Step title="Verify the answer">
+    Press **Ctrl+P** (**Cmd+P** on macOS) and search for the path in the reply. Open it in **Code**, then check **Changes**. For this task you should see no edits. If you do, review them before continuing.
+  </Step>
+</Steps>
+
+## Continue the task
+
+Ask “Which tests cover that entry point?” or [switch agents](/handoffs) before sending. The next reply uses the same checkout. To start unrelated work, choose **New chat** instead.
+
+Done exploring? Choose **Finish** to archive a clean chat and remove its checkout. [Find archived chats and manage worktrees](/settings#worktree-cleanup).

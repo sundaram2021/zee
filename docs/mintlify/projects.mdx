@@ -1,0 +1,32 @@
+---
+title: "Open or create a project"
+description: "Choose a local folder, initialize Git or clone a GitHub repository."
+---
+
+Open Zee or click the project name in the sidebar to change projects.
+
+| Choose | When to use it |
+| --- | --- |
+| **New project** | Create a folder by entering its name and choosing its parent. |
+| **Open folder** | Open an empty folder, an existing project or a Git repository root. |
+| **Clone GitHub** | Enter `owner/repo`, a GitHub HTTPS URL or an SSH URL. Choose the parent folder. Zee opens the repository when the background clone finishes. |
+
+Git projects open directly in Chat. Zee keeps the five most recent project paths locally. Click the project name to reopen one.
+
+A plain folder opens in **Code**. Use the file and folder icons in **Files** to start editing. Zee offers to initialize Git locally when you start a chat or review changes. Review the first commit carefully. Cancel and adjust `.gitignore` if needed. Zee excludes some common credential and build paths, but a filename cannot identify every secret. If you already have staged files in a repository with no commits, finish the first commit yourself and reopen it.
+
+Cloning and chat worktrees require [Git](https://git-scm.com/downloads). A clone needs a new destination. Use **Cancel clone** to stop a transfer. For private repositories, configure Git credentials or run [gh auth setup-git](https://cli.github.com/manual/gh_auth_setup-git) after signing in. SSH needs a trusted host key and a working SSH agent. Keep tokens out of repository URLs.
+
+## Launch from a terminal
+
+If `zee` is on your PATH, use any one of these commands.
+
+```sh
+zee /path/to/project
+zee --new "My app" /path/to/projects
+zee --clone owner/repo /path/to/projects
+```
+
+## Choose a starting point
+
+New chats branch from local `HEAD`, not your unsaved files or the remote default branch. Check the current branch and commit in your project before starting. Each chat keeps its own edits. To share work between agents, [switch within the chat](/handoffs) rather than starting another one.

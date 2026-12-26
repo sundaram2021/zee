@@ -1,0 +1,35 @@
+---
+title: "Switch agents"
+description: "Choose a model, review shared history and follow a reply without losing the draft."
+---
+
+Open the agent menu below the draft and search by name, connection state or remembered model. Switching in Chat is local: review what will be shared, then confirm or cancel. Nothing is sent until you send a message. Zee checks an unverified account on send and keeps the draft if setup is needed.
+
+Use **Model** beside the agent menu or **Choose model** in Commands. Type to filter, then press Enter. Each agent remembers its own choice across chats. Choose the provider default, a recent ID or a custom ID (`provider/model` for OpenCode).
+
+Zee checks local files only when you open the picker. Suggestions come from the active Codex profile’s visible cached models, Claude settings and aliases, or OpenCode user and project `opencode.json` files. Local lists may be stale and don’t confirm account access. If a list is missing or unreadable, or for Antigravity, use the default or enter an ID supported by your CLI.
+
+## What carries over
+
+The new agent works in the same checkout. A fresh handoff includes the original request, recent conversation, earlier user requests, pinned instructions, branch, base commit, current commit and a Git status excerpt. Use **Pin notes** for constraints that should survive a long chat.
+
+| Data | What the next agent receives |
+| --- | --- |
+| Recent messages | Up to 96 KiB with Standard history, or 384 KiB with Extended. Long replies retain their most recent text. |
+| Earlier user requests | A separate 32 KiB budget. If older messages fall outside the prompt, the agent receives the local journal path for optional lookup with its own permissions. |
+| Interrupted output | Saved in the local journal and excluded from handoff prompts. Immediate duplicate retries are filtered. |
+| Private provider state | Hidden reasoning, live tool calls and provider-private session state stay with that provider. |
+
+## Follow a turn
+
+**Thinking** appears beside the agent only when it reports a reasoning phase. While the agent works, the same control shows its current action and elapsed time. Click it to see up to seven recent phases. Repeated actions are grouped. Zee shows action categories, not private reasoning, command lines or tool output. A tool call records an attempt, not a successful result. Expand or collapse the activity with **Enter** when the transcript is focused. Your choice stays in place when the reply finishes.
+
+Scroll up to pause following a stream. **Jump to latest** or **End** resumes following. **Stop** cancels the running reply, not the next draft. Check **Changes** after stopping: the agent may already have edited files. **Retry…** asks before repeating an interrupted request with current settings and never overwrites a different draft.
+
+While a reply runs, you can draft for another agent and choose a recent or custom model. Access stays locked. Nothing queues automatically: press **Send** and review the handoff before sharing the draft.
+
+## Read usage
+
+Click the numbers below an answer (or press **U** with the transcript focused for the latest measurement) to see the reported context window, token counts and selected model when available. Context is occupancy, not the cost of the turn. Codex reports the last model call, not cumulative billing totals. Claude context includes cached input from the most recent assistant call; input and output counts come from the turn result. Missing measurements are omitted, not zero. Saved measurements survive restart and stay out of handoff prompts.
+
+The bottom bar follows the **draft agent**. Select its limits to see reported account windows and reset times. Percentages mean **used**, not remaining. This is a session snapshot, not a live balance. **Limits unavailable** means no usable account signal. Account limits and activity are not restored.

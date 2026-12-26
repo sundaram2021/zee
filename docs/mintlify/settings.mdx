@@ -1,0 +1,28 @@
+---
+title: "Settings and worktrees"
+description: "Adjust the editor, tune agent profiles and remove clean checkouts."
+---
+
+**General** covers appearance and accounts. **System** follows the desktop at startup and when Zee regains focus. Choose **Light** or **Dark** for a fixed theme. Linux checks GTK, the desktop portal, KDE or GNOME preferences and falls back to Light.
+
+**Editor** controls line numbers, word wrap, restoring the last project and periodic GitHub refresh. Font size ranges from 12 to 22. Settings persist in `settings.json`.
+
+## Agent profiles
+
+Choose a profile under **Settings → Agents**. Changes apply on the next request. **Reset agent** restores the defaults for one profile.
+
+| Setting | Effect |
+| --- | --- |
+| Model | Choose a CLI-supported ID or alias, or select Provider default to reset. |
+| Reasoning effort | Higher settings can take longer and consume more quota. Zee reports unsupported options and never silently changes providers. |
+| Access | [Restricted, Default or Full Access](/access). Shared across profiles and unaffected by Reset agent. |
+| Shared history | Standard or Extended sets the [handoff budget](/handoffs). The model’s own limits still apply. |
+| Run time | One hour, four hours or Until stopped. |
+
+Consult [Codex configuration](https://developers.openai.com/codex/config-reference/), [Claude Code CLI](https://code.claude.com/docs/en/cli-reference), [Antigravity CLI](https://antigravity.google/docs/cli/reference/) or [OpenCode](https://opencode.ai/docs/) for provider-specific options.
+
+## Worktree cleanup
+
+**Finish** archives a clean chat and removes its checkout. Git branches and messages remain available. An agent replying does not finish the chat. For linked pull requests, background sync checks the repository, branch, base and exact merged head before automatic cleanup.
+
+In **Settings → Worktrees**, use **Copy path** to locate a checkout and **Refresh** to find leftovers after an interruption. **Remove** confirms the request and checks the directory and branch. Locked worktrees, modifications, ignored or untracked files, hidden index changes and unsaved edits can block cleanup. Save, commit or move needed work first.

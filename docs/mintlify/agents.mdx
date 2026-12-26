@@ -1,0 +1,56 @@
+---
+title: "Connect an agent"
+description: "Set up Codex, Claude Code, Antigravity or OpenCode 2 and check sign-in before sending."
+---
+
+Choose **Sign in with Google** for Antigravity. For an installed agent, choose it in New chat, then **Check sign-in**, or use **Check** in **Settings**. A check never changes your agent. A failed check can be retried without sending. If you edit a message while Send checks the account, review and send it again. Choose **Connect** if you need to sign in, then **Check** again. **Install** opens the setup page. If your desktop cannot find a CLI, launch Zee from a terminal where the command works.
+
+| Agent or service | Command | Manual sign-in |
+| --- | --- | --- |
+| [OpenAI Codex](https://developers.openai.com/codex/cli/) | `codex` | `codex login` |
+| [Claude Code](https://code.claude.com/docs/en/setup) | `claude` | `claude auth login` |
+| [Google Antigravity](https://antigravity.google/docs/ide/extensions/acp/) | Managed by Zee or existing `agy` | **Sign in with Google** |
+| [OpenCode 2](https://opencode.ai/docs/) | `opencode` | `opencode auth login --standalone` |
+| [GitHub](https://cli.github.com/) | `gh` | `gh auth login --hostname github.com --web` |
+
+Use current CLI versions with JSON streaming support. Your provider controls credentials, billing, model availability and permissions. A successful account check cannot guarantee quota or access to a particular model. GitHub is optional for local work.
+
+## Sign in with Google
+
+Select **Sign in with Google** beside Antigravity. On the first connection, Zee asks before downloading Google’s official runtime. It verifies the [pinned SHA-256 checksum](https://github.com/sundaram2021/zee/blob/main/src/harness/google.rs), then requests Google’s browser sign-in over the Agent Client Protocol. Complete the browser flow and return to Zee. **Cancel** stops the attempt. After sign-in, select Antigravity to use it.
+
+You do not need to install a CLI or enter a Google password in Zee. Google’s executable runs locally and manages its own credentials. Zee stores the runtime under its data directory. The download needs `curl` and, on Linux and macOS, `tar`. If you already have a signed-in `agy`, use **Check** to reuse it.
+
+## Codex streaming
+
+Zee starts [Codex app-server](https://developers.openai.com/codex/app-server/) over local standard input and output for one turn, displays text as it arrives and releases the process after the turn. This keeps the selected model, effort and workspace permissions. If a CLI version cannot start app-server, upgrade Codex or launch Zee with `ZEE_CODEX_EXEC=1` for the older execution path. Failed turns never automatically run twice.
+
+## Read-only Codex home
+
+If `CODEX_HOME` or the default `~/.codex` is read-only, Zee gives Codex a writable profile inside Zee’s data directory. Open **Settings**, click **Check** beside Codex and complete **Connect**. Check again after signing in. Without a terminal launcher, set `CODEX_HOME` to the path shown in Settings and run `codex login` yourself.
+
+Sign-in, status, logs and turns use that same profile. Zee leaves your original credentials, configuration and project trust settings in place. Review the new profile before using it. Sandbox and worktree permissions still apply.
+
+## Claude Code
+
+Zee runs the installed CLI with Claude session persistence off. Zee still saves the conversation [locally](/privacy). Check [access modes](/access) before asking Claude to edit.
+
+## OpenCode 2
+
+**Connect** opens the provider picker in a terminal using the installed executable. Choose an integration, finish signing in, then return to Zee. Use **Check** if the account status hasn’t refreshed. Zee checks for a saved integration separately from the CLI installation. A locally configured model can work without a saved login.
+
+Zee searches PATH and common user install folders, including `~/.opencode/bin`, npm, pnpm, Bun, Scoop and WinGet. On Windows, restart Zee if you just installed OpenCode. If Zee reports OpenCode 1, you can still sign in, but the native chat API needs OpenCode 2.
+
+In **Settings → Agents → OpenCode**, keep the default or enter a `provider/model` and a supported effort variant. Changing [access](/access) releases the warm server and prevents reusing a session from a different mode.
+
+| Power setting | When the private server closes |
+| --- | --- |
+| **Eco** (default) | After every reply. The next request starts a new process and resumes the saved session. |
+| **Balanced** | After 30 seconds without another turn. |
+| **Performance** | When you switch agents, chats or projects, finish the chat or quit Zee. |
+
+Zee starts the installed binary on demand using the [native v2 API](https://opencode.ai/docs/build/api/). The server listens on an ephemeral IPv4 loopback port with a fresh credential. The client disables proxies and redirects and closes the control pipe to shut down. Stop, failed requests and power changes also release the private server. Independently started services are unaffected.
+
+Each chat has its own OpenCode session ID and journal offset. On return, Zee checks the session and checkout, then supplies intervening messages, pinned notes and Git status. A missing session, failed turn or change of model, effort or mode starts a fresh session from bounded history.
+
+Interactive forms require a new prompt. OpenCode maintains its own history and may keep [file snapshots](https://opencode.ai/docs/snapshots/) after worktree removal.

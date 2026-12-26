@@ -1,0 +1,41 @@
+---
+title: "Zee"
+description: "Run a coding task in its own Git checkout, switch agents and review the result on your desktop."
+---
+
+Zee is an open source desktop IDE for Windows, macOS and Linux. Each chat gets a branch and a Git worktree: a separate folder with its own copy of your files. You can start another task without stashing the first one.
+
+<Note>
+  These guides follow `main`. Using the **v0.5.0** download? Use the [release guide](https://github.com/sundaram2021/zee/blob/v0.5.0/docs/guide.md) for that interface. The new chat layout, per-agent model picker and built-in Google sign-in came later.
+</Note>
+
+<CardGroup cols={2}>
+  <Card title="Install Zee" icon="download" href="/install">
+    Pick a release package or run the development build.
+  </Card>
+  <Card title="Start your first chat" icon="message" href="/quickstart">
+    Connect one agent and check which files it can see.
+  </Card>
+</CardGroup>
+
+<Frame>
+  <img src="/chat.webp" alt="Zee on Linux showing an OpenCode conversation with usage beneath the reply" />
+</Frame>
+
+## One bug, two agents
+
+Ask Codex why a word counter fails when there are two spaces between words. Switch to OpenCode, review the [handoff](/handoffs) and ask it to fix the bug and run the tests. Both agents work on the same branch. You decide whether to [merge locally](/review) or [open a pull request](/github).
+
+[Download the 48-second video](https://github.com/sundaram2021/zee/raw/refs/heads/main/docs/zee.mp4) or follow the same task below. The recording uses the Linux desktop build, a simulated Codex CLI and OpenCode 2.6.6 connected to a scripted local model. File changes, tests, commits and the local merge are real.
+
+| Time | In the video |
+| --- | --- |
+| 00:03 | Open the `word-counter` project and check the Codex login. |
+| 00:07 | Ask why extra spaces break the word count. Zee creates a branch and a separate checkout for the chat. |
+| 00:13 | Codex identifies the bug. Splitting on each space counts empty strings as words. |
+| 00:16 | Type “Fix it and run the tests.” Choose OpenCode, approve the handoff and send the draft. |
+| 00:22 | Expand the activity row. OpenCode reads and edits `counter.py`, then runs the checks in the chat worktree. |
+| 00:28 | All three checks pass. The private OpenCode process exits in Eco mode. |
+| 00:32 | Review the diff. The fix changes `text.split(" ")` to `text.split()` so repeated whitespace acts as one separator. |
+| 00:35 | Commit the change and choose **Merge locally**. Zee fast-forwards `main` and removes the clean checkout. |
+| 00:43 | The conversation remains available in **Archive**. |

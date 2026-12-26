@@ -1,0 +1,18 @@
+---
+title: "GitHub issues and pull requests"
+description: "Connect GitHub, publish a chat branch and review work from Zee."
+---
+
+Install [GitHub CLI](https://cli.github.com/) and sign in to `github.com`. Open a repository with a GitHub `origin` and check GitHub in **Settings**. Git also needs working credentials to push.
+
+## Issues and reviews
+
+**GitHub** lists the 60 most recently updated open issues and pull requests. Read descriptions and the latest page of comments, create issues, post comments, add labels or squash merge a PR. Zee uses the displayed PR head for a merge. Repository permissions and branch protections still apply.
+
+## Publish a branch
+
+**Changes → Open pull request** pushes the chat branch and targets its original local base branch on GitHub. If creation fails after a push, open the PR on GitHub and retry in Zee. Zee links an existing open PR only if the repository, branches and pushed commit match.
+
+Refresh runs after writes, on request and about every 12–16 seconds in the foreground. Unfocused windows refresh less often. Errors increase the interval. You can disable periodic refresh under **Settings → Editor**.
+
+Canceling a PR draft does not publish it. [Drafts are stored locally](/privacy). After a linked PR merges, Zee checks the repository, branches and merged head before [cleaning up](/settings#worktree-cleanup).

@@ -1,0 +1,23 @@
+---
+title: "Agent access"
+description: "Compare permission modes before sending a prompt or approving a command."
+---
+
+Choose **Access** beside **Model** or in **Settings → Agents**. This choice applies across chats and agents. Switching agents does not change it. **Full Access** asks for confirmation on every send, including retries. Cancel keeps your draft. Restarting with Full Access, upgrading from any Plan profile or loading damaged settings selects **Restricted**. New installations start on **Default**.
+
+Zee adds a short instruction to every turn and separately sets native controls:
+
+| Mode | What Zee asks the agent to do |
+| --- | --- |
+| Restricted | Inspect and explain. Propose changes without editing, running mutating commands or requesting more access. |
+| Default | Make focused changes, run relevant checks and report blocked steps. |
+| Full Access | Use permitted tools to complete and verify this request. Respect approvals and stop before destructive or external actions. |
+
+| Agent | Restricted | Default | Full Access |
+| --- | --- | --- | --- |
+| [Codex](https://developers.openai.com/codex/app-server/) | Read-only sandbox. App-server must confirm it. | Workspace writes, no escalation. | Same sandbox, plus individual command approval requests. Only accept a command if you trust it outside the sandbox. Not available with `ZEE_CODEX_EXEC`. |
+| [Claude Code](https://code.claude.com/docs/en/cli-reference) | Plan mode with Read, Glob and Grep built-ins and MCP tools denied. | Native default permission checks instead of automatic edits. | [acceptEdits](https://code.claude.com/docs/en/permission-modes) permits edits and common filesystem commands without prompting. |
+| [Antigravity](https://antigravity.google/docs/cli/modes/) | Unavailable: the CLI adds a planning instruction, not an enforceable read-only policy. Switch agents to inspect. | Configured CLI mode, which may already allow edits and commands. | Explicit accept-edits mode. [Command rules](https://antigravity.google/docs/permissions/) still apply. |
+| [OpenCode 2](https://opencode.ai/docs/permissions/) | Plan agent plus verified [session denials](https://opencode.ai/docs/server/) for edits, shell, code execution, subagents, skills, web tools and underscore-named actions including MCP. | Build agent. Zee rejects extra permission requests. | Build with one-time approval dialogs for extra permissions. |
+
+**Full Access is not a policy bypass.** There is no blanket approval. Headless CLIs may refuse interactive steps. OpenCode Build can already access paths outside the checkout under its own defaults. Restricted limits native tools, not all local processes, hooks or third-party plugins. It does not prevent the agent from receiving chat history or sending project data to its provider. Review your CLI configuration and only use trusted projects.

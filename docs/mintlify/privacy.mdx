@@ -1,0 +1,20 @@
+---
+title: "Privacy and local data"
+description: "Understand what leaves the device and where Zee stores messages and worktrees."
+---
+
+Zee has no built-in telemetry. The selected agent can read files, run commands and send data to its provider. Check the CLI configuration, plugins, permissions and project trust settings before starting. Worktrees separate checkouts. They provide no security sandbox.
+
+Review [agent access](/access) before sending a request. Zee filters common provider and GitHub credential variables from unrelated children. Shell profiles, credentials on disk and provider tools remain accessible according to OS permissions.
+
+Plain-text messages, metadata and linked checkouts live under `zee-native` in your local data directory. Protect this directory and its backups.
+
+Reopening a project returns to its last active chat. PR titles and descriptions are saved locally in plain text per chat when you leave each field, even on Cancel. Cancel does not publish. Resume the draft in Changes; Zee removes it after saving the PR link.
+
+| Platform | Default location |
+| --- | --- |
+| Linux | `~/.local/share/zee-native` |
+| macOS | `~/Library/Application Support/zee-native` |
+| Windows | `%LOCALAPPDATA%\zee-native` |
+
+Set `ZEE_DATA` outside your repository to override the location. Each data directory supports one instance. Zee leaves the older `~/.zee` directory alone and does not import legacy OpenCode sessions.

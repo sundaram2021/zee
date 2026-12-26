@@ -1,0 +1,22 @@
+---
+title: "Review and merge changes"
+description: "Inspect a chat’s edits, commit the right files and fast-forward your local branch."
+---
+
+## Check the files
+
+- **Chat** starts a branch from local `HEAD`. Commit any source changes the agent needs first. Uncommitted work in your original checkout stays there.
+- **Code** opens one editable UTF-8 file up to 2 MiB. It supports line numbers, basic highlighting for smaller files, Find, Save and checks for external edits. The explorer lists up to 5,000 entries per directory and skips symlinks.
+- **Changes** shows the tracked diff since branching and lists new paths. Inspect new files before **Commit all**, which stages all non-ignored changes.
+
+## Commit the work
+
+1. Save edits in **Code**. Look through **Changes** for unrelated work, generated files and secrets. Move unwanted files out of the checkout or correct the ignore rules for untracked files before continuing.
+2. Use **Settings → Worktrees → Copy path** to find the chat checkout. Run your project’s tests there, not in the original folder. Recheck **Changes** after testing.
+3. Choose **Commit all**, supply a message describing the change and confirm. A commit records the work on the chat branch, not on your starting branch.
+
+## Decide where it goes
+
+- **Merge locally** fast-forwards the original branch, archives the conversation and removes the clean worktree. It requires a clean base checkout. If the branches have diverged, review the history in Git or [open a pull request](/github) instead.
+- **Open pull request** publishes the branch for review on GitHub. Check the destination and commit before pushing.
+- **Finish** archives the chat and removes a clean checkout without merging. The branch remains. [Recover a branch](/troubleshooting#recovery) if you need it later.

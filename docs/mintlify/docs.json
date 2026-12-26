@@ -1,0 +1,56 @@
+{
+  "$schema": "https://mintlify.com/docs.json",
+  "theme": "mint",
+  "name": "Zee",
+  "favicon": "/zee.svg",
+  "colors": {
+    "primary": "#BE4008",
+    "light": "#FF925C",
+    "dark": "#9A3412"
+  },
+  "navigation": {
+    "groups": [
+      {
+        "group": "Get started",
+        "pages": [
+          "index",
+          "install",
+          "quickstart"
+        ]
+      },
+      {
+        "group": "Work in Zee",
+        "pages": [
+          "projects",
+          "agents",
+          "access",
+          "handoffs",
+          "review",
+          "github"
+        ]
+      },
+      {
+        "group": "Reference",
+        "pages": [
+          "settings",
+          "shortcuts",
+          "privacy",
+          "troubleshooting"
+        ]
+      }
+    ]
+  },
+  "navbar": {
+    "links": [
+      {
+        "label": "GitHub",
+        "href": "https://github.com/sundaram2021/zee"
+      }
+    ],
+    "primary": {
+      "type": "button",
+      "label": "Download",
+      "href": "https://github.com/sundaram2021/zee/releases/latest"
+    }
+  }
+}

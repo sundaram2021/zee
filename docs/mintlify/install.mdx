@@ -1,0 +1,52 @@
+---
+title: "Install Zee"
+description: "Choose a desktop package for your platform or build the main branch to follow these guides."
+---
+
+You need [Git](https://git-scm.com/downloads) for chats and [one coding agent](/agents) to send a prompt. You can edit a folder without either. A GitHub account is optional for local work.
+
+## Download v0.5.0
+
+**Release · [v0.5.0](https://github.com/sundaram2021/zee/releases/tag/v0.5.0)** — Download a package below. No GitHub account required. [Release guide](https://github.com/sundaram2021/zee/blob/v0.5.0/docs/guide.md) · [SHA-256 checksums](https://github.com/sundaram2021/zee/releases/download/v0.5.0/SHA256SUMS)
+
+| Platform | Download | Getting started |
+| --- | --- | --- |
+| Windows x64 | [Portable ZIP](https://github.com/sundaram2021/zee/releases/download/v0.5.0/zee-windows-x86_64.zip) | Extract the ZIP and run `Zee.exe` |
+| macOS Apple silicon | [App ZIP](https://github.com/sundaram2021/zee/releases/download/v0.5.0/zee-darwin-aarch64.zip) | Extract the ZIP and move `Zee.app` to Applications |
+| macOS Intel | [App ZIP](https://github.com/sundaram2021/zee/releases/download/v0.5.0/zee-darwin-x86_64.zip) | Extract the ZIP and move `Zee.app` to Applications |
+| Linux x64 | [Debian package](https://github.com/sundaram2021/zee/releases/download/v0.5.0/zee_0.5.0_amd64.deb) · [Tarball](https://github.com/sundaram2021/zee/releases/download/v0.5.0/zee-linux-x86_64.tar.gz) | Install the `.deb` or extract the tarball and run `./zee` |
+| Linux ARM64 | [Debian package](https://github.com/sundaram2021/zee/releases/download/v0.5.0/zee_0.5.0_arm64.deb) · [Tarball](https://github.com/sundaram2021/zee/releases/download/v0.5.0/zee-linux-aarch64.tar.gz) | Install the `.deb` or extract the tarball and run `./zee` |
+
+Windows packages are unsigned. macOS apps are ad hoc signed without notarization. Linux requires X11 or XWayland.
+
+**Upgrading from a preview?** Install the native app manually. It leaves your older `~/.zee` data in place and starts with a new [local history](/privacy).
+
+Before launching, compare the hash of your downloaded archive or package with the matching line in `SHA256SUMS`. Run the command from your downloads folder, substituting your filename if needed.
+
+<CodeGroup>
+```powershell Windows
+Get-FileHash .\zee-windows-x86_64.zip -Algorithm SHA256
+```
+
+```bash macOS
+shasum -a 256 zee-darwin-aarch64.zip
+```
+
+```bash Linux
+sha256sum zee_0.5.0_amd64.deb
+```
+</CodeGroup>
+
+For a Debian-based x64 desktop, run `sudo apt install ./zee_0.5.0_amd64.deb` and open Zee from the application menu. On ARM64 use the arm64 package instead. For tarballs, check [Linux compatibility](/troubleshooting#linux-startup) first.
+
+## Run the development build
+
+Install stable Rust, CMake 3.28 or later and the [native dependencies for your OS](https://github.com/sundaram2021/zee/blob/main/CONTRIBUTING.md#build-from-source).
+
+```sh
+git clone https://github.com/sundaram2021/zee.git
+cd zee
+cargo run --release --locked
+```
+
+Once the project picker opens, [start your first chat](/quickstart).

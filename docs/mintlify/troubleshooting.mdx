@@ -1,0 +1,33 @@
+---
+title: "Troubleshooting"
+description: "Resolve startup, sign-in and worktree problems without losing work."
+---
+
+## Linux startup
+
+Run Zee from a terminal to see missing libraries. Check that X11 or XWayland is available. Tarballs skip dependency checks. Run `getconf GNU_LIBC_VERSION` and compare with the matching Debian package’s `libc6` requirement using `dpkg-deb -f ./zee_*.deb Depends` with just one package in the folder. If your libraries are too old, [build from source](/install#run-the-development-build).
+
+## Agent missing or signed out
+
+Launch Zee from a terminal where the CLI works. Check the [agent command and sign-in steps](/agents), then use **Settings → Check** for that account. A successful check does not prove model access. Try the provider default and check your account quota. For Codex on a read-only home directory, [check which profile Zee is using](/agents#read-only-codex-home).
+
+## A reply stopped halfway
+
+Check **Changes** before retrying. **Stop** ends a turn but does not roll back commands or edits. Review your draft, current model and access mode before choosing **Retry…**. [See what a handoff excludes](/handoffs#what-carries-over).
+
+## A worktree will not close
+
+Save the editor buffer. Use **Settings → Worktrees → Copy path** and inspect the checkout with `git status --ignored`. Preserve needed files, including ignored output, before retrying. Do not force removal to clear a warning.
+
+## Recovery
+
+If a checkout moves or its branch changes, Zee refuses to run an agent there. Inspect the retained branches and worktrees from the original repository before removing any data.
+
+```sh
+git worktree list
+git branch --list 'zee/*'
+```
+
+Recover any needed work from the branch first. For development and performance details, see [Contributing](https://github.com/sundaram2021/zee/blob/main/CONTRIBUTING.md).
+
+Still stuck? [File an issue](https://github.com/sundaram2021/zee/issues) with your OS, Zee build, agent version, steps and expected result. Remove tokens, private paths and chat contents from logs and images.
