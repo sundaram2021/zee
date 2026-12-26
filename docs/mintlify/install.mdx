@@ -7,6 +7,10 @@ You need [Git](https://git-scm.com/downloads) for chats and [one coding agent](/
 
 ## Download v0.5.0
 
+<Note>
+  The public v0.5.0 packages require manual upgrades. They do not include the new per-user installers or an automatic update setting.
+</Note>
+
 **Release · [v0.5.0](https://github.com/sundaram2021/zee/releases/tag/v0.5.0)** — Download a package below. No GitHub account required. [Release guide](https://github.com/sundaram2021/zee/blob/v0.5.0/docs/guide.md) · [SHA-256 checksums](https://github.com/sundaram2021/zee/releases/download/v0.5.0/SHA256SUMS)
 
 | Platform | Download | Getting started |
@@ -39,6 +43,30 @@ sha256sum zee_0.5.0_amd64.deb
 
 For a Debian-based x64 desktop, run `sudo apt install ./zee_0.5.0_amd64.deb` and open Zee from the application menu. On ARM64 use the arm64 package instead. For tarballs, check [Linux compatibility](/troubleshooting#linux-startup) first.
 
+## Per-user installers in development
+
+These instructions apply to **installer builds from source**, not to the downloads above. There is no public release signed for automatic updates yet. Choose a trusted [desktop build](https://github.com/sundaram2021/zee/actions/workflows/ci.yml) that includes the installer for your platform. Extract the artifact first and quit all copies of Zee.
+
+| Platform | Install for your account |
+| --- | --- |
+| Windows x64 | Run the `-setup.exe` wizard. Open Zee from Start. The default location is `%LOCALAPPDATA%\Programs\Zee`. |
+| macOS | Mount the DMG for your processor and open **Install Zee**. Choose **Install** to put Zee in `~/Applications`, then eject the disk image. |
+| Linux | Run `python3 ./zee-linux-x86_64-install.run` as your desktop user, without sudo. Substitute `aarch64` for ARM64. Use Zenity or KDialog for prompts, or append `--install` for a terminal install. Open Zee from the applications menu. |
+
+Installing for your account does not guarantee [automatic updates](/settings#automatic-updates). Zee checks that the installed files match its installation records before replacing them.
+
+## Recover after an interrupted update
+
+If an installer or uninstaller reports a pending update, let Zee try to finish recovery before retrying:
+
+1. Save your work and close every running instance of Zee.
+2. Open the installed Zee normally from your desktop, not from the installer. Let startup finish.
+3. If Zee opens normally without warnings, quit it again and retry the install or uninstall.
+
+<Warning>
+  If Zee won't launch, reports changed files or still blocks the operation, stop. Keep the installation, backups and receipts intact. Don't edit recovery records or run commands from them. [Ask for help](https://github.com/sundaram2021/zee/issues) with your platform and the exact error, removing private paths and sensitive information.
+</Warning>
+
 ## Run the development build
 
 Install stable Rust, CMake 3.28 or later and the [native dependencies for your OS](https://github.com/sundaram2021/zee/blob/main/CONTRIBUTING.md#build-from-source).
@@ -49,4 +77,4 @@ cd zee
 cargo run --release --locked
 ```
 
-Once the project picker opens, [start your first chat](/quickstart).
+This runs a development binary, not a managed installation. Once the project picker opens, [start your first chat](/quickstart).

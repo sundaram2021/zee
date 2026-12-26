@@ -3,9 +3,29 @@ title: "Settings and worktrees"
 description: "Adjust the editor, tune agent profiles and remove clean checkouts."
 ---
 
-**General** covers appearance and accounts. **System** follows the desktop at startup and when Zee regains focus. Choose **Light** or **Dark** for a fixed theme. Linux checks GTK, the desktop portal, KDE or GNOME preferences and falls back to Light.
+**General** controls appearance and whether Zee reopens the last project. **System** follows the desktop at startup and when Zee regains focus. Choose **Light** or **Dark** for a fixed theme. Linux checks GTK, the desktop portal, KDE or GNOME preferences and falls back to Light.
 
-**Editor** controls line numbers, word wrap, restoring the last project and periodic GitHub refresh. Font size ranges from 12 to 22. Settings persist in `settings.json`.
+**Editor** controls line numbers, word wrap and font size (12 to 22). Settings persist in `settings.json`.
+
+## Automatic updates
+
+<Note>
+  This setting applies to development builds that include the updater, not v0.5.0. No public signed update is available yet. A build without a trusted production key cannot install production updates, even with the switch on.
+</Note>
+
+**Settings → General → Automatic updates** defaults to on. Turn it off to keep upgrading manually. Turning it off before quitting also prevents a staged update from installing on exit. If Zee cannot read valid settings, automatic updates stay off for safety.
+
+On an eligible [per-user installation](/install#per-user-installers-in-development), Zee periodically checks GitHub for a newer stable version. It verifies the signed update and the download before staging it. Read the status beneath the switch:
+
+| Status | What to do |
+| --- | --- |
+| Unavailable for this installation | Portable copies, system packages and binaries run directly from Cargo require manual upgrades. Zee also refuses automatic changes to modified installations or ones missing their receipt. |
+| Update check failed | Keep using the current version. Zee will retry later. |
+| Update ready for the next clean exit | Save your work and quit normally. Let installation finish before reopening Zee. |
+
+If an update stops partway through, [follow the recovery steps](/install#recover-after-an-interrupted-update) before reinstalling or uninstalling.
+
+**Settings → GitHub → Automatic refresh** updates issues and pull requests, not Zee itself.
 
 ## Agent profiles
 

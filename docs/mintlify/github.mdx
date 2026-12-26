@@ -13,6 +13,6 @@ Install [GitHub CLI](https://cli.github.com/) and sign in to `github.com`. Open 
 
 **Changes → Open pull request** pushes the chat branch and targets its original local base branch on GitHub. If creation fails after a push, open the PR on GitHub and retry in Zee. Zee links an existing open PR only if the repository, branches and pushed commit match.
 
-Refresh runs after writes, on request and about every 12–16 seconds in the foreground. Unfocused windows refresh less often. Errors increase the interval. You can disable periodic refresh under **Settings → Editor**.
+Refresh runs after writes, on request and about every 12–16 seconds in the foreground. Unfocused windows refresh less often. Errors increase the interval. You can disable periodic refresh under **Settings → GitHub → Automatic refresh**.
 
 Canceling a PR draft does not publish it. [Drafts are stored locally](/privacy). After a linked PR merges, Zee checks the repository, branches and merged head before [cleaning up](/settings#worktree-cleanup).
