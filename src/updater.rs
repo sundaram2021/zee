@@ -556,13 +556,13 @@ mod tests {
     fn old_stage_requires_intact_payload_for_cleanup_but_cannot_install() -> Result<()> {
         let cache = tempfile::tempdir()?;
         let dir = cache.path().join("v0.0.1-abcdef");
-        let mut builder = fs::DirBuilder::new();
         #[cfg(unix)]
         {
             use std::os::unix::fs::DirBuilderExt;
-            builder.mode(0o700);
+            fs::DirBuilder::new().mode(0o700).create(&dir)?;
         }
-        builder.create(&dir)?;
+        #[cfg(not(unix))]
+        fs::create_dir(&dir)?;
         let (key, bytes, signature) = fixture("0.0.1");
         fs::write(dir.join(MANIFEST_NAME), bytes)?;
         fs::write(dir.join(SIGNATURE), signature)?;
