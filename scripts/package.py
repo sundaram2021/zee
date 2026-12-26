@@ -49,8 +49,16 @@ version = next(line.split('"')[1] for line in Path("Cargo.toml").read_text().spl
 with tempfile.TemporaryDirectory() as root:
     root = Path(root)
     if sys.platform == "win32":
+        payload = binary.with_suffix(".exe")
+        if "--installer" in sys.argv:
+            compiler = Path(os.environ["ProgramFiles(x86)"]) / "Inno Setup 6/ISCC.exe"
+            subprocess.run([str(compiler) if compiler.is_file() else "iscc",
+                            f"/DSourceExe={payload.resolve()}", f"/DAppVersion={version}",
+                            f"/O{out.resolve()}", "packaging/windows/zee.iss"], check=True)
+            if not (out / f"Zee-{version}-windows-x64-setup.exe").is_file():
+                raise ValueError("Inno Setup did not produce the expected installer")
         with zipfile.ZipFile(out / f"{name}.zip", "w", zipfile.ZIP_DEFLATED) as z:
-            z.write(binary.with_suffix(".exe"), "Zee.exe")
+            z.write(payload, "Zee.exe")
             z.write("LICENSE")
             z.write("README.md")
     elif sys.platform == "darwin":

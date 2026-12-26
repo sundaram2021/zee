@@ -52,8 +52,26 @@ jobs:
           xvfb-run -a -s "-screen 0 1600x1050x24" bash scripts/github_read.sh
       - name: Linux packaging regression tests
         if: runner.os == 'Linux'
-        run: python scripts/test_package.py
-      - run: python scripts/package.py
+        run: |
+          python scripts/test_package.py
+          python scripts/package_linux.py
+      - if: runner.os == 'Windows'
+        run: python scripts/package.py --installer
+      - if: runner.os != 'Windows'
+        run: python scripts/package.py
+      - name: Test Windows user installation
+        if: runner.os == 'Windows'
+        run: |
+          $env:PATH += ";${env:ProgramFiles(x86)}\Inno Setup 6"
+          powershell -NoProfile -File packaging/windows/smoke.ps1 -CurrentExe target/release/zee.exe
+      - name: Test Linux user installation
+        if: runner.os == 'Linux'
+        run: xvfb-run -a bash scripts/test_linux_installer.sh
+      - name: Build and test macOS disk image
+        if: runner.os == 'macOS'
+        run: |
+          python scripts/package_macos.py
+          bash scripts/test_macos_installer.sh dist/zee-darwin-*.dmg
       - uses: actions/upload-artifact@v6
         with:
           name: zee-${{ matrix.os }}
