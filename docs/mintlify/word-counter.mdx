@@ -1,0 +1,61 @@
+---
+title: "Fix a word counter"
+description: "Reproduce a bug, check a chat’s isolated edits and merge a tested fix into a local project."
+---
+
+Use a fresh folder for this exercise. You need Git with a commit identity, Python 3 and [one connected agent](/agents). A second agent is optional. No GitHub repository is needed.
+
+## Reproduce the bug
+
+In a terminal, create a repository and leave the terminal open there.
+
+```sh
+git init -b main word-counter
+cd word-counter
+```
+
+Save the following as `counter.py` in that folder:
+
+```python
+def count_words(text):
+    return len(text.split(" "))
+
+
+assert count_words("two words") == 2
+assert count_words("two  words") == 2
+assert count_words("") == 0
+print("All three checks passed")
+```
+
+Commit the failing example so the chat can see it. Use `py -3` instead of `python3` on Windows if needed.
+
+```sh
+git add counter.py
+git commit -m "Reproduce incorrect word count"
+python3 counter.py
+```
+
+Expect an `AssertionError` at the double space. Splitting on a literal space produces an empty string between the two separators.
+
+## Fix it in a chat
+
+1. In Zee, choose **Open folder**, select `word-counter` and start a chat. Ask: “Explain why the second assertion in counter.py fails. Don't change any files yet.”
+2. To [try a handoff](/handoffs), choose another agent in the **same chat** and review the context. Otherwise keep the first agent.
+3. Select **Default** under **Access** and send: “Fix count_words so it ignores repeated whitespace and returns zero for empty input. Keep the checks unchanged. Run counter.py and report the result.”
+4. Open **Changes**. Look for a change from `text.split(" ")` to `text.split()` or an equivalent fix. If the agent couldn't edit, make the change in **Code** and save it.
+
+## Prove the checkouts are separate
+
+In **Settings → Worktrees**, copy the chat path. Open a second terminal there and run `python3 counter.py`. Expect **All three checks passed**. Run the same command in the original terminal: it should **still fail**. If both pass, check your current folders and branches with `git status -sb` before merging.
+
+## Bring the fix back
+
+Review the diff, select **Commit all** and enter `Count words across repeated whitespace`. Choose **Merge locally**. Now run these commands in the original terminal:
+
+```sh
+python3 counter.py
+git status -sb
+git worktree list
+```
+
+All three checks should pass on a clean `main`. The chat should appear in **Archive** and its checkout should be gone. If Zee refuses cleanup, [inspect the worktree](/troubleshooting#a-worktree-will-not-close) before removing anything.

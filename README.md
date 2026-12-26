@@ -11,6 +11,7 @@
   <p>
     <a href="#install"><strong>Download</strong></a> ·
     <a href="#quickstart">Quickstart</a> ·
+    <a href="https://open-source-7e599657.mintlify.app/">Documentation</a> ·
     <a href="#coding-agents">Coding agents</a> ·
     <a href="docs/guide.md">User guide</a> ·
     <a href="#contributing">Contribute</a>
