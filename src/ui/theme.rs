@@ -34,6 +34,7 @@ pub(super) struct Settings {
     pub recent_models: [Vec<String>; ALL.len()],
     pub editor_size: i32,
     pub restore: bool,
+    pub auto_update: bool,
     pub auto_sync: bool,
     pub line_numbers: bool,
     pub wrap: bool,
@@ -54,6 +55,7 @@ impl Default for Settings {
             recent_models: Default::default(),
             editor_size: 14,
             restore: true,
+            auto_update: crate::release::DEFAULT_AUTO_UPDATE,
             auto_sync: true,
             line_numbers: true,
             wrap: false,
@@ -64,6 +66,7 @@ impl Settings {
     pub fn load(home: &Path) -> Self {
         let restricted = || Self {
             access: Access::Restricted,
+            auto_update: false,
             ..Self::default()
         };
         let mut value: Self = match fs::read(home.join("settings.json")) {
@@ -192,6 +195,23 @@ pub fn system_dark() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn automatic_updates_default_on_but_respect_opt_out_and_invalid_settings() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let home = dir.path();
+        let file = home.join("settings.json");
+        assert!(Settings::load(home).auto_update);
+        fs::write(&file, r#"{"restore":false}"#)?;
+        let mut legacy = Settings::load(home);
+        assert!(legacy.auto_update);
+        legacy.auto_update = false;
+        workspace::save(&file, &legacy)?;
+        let saved = Settings::load(home);
+        assert!(!saved.restore && !saved.auto_update);
+        fs::write(file, "invalid")?;
+        assert!(!Settings::load(home).auto_update);
+        Ok(())
+    }
     #[test]
     fn system_default_persistence_and_damaged_preferences() -> Result<()> {
         let dir = tempfile::tempdir()?;

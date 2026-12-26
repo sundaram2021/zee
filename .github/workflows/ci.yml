@@ -4,6 +4,11 @@ on:
     branches: [main, rebuild/native-rust]
   pull_request:
   workflow_dispatch:
+    inputs:
+      signed_bundle:
+        description: Prepare signed stable assets on main (does not publish)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -12,6 +17,8 @@ permissions:
 
 jobs:
   native:
+    env:
+      ZEE_UPDATE_PUBLIC_KEY: ${{ vars.ZEE_UPDATE_PUBLIC_KEY }}
     strategy:
       fail-fast: false
       matrix:
@@ -54,6 +61,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           python scripts/test_package.py
+          python scripts/test_update_feed.py
           python scripts/package_linux.py
       - if: runner.os == 'Windows'
         run: python scripts/package.py --installer
@@ -75,5 +83,68 @@ jobs:
       - uses: actions/upload-artifact@v6
         with:
           name: zee-${{ matrix.os }}
+          path: dist/*
+          if-no-files-found: error
+
+  bundle:
+    if: github.event_name == 'workflow_dispatch' && inputs.signed_bundle && github.ref == 'refs/heads/main'
+    needs: native
+    runs-on: ubuntu-24.04
+    outputs:
+      checked_pin: ${{ steps.prepare.outputs.pin }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: zee-*
+          merge-multiple: true
+          path: dist
+      - id: prepare
+        env:
+          ZEE_UPDATE_PUBLIC_KEY: ${{ vars.ZEE_UPDATE_PUBLIC_KEY }}
+        run: |
+          python3 scripts/update_feed.py prepare dist
+          echo "pin=$ZEE_UPDATE_PUBLIC_KEY" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: unsigned-bundle
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 3
+
+  sign:
+    needs: bundle
+    runs-on: ubuntu-24.04
+    environment: zee-release
+    permissions: {}
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: unsigned-bundle
+          path: dist
+      - name: Sign exact feed bytes with Ed25519
+        shell: bash
+        env:
+          PIN: ${{ vars.ZEE_UPDATE_PUBLIC_KEY }}
+          CHECKED_PIN: ${{ needs.bundle.outputs.checked_pin }}
+          SIGNING_KEY: ${{ secrets.ZEE_UPDATE_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          export -n SIGNING_KEY
+          [[ "$PIN" =~ ^[0-9a-fA-F]{64}$ ]] || { echo "Invalid update public key"; exit 1; }
+          [[ "${PIN,,}" == "${CHECKED_PIN,,}" ]] || { echo "Bundle pin mismatch"; exit 1; }
+          test -n "$SIGNING_KEY" || { echo "Missing signing key"; exit 1; }
+          # RFC 8410 Ed25519 SubjectPublicKeyInfo prefix, then the raw pinned key.
+          printf '302a300506032b6570032100%s' "$PIN" | xxd -r -p > public.der
+          for file in dist/zee-update.json dist/SHA256SUMS; do
+            test ! -e "$file.sig"
+            openssl pkeyutl -sign -rawin -inkey /dev/stdin -in "$file" -out "$file.sig" <<< "$SIGNING_KEY"
+            openssl pkeyutl -verify -rawin -pubin -keyform DER -inkey public.der -in "$file" -sigfile "$file.sig"
+          done
+      - uses: actions/upload-artifact@v6
+        with:
+          name: signed-stable
           path: dist/*
           if-no-files-found: error

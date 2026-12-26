@@ -21,9 +21,8 @@ RestartApplications=no
 [Files]
 Source: "{#SourceExe}"; DestDir: "{app}"; DestName: "Zee.exe"; Flags: ignoreversion
 Source: "..\..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
-Source: "managed"; DestDir: "{app}"; DestName: ".zee-managed"; Flags: onlyifdoesntexist
-
 Source: "{tmp}\exe.sha256"; DestDir: "{app}"; DestName: ".zee-managed.sha256"; Flags: external ignoreversion
+Source: "managed"; DestDir: "{app}"; DestName: ".zee-managed"; Flags: onlyifdoesntexist
 
 [Tasks]
 Name: desktopicon; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
@@ -126,9 +125,55 @@ begin
       not RegKeyExists(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\Zee.Native_is1');
 end;
 
+var
+  MarkerHandle: THandle;
+
+function OpenMarker(Name: String; Access, Share, Security, Creation, Flags, Template: Cardinal): THandle;
+  external 'CreateFileW@kernel32.dll stdcall';
+function LockFile(Handle: THandle; Offset, OffsetHigh, Length, LengthHigh: Cardinal): Integer;
+  external 'LockFile@kernel32.dll stdcall';
+function CloseHandle(Handle: THandle): Integer;
+  external 'CloseHandle@kernel32.dll stdcall';
+
+procedure ReleaseMarker;
+begin
+  if MarkerHandle <> 0 then begin
+    CloseHandle(MarkerHandle);
+    MarkerHandle := 0;
+  end;
+end;
+
+function LockMarker: Boolean;
+begin
+  { Lock beyond buffered marker reads so reads still work. Rust locks the whole file. }
+  MarkerHandle := OpenMarker(ExpandConstant('{app}\.zee-managed'), $80000000, 7, 0, 3, $00200000, 0);
+  if MarkerHandle = THandle(-1) then MarkerHandle := 0;
+  Result := (MarkerHandle <> 0) and (LockFile(MarkerHandle, $40000000, 0, 1, 0) <> 0);
+  if not Result then ReleaseMarker;
+end;
+
+function Absent(Path: String): Boolean;
+begin
+  Result := (GetFileAttributes(Path) = $FFFFFFFF)
+    and (DLLGetLastError = 2);
+end;
+
+procedure DeinitializeSetup;
+begin
+  ReleaseMarker;
+end;
+
+procedure DeinitializeUninstall;
+begin
+  ReleaseMarker;
+end;
+
 function Verified(Existing: Boolean): Boolean;
 begin
-  Result := SafePath and OriginalPaths(Existing) and (not Existing or (ManagedDirectory and OwnedExe)) and
+  ReleaseMarker;
+  Result := SafePath and OriginalPaths(Existing) and
+    (not Existing or (LockMarker and Absent(ExpandConstant('{app}\.zee-managed.pending')) and
+      ManagedDirectory and OwnedExe)) and
     Owned('{app}\LICENSE', 'License', Existing) and
     Owned('{userprograms}\Zee.lnk', 'Menu', Existing) and
     Owned('{userdesktop}\Zee.lnk', 'Desktop', Existing);

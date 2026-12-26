@@ -16,6 +16,7 @@ mod picker;
 mod preferences;
 mod projects;
 mod theme;
+mod updates;
 mod views;
 use crate::{
     github::{self, Detail, Item},
@@ -104,6 +105,8 @@ struct Ui {
     sync: bool,
     refresh_pending: bool,
     settings: Settings,
+    updates: updates::Updates,
+    clean_exit: bool,
     preferences: bool,
     settings_window: Option<preferences::SettingsWindow>,
     section: preferences::Section,
@@ -172,6 +175,11 @@ pub(crate) fn approve_once(provider: Provider, details: String, stop: &Stop) -> 
 pub fn startup_error(error: &str) {
     sheet::error(error)
 }
+
+pub(crate) fn automatic_updates_enabled() -> Result<bool> {
+    Ok(Settings::load(&crate::profile::data_home()?).auto_update)
+}
+
 pub fn run() -> Result<()> {
     let app = app::App::default().with_scheme(app::Scheme::Gtk);
     theme::apply(false);
@@ -184,7 +192,14 @@ pub fn run() -> Result<()> {
     }
     app::set_visible_focus(true);
     let (_, rx) = app::channel::<Task>();
-    let home = crate::profile::data_home()?;
+    // The outgoing app still owns the profile lock during a health probe.
+    let probe = crate::apply_update::is_probe()
+        .then(tempfile::tempdir)
+        .transpose()?;
+    let home = match &probe {
+        Some(dir) => dir.path().to_owned(),
+        None => crate::profile::data_home()?,
+    };
     workspace::private(&home)?;
     let settings = Settings::load(&home);
     theme::apply(settings.theme.dark(false));
@@ -217,6 +232,7 @@ pub fn run() -> Result<()> {
                 return Ok(());
             }
             if u.ready_to_leave()? {
+                u.clean_exit = true;
                 u.win.hide();
             }
             Ok(())
@@ -362,6 +378,8 @@ pub fn run() -> Result<()> {
         sync: false,
         refresh_pending: false,
         settings,
+        updates: Default::default(),
+        clean_exit: false,
         preferences: false,
         settings_window: None,
         section: Default::default(),
@@ -382,6 +400,13 @@ pub fn run() -> Result<()> {
         focus_sidebar: false,
     };
     u.watch_draft();
+    if let Some(dir) = probe {
+        paint(&mut u);
+        drop(lock);
+        dir.close()?;
+        crate::apply_update::healthy_startup();
+        return Ok(());
+    }
     let mut args = std::env::args_os().skip(1);
     let arg = args.next();
     if matches!(
@@ -409,12 +434,15 @@ pub fn run() -> Result<()> {
     }
     u.detect_theme(true);
     paint(&mut u);
+    crate::apply_update::healthy_startup();
     u.win.show();
+    u.updates.poll(u.settings.auto_update);
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     let mut reclaim = reclaim::Reclaim::new();
     app::add_timeout3(4., |h| {
         post(|u| {
             u.poll(false);
+            u.updates.poll(u.settings.auto_update);
             Ok(())
         });
         app::repeat_timeout3(4., h);
@@ -466,6 +494,17 @@ pub fn run() -> Result<()> {
         }
     }
     harness::opencode::release();
+    if u.clean_exit
+        && !u.busy
+        && u.opening.is_none()
+        && u.stop.is_none()
+        && u.signing_in.is_none()
+        && !u.sync
+        && let Some(dir) = u.updates.staged(&u.home, u.settings.auto_update)
+        && crate::apply_update::apply_on_exit(dir).is_err()
+    {
+        eprintln!("Zee could not install the staged update.");
+    }
     Ok(())
 }
 
@@ -628,6 +667,9 @@ impl Ui {
     }
     fn save_settings(&mut self, next: Settings) -> Result<()> {
         workspace::save(&self.home.join("settings.json"), &next)?;
+        if self.settings.auto_update != next.auto_update {
+            self.updates.poll(next.auto_update);
+        }
         if self.settings.access != next.access
             || self.settings.agents[Provider::OpenCode as usize].power
                 != next.agents[Provider::OpenCode as usize].power
@@ -682,6 +724,7 @@ impl Ui {
                 u.redraw = true;
                 u.signing_in = None;
                 if std::mem::take(&mut u.close_after_sign_in) && u.ready_to_leave()? {
+                    u.clean_exit = true;
                     u.win.hide();
                     return Ok(());
                 }

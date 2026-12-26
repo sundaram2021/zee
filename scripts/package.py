@@ -74,8 +74,10 @@ with tempfile.TemporaryDirectory() as root:
             CFBundleName="Zee", CFBundlePackageType="APPL", CFBundleShortVersionString=version,
             CFBundleVersion=version, NSHighResolutionCapable=True)))
         subprocess.run(["codesign", "--force", "--sign", "-", str(app)], check=True)
-        subprocess.run(["ditto", "-c", "-k", "--keepParent", str(app), str(out / f"{name}.zip")], check=True)
+        payload = out / f"{name}.zip"
+        subprocess.run(["ditto", "-c", "-k", "--keepParent", str(app), str(payload)], check=True)
     elif sys.platform.startswith("linux"):
+        payload = binary
         glibc = glibc_minimum(binary)
         with tarfile.open(out / f"{name}.tar.gz", "w:gz") as archive:
             archive.add(binary, arcname="zee")
@@ -99,5 +101,6 @@ with tempfile.TemporaryDirectory() as root:
         subprocess.run(["dpkg-deb","--root-owner-group","--build",str(package),str(out / f"zee_{version}_{arch}.deb")],check=True)
     else:
         raise SystemExit(f"Unsupported target {sys.platform}")
+    shutil.copyfile(payload, out / f"{name}-update")
 files = sorted(p for p in out.iterdir() if p.is_file() and p.suffix != ".sha256")
 (out / f"{name}.sha256").write_text("".join(f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n" for p in files))

@@ -587,6 +587,15 @@ fn general(u: &Ui, x: i32, y: i32, w: i32) {
         "Return to your last workspace when Zee starts.",
         |s| &mut s.restore,
     );
+    toggle(
+        u.settings.auto_update,
+        x,
+        y + 284,
+        w,
+        "Automatic updates",
+        u.updates.description(u.settings.auto_update),
+        |s| &mut s.auto_update,
+    );
 }
 fn editor(u: &Ui, x: i32, y: i32, w: i32) {
     label(x, y + 60, 330, 34, "Editor font size", 14, FG, FONT);

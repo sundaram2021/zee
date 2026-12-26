@@ -17,6 +17,7 @@ bin="$HOME/.local/bin/zee"
 entry="$XDG_DATA_HOME/applications/xyz.skspace.zee.desktop"
 icon="$XDG_DATA_HOME/icons/hicolor/128x128/apps/xyz.skspace.zee.png"
 marker="$HOME/.local/bin/.zee-managed"
+pending="$marker.pending"
 digest="$marker.sha256"
 receipt="$marker.desktop.json"
 state="$XDG_DATA_HOME/zee-native"
@@ -54,6 +55,31 @@ refuse_changes() {
         sha256sum --quiet -c "$base/before"
     done
 }
+
+check_pending() {
+    if [[ -e "$marker" ]]; then
+        refuse_changes
+    else
+        if python3 "$installer" --install; then exit 1; fi
+        for target in "$marker" "$bin" "$digest" "$receipt" "$entry" "$icon"; do
+            [[ ! -e "$target" && ! -L "$target" ]]
+        done
+    fi
+}
+
+test_pending() {
+    echo recovery > "$pending"
+    check_pending
+    grep -qx recovery "$pending"
+    unlink "$pending"
+    ln -s missing "$pending"
+    check_pending
+    [[ $(readlink "$pending") == missing ]]
+    unlink "$pending"
+}
+
+test_pending
+echo "Pending recovery file and dangling link blocked upgrade and uninstall"
 
 for path in "$bin" "$digest" "$receipt" "$entry" "$icon"; do
     mv "$path" "$base/owned"
@@ -121,6 +147,8 @@ launch
 python3 "$installer" --uninstall
 [[ ! -e "$bin" && ! -e "$entry" && ! -e "$icon" && ! -e "$marker" && ! -e "$digest" && ! -e "$receipt" ]]
 grep -qx saved "$state/fixture"
+test_pending
+echo "Pending recovery file and dangling link blocked clean install"
 echo portable > "$bin"
 if python3 "$installer" --install; then exit 1; fi
 grep -qx portable "$bin"

@@ -60,6 +60,13 @@ def installed_files(paths):
 
 
 def check_lock(marker, fd):
+    # Even a dangling link may belong to interrupted update recovery.
+    try:
+        marker.with_name(".zee-managed.pending").lstat()
+    except FileNotFoundError:
+        pass
+    else:
+        raise ValueError("Update recovery pending. Open Zee to finish recovery before retrying.")
     if fd is None:
         if not os.path.lexists(marker):
             return

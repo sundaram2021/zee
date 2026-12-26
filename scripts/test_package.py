@@ -20,7 +20,7 @@ class LinuxPackage(unittest.TestCase):
             shutil.copy(ROOT / name, self.root)
         binary = self.root / "target/release/zee"
         binary.parent.mkdir(parents=True)
-        binary.touch()
+        binary.write_bytes(b"fixture")
         reader = self.root / "readelf"
         reader.write_text('#!/bin/sh\ntest "$LC_ALL" = C && cat needs\n')
         reader.chmod(0o755)
@@ -44,6 +44,10 @@ Version needs section '.gnu.version_r' contains 2 entries:
   Name: GLIBC_2.10  Flags: none  Version: 6
 """)
         self.assertEqual(result.returncode, 0, result.stderr)
+        payload, = (self.root / "dist").glob("zee-linux-*-update")
+        self.assertEqual(payload.read_bytes(), b"fixture")
+        checksum, = (self.root / "dist").glob("*.sha256")
+        self.assertIn(f"  {payload.name}\n", checksum.read_text())
         deb, = (self.root / "dist").glob("*.deb")
         deps = subprocess.check_output(["dpkg-deb", "-f", deb, "Depends"], text=True)
         self.assertIn("libc6 (>= 2.10.1)", deps.strip().split(", "))

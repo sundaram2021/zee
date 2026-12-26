@@ -60,6 +60,11 @@ try {
     }
     Write-Host 'PASS fresh shortcut collisions refused'
     New-Item -Type Directory $app | Out-Null
+    $journal = "$marker.pending"
+    Set-Content $journal 'recover'
+    Run-Setup $previous $false
+    if ((Get-Content $journal) -ne 'recover' -or (Test-Path $exe)) { throw 'Changed pending directory' }
+    Remove-Item $journal
     Set-Content $exe 'portable'
     Run-Setup $previous $false
     if ((Get-Content $exe) -ne 'portable') { throw 'Overwrote portable copy' }
@@ -70,6 +75,26 @@ try {
     Run-Setup $previous $true
     Check-Install $PreviousExe '1.0.0'
     Write-Host 'PASS clean install, marker, registration and shortcuts'
+    function Refuse-Busy {
+        Run-Setup $current $false
+        Run-Setup (Join-Path $app 'unins000.exe') $false
+        Check-Install $PreviousExe '1.0.0'
+    }
+    Set-Content $journal 'recover'
+    Refuse-Busy
+    if ((Get-Content $journal) -ne 'recover') { throw 'Changed pending journal' }
+    Remove-Item $journal
+    $target = New-Item -ItemType Directory (Join-Path $work 'journal-target')
+    New-Item -ItemType Junction -Path $journal -Target $target.FullName | Out-Null
+    [IO.Directory]::Delete($target.FullName)
+    Refuse-Busy
+    [IO.Directory]::Delete($journal)
+    $busy = [IO.File]::Open($marker, 'Open', 'Read', 'ReadWrite, Delete')
+    try {
+        $busy.Lock(0x40000000, 1)
+        Refuse-Busy
+    } finally { $busy.Dispose() }
+    Write-Host 'PASS pending recovery, dangling junction and concurrent update refused'
     [IO.File]::WriteAllBytes($marker, [Text.Encoding]::ASCII.GetBytes('zee-v1'))
     Run-Setup $current $false
     if ((Get-FileHash $exe).Hash -ne (Get-FileHash $PreviousExe).Hash) { throw 'Replaced unmanaged binary' }
@@ -124,7 +149,7 @@ try {
     if (!$window.CloseMainWindow() -or !$window.WaitForExit(10000)) { throw 'Zee did not close' }
 
     Run-Setup (Join-Path $app 'unins000.exe') $true
-    foreach ($path in $exe, $marker, $digest, $desktop, $menu, $key, $ownership) {
+    foreach ($path in $exe, $marker, $digest, $desktop, $menu, $key, $ownership, $app) {
         if (Test-Path $path) { throw "Not removed: $path" }
     }
     if ((Get-Content $sentinel) -ne 'keep') { throw 'Uninstaller removed data' }
